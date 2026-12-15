@@ -220,6 +220,7 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, DocumentEditorPro
           system: "Ты — соавтор мастера настольных ролевых игр. Продолжи текст ОДНИМ коротким фрагментом (полфразы–одна фраза), естественно стыкуясь с уже написанным. Не повторяй написанное, без кавычек и пояснений. Верни только продолжение.",
           messages: [{ role: "user", content: `Текст:\n${before}\n\nПродолжи с этого места.` }],
           campaignId: campaignIdRef.current,
+          fast: true,
         },
         (c) => { out += c; },
       ).then(() => {

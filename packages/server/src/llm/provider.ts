@@ -1,4 +1,4 @@
-import type { CompleteInput, LlmUsage } from "@master-ai/shared";
+import type { CompleteInput, FastLlmSettings, LlmUsage } from "@master-ai/shared";
 
 export interface CompleteOptions {
   // Вызывается после успешного завершения стрима с расходом токенов запроса.
@@ -10,6 +10,8 @@ export interface CompleteOptions {
 
 export interface LLMProvider {
   complete(input: CompleteInput, opts?: CompleteOptions): AsyncIterable<string>;
+  // Тот же провайдер, настроенный на короткие задачи. Нет метода — отдельной настройки нет.
+  forFastTasks?(settings: FastLlmSettings): LLMProvider;
 }
 
 // Оценка числа токенов по длине текста (для провайдеров без usage):

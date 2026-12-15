@@ -288,6 +288,22 @@ describe("LLM endpoint", () => {
     expect(res.body).toBe("Привет, мир");
   });
 
+  it("fast берёт быструю модель и учитывается в статистике отдельно", async () => {
+    const { db } = createDb(":memory:");
+    const llm: LLMProvider = new FakeProvider(["обычная"]);
+    llm.forFastTasks = ({ model = "" }) => new FakeProvider([model]);
+    const app = buildApp({ db, llm });
+    const { id } = (await app.inject({ method: "POST", url: "/api/campaigns", payload: { name: "Маяк" } })).json();
+    const ask = async (fast?: boolean) =>
+      (await app.inject({ method: "POST", url: "/api/llm/complete", payload: { campaignId: id, fast, messages: [{ role: "user", content: "привет" }] } })).body;
+    expect(await ask(true)).toBe("обычная");
+    await app.inject({ method: "PATCH", url: `/api/campaigns/${id}`, payload: { llmSettings: { fast: { provider: "cli", model: "haiku" } } } });
+    expect(await ask(true)).toBe("haiku");
+    expect(await ask()).toBe("обычная");
+    const usage = (await app.inject({ method: "GET", url: `/api/campaigns/${id}/llm-usage` })).json();
+    expect(usage.byFeature.find((f: { feature: string }) => f.feature === "quick").requests).toBe(2);
+  });
+
   it("400 на невалидном теле (пустой messages)", async () => {
     const app = makeAppWithLlm(["x"]);
     const res = await app.inject({

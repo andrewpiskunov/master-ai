@@ -8,13 +8,31 @@ export type Realism = z.infer<typeof RealismSchema>;
 export const LlmProviderSchema = z.enum(["cli", "openai"]);
 export type LlmProviderKind = z.infer<typeof LlmProviderSchema>;
 
+// Отдельная модель для быстрых задач. Подключение к API (ключ и адрес) общее с кампанией.
+export const FastLlmSettingsSchema = z.object({
+  provider: LlmProviderSchema,
+  // Для CLI имя уходит аргументом команды, поэтому не принимаем пробелы и ведущий дефис.
+  model: z.string().regex(/^[^\s-]\S*$/, "Название модели указано с ошибкой").max(200).optional(),
+  // Ускоренный режим Codex: быстрее отвечает, но может быстрее расходовать лимиты.
+  fastMode: z.boolean().optional(),
+});
+export type FastLlmSettings = z.infer<typeof FastLlmSettingsSchema>;
+
+// Настройки в том виде, в каком их хранит сервер. Ключ наружу не отдаётся.
 export const LlmSettingsSchema = z.object({
+  // В патче: нет поля — сохранённый ключ остаётся, пустая строка — удаляется.
   apiKey: z.string().optional(),
   model: z.string().optional(),
   // Базовый URL для OpenAI-совместимых API (OpenRouter, локальные модели и т.п.).
   baseUrl: z.string().optional(),
+  // Нет поля — быстрые задачи выполняет та же модель, что и остальные.
+  fast: FastLlmSettingsSchema.optional(),
 });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
+
+// Настройки в ответах API: вместо ключа — только признак, что он сохранён.
+export const PublicLlmSettingsSchema = LlmSettingsSchema.omit({ apiKey: true }).extend({ hasApiKey: z.boolean().optional() });
+export type PublicLlmSettings = z.infer<typeof PublicLlmSettingsSchema>;
 
 export const CampaignSchema = z.object({
   id: z.string(),
@@ -23,7 +41,7 @@ export const CampaignSchema = z.object({
   description: z.string().nullable(),
   realism: RealismSchema,
   llmProvider: LlmProviderSchema,
-  llmSettings: LlmSettingsSchema,
+  llmSettings: PublicLlmSettingsSchema,
   createdAt: z.string(),
   updatedAt: z.string().optional(),
   cover: ImageAttachmentSchema.nullable().optional(),

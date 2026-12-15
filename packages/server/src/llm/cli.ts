@@ -1,20 +1,26 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import type { CompleteInput } from "@master-ai/shared";
+import type { CompleteInput, FastLlmSettings } from "@master-ai/shared";
 import { type CompleteOptions, type LLMProvider, LlmError, estimateTokens } from "./provider.js";
+import { cliSupportsModel, forFastTasks, type CliLaunch } from "./cli-args.js";
 import { prepareCliImages, renderPrompt } from "./cli-images.js";
 export { renderPrompt } from "./cli-images.js";
 
-export interface CliProviderConfig {
-  command: string;
-  args: string[];
+export interface CliProviderConfig extends CliLaunch {
   // Рабочая директория для CLI. По умолчанию — нейтральный temp, чтобы инструменты
   // вроде `claude` не подхватывали проектный CLAUDE.md и не подмешивали его в ответ.
   cwd?: string;
+  // Модель, выбранная вместо указанной в аргументах, — для статистики расхода.
+  model?: string;
 }
 
 export class CliProvider implements LLMProvider {
   constructor(private config: CliProviderConfig) {}
+
+  forFastTasks(settings: FastLlmSettings): LLMProvider {
+    if (!cliSupportsModel(this.config.command)) return this;
+    return new CliProvider({ ...this.config, ...forFastTasks(this.config, settings), model: settings.model });
+  }
 
   async *complete(input: CompleteInput, opts?: CompleteOptions): AsyncIterable<string> {
     const startedAt = Date.now();
@@ -31,6 +37,7 @@ export class CliProvider implements LLMProvider {
     const child = spawn(this.config.command, args, {
       stdio: ["pipe", "pipe", "pipe"],
       cwd: this.config.cwd ?? tmpdir(),
+      env: { ...process.env, ...this.config.env },
     });
     // Register before reading stdout: a short-lived command may close early.
     const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
@@ -84,7 +91,7 @@ export class CliProvider implements LLMProvider {
         completionTokens: estimateTokens(outChars),
         estimated: true,
         provider: "cli",
-        model: this.config.command,
+        model: this.config.model ? `${this.config.command} (${this.config.model})` : this.config.command,
         durationMs: Date.now() - startedAt,
       });
     } finally {

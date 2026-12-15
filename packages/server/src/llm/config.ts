@@ -1,13 +1,14 @@
 import type { LLMProvider } from "./provider.js";
 import type { CliProviderInfo } from "@master-ai/shared";
 import { CliProvider } from "./cli.js";
+import { cliExecutable, cliSupportsModel, withoutPlugins } from "./cli-args.js";
 
 export function getCliProviderInfo(env: NodeJS.ProcessEnv = process.env): CliProviderInfo {
   // Для интерфейса достаточно имени исполняемого файла; пути и аргументы не отдаём.
   const command = (env.MASTER_AI_LLM_CMD ?? "claude").split(/[\\/]/).pop() ?? "claude";
-  const executable = command.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+  const executable = cliExecutable(command);
   const name = executable === "codex" ? "Codex" : executable === "claude" ? "Claude Code" : command;
-  return { name, command };
+  return { name, command, supportsModel: cliSupportsModel(command), supportsFastMode: executable === "codex" };
 }
 
 export function loadProvider(env: NodeJS.ProcessEnv = process.env): LLMProvider {
@@ -15,7 +16,8 @@ export function loadProvider(env: NodeJS.ProcessEnv = process.env): LLMProvider 
   if (kind === "cli") {
     const command = env.MASTER_AI_LLM_CMD ?? "claude";
     const args = (env.MASTER_AI_LLM_ARGS ?? "-p").split(" ").filter(Boolean);
-    return new CliProvider({ command, args });
+    const launch = { command, args };
+    return new CliProvider(env.MASTER_AI_LLM_PLUGINS === "on" ? launch : withoutPlugins(launch));
   }
   throw new Error(`Неизвестный LLM-провайдер: ${kind}`);
 }

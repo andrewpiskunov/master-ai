@@ -11,7 +11,8 @@ export function registerLlmRoutes(app: FastifyInstance, deps: Pick<RouteDependen
     const parsed = CompleteInputSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
     reply.type("text/plain; charset=utf-8");
-    return Readable.from(llmFor(parsed.data.campaignId).complete(parsed.data, trackUsage(parsed.data.campaignId, "tools")));
+    const { campaignId, fast } = parsed.data;
+    return Readable.from(llmFor(campaignId, fast ? "fast" : "main").complete(parsed.data, trackUsage(campaignId, fast ? "quick" : "tools")));
   });
 
   app.get("/api/campaigns/:id/llm-usage", (req) => {

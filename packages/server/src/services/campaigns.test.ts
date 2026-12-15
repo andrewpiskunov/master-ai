@@ -30,4 +30,26 @@ describe("CampaignService", () => {
     expect(svc.get(c.id)?.name).toBe("A");
     expect(svc.get("nope")).toBeUndefined();
   });
+
+  it("хранит ключ нейросети, но не отдаёт его наружу", () => {
+    const svc = makeService();
+    const { id } = svc.create({ name: "A" });
+    const updated = svc.update(id, { llmSettings: { apiKey: " sk-1 ", model: "big" } });
+    expect(updated?.llmSettings).toEqual({ model: "big", hasApiKey: true });
+    expect(JSON.stringify([svc.get(id), svc.list()])).not.toContain("sk-1");
+    expect(svc.llmConfig(id)?.llmSettings.apiKey).toBe("sk-1");
+  });
+
+  it("сохраняет ключ при правке других настроек, заменяет и удаляет по явной команде", () => {
+    const svc = makeService();
+    const { id } = svc.create({ name: "A" });
+    const key = () => svc.llmConfig(id)?.llmSettings.apiKey;
+    svc.update(id, { llmSettings: { apiKey: "sk-1", model: "big" } });
+    svc.update(id, { llmSettings: { fast: { provider: "openai", model: "small" } } });
+    expect(svc.llmConfig(id)?.llmSettings).toEqual({ apiKey: "sk-1", fast: { provider: "openai", model: "small" } });
+    svc.update(id, { llmSettings: { apiKey: "sk-2" } });
+    expect(key()).toBe("sk-2");
+    expect(svc.update(id, { llmSettings: { apiKey: "" } })?.llmSettings).toEqual({});
+    expect(key()).toBeUndefined();
+  });
 });

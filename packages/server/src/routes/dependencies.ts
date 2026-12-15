@@ -1,6 +1,7 @@
 import type { Database as SqliteDatabase } from "better-sqlite3";
 import type { CliProviderInfo, LlmUsage } from "@master-ai/shared";
 import type { LLMProvider } from "../llm/provider.js";
+import type { LlmTask } from "../llm/resolve.js";
 import type { BrainstormService } from "../services/brainstorm.js";
 import type { CampaignService } from "../services/campaigns.js";
 import type { ConversationService } from "../services/conversations.js";
@@ -30,7 +31,7 @@ export interface RouteDependencies {
   usageSvc: UsageService;
   mediaSvc: MediaService;
   workshopImagesSvc: WorkshopImageService;
-  llmFor: (campaignId?: string | null) => LLMProvider;
+  llmFor: (campaignId?: string | null, task?: LlmTask) => LLMProvider;
   trackUsage: (campaignId: string | null | undefined, feature: string) => {
     onUsage: (usage: LlmUsage) => void;
   };

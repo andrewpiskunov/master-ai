@@ -1,16 +1,19 @@
-import type { Campaign } from "@master-ai/shared";
+import type { CampaignLlmConfig } from "../services/campaigns.js";
 import type { LLMProvider } from "./provider.js";
 import { OpenAIProvider } from "./openai.js";
 
+// fast — короткие задачи, где скорость важнее глубины ответа.
+export type LlmTask = "main" | "fast";
+
 // Нейросеть кампании: openai с заполненным ключом — OpenAI-провайдер,
-// иначе — провайдер по умолчанию (Claude Code CLI).
-export function providerForCampaign(campaign: Campaign | undefined, fallback: LLMProvider): LLMProvider {
-  if (campaign?.llmProvider === "openai" && campaign.llmSettings?.apiKey?.trim()) {
-    return new OpenAIProvider({
-      apiKey: campaign.llmSettings.apiKey.trim(),
-      model: campaign.llmSettings.model,
-      baseUrl: campaign.llmSettings.baseUrl,
-    });
+// иначе — провайдер по умолчанию (Claude Code CLI). Для быстрых задач
+// действует отдельная модель, если мастер её выбрал.
+export function providerForCampaign(campaign: CampaignLlmConfig | undefined, fallback: LLMProvider, task: LlmTask = "main"): LLMProvider {
+  if (!campaign) return fallback;
+  const { apiKey, baseUrl, model, fast: fastSettings } = campaign.llmSettings;
+  const fast = task === "fast" ? fastSettings : undefined;
+  if ((fast?.provider ?? campaign.llmProvider) === "openai") {
+    return apiKey?.trim() ? new OpenAIProvider({ apiKey: apiKey.trim(), model: fast?.model || model, baseUrl }) : fallback;
   }
-  return fallback;
+  return (fast && fallback.forFastTasks?.(fast)) ?? fallback;
 }

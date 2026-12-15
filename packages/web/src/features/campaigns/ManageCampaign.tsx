@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Trash2, Check, Loader, Download, Upload } from "lucide-react";
-import type { CliProviderInfo, LlmProviderKind, LlmUsageStats, Realism } from "@master-ai/shared";
+import type { CliProviderInfo, LlmProviderKind, LlmSettings, LlmUsageStats, Realism } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { fmtDuration, fmtTokens, plural } from "../../lib/format.js";
 import { useToast } from "../../ui/toast.js";
@@ -19,7 +19,28 @@ const FEATURE_LABELS: Record<string, string> = {
   "session-summary": "Итоги сессий",
   welcome: "Приветствие",
   tools: "Инструменты (бой, импорт)",
+  quick: "Быстрые задачи (продолжение текста, названия)",
 };
+
+const FAST_MODEL_EXAMPLES: Record<string, string> = { "Claude Code": "Например, haiku", Codex: "Например, gpt-6-luna" };
+
+// «same» — быстрые задачи выполняет та же модель, что и остальные.
+type FastProvider = "same" | LlmProviderKind;
+
+// Настройки нейросети из полей формы. Пустой ключ не отправляем: сервер оставит сохранённый.
+function buildLlmSettings(form: { key: string; model: string; baseUrl: string; fastProvider: FastProvider; fastModel: string; fastMode: boolean }): LlmSettings {
+  const key = form.key.trim(), model = form.model.trim(), baseUrl = form.baseUrl.trim();
+  return {
+    ...(model ? { model } : {}),
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(form.fastProvider !== "same" ? { fast: {
+      provider: form.fastProvider,
+      ...(form.fastModel ? { model: form.fastModel } : {}),
+      ...(form.fastMode ? { fastMode: true } : {}),
+    } } : {}),
+    ...(key ? { apiKey: key } : {}),
+  };
+}
 
 const REALISM: { key: Realism; label: string; hint: string }[] = [
   { key: "stylized", label: "Стилизованно", hint: "Героический, яркий тон — смелые образы, без приземлённости." },
@@ -43,6 +64,9 @@ export function ManageCampaign() {
   const [llmKey, setLlmKey] = useState("");
   const [llmModel, setLlmModel] = useState("");
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
+  const [fastProvider, setFastProvider] = useState<FastProvider>("same");
+  const [fastModel, setFastModel] = useState("");
+  const [fastMode, setFastMode] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [usage, setUsage] = useState<LlmUsageStats | null>(null);
   const [importing, setImporting] = useState(false);
@@ -87,30 +111,62 @@ export function ManageCampaign() {
     setDescription(campaign.description ?? "");
     setRealism(campaign.realism);
     setLlmProvider(campaign.llmProvider ?? "cli");
-    setLlmKey(campaign.llmSettings?.apiKey ?? "");
-    setLlmModel(campaign.llmSettings?.model ?? "");
-    setLlmBaseUrl(campaign.llmSettings?.baseUrl ?? "");
+    const { model = "", baseUrl = "", fast } = campaign.llmSettings;
+    setLlmKey("");
+    setLlmModel(model);
+    setLlmBaseUrl(baseUrl);
+    setFastProvider(fast?.provider ?? "same");
+    setFastModel(fast?.model ?? "");
+    setFastMode(!!fast?.fastMode);
     savedRef.current = { name: campaign.name, system: campaign.system ?? "", description: campaign.description ?? "" };
-    savedLlmRef.current = JSON.stringify(campaign.llmSettings ?? {});
+    savedLlmRef.current = JSON.stringify(buildLlmSettings({ key: "", model, baseUrl, fastProvider: fast?.provider ?? "same", fastModel: fast?.model ?? "", fastMode: !!fast?.fastMode }));
   }, [campaign]);
 
-  // Автосохранение настроек OpenAI (ключ, модель, base URL) — с задержкой, как остальные поля.
+  const saveLlmSettings = useCallback(async (next: LlmSettings) => {
+    if (!campaignId) return;
+    const previous = savedLlmRef.current;
+    const { apiKey, ...settings } = next;
+    // Отмечаем сразу, чтобы автосохранение не отправило то же самое второй раз.
+    savedLlmRef.current = JSON.stringify({ ...settings, ...(apiKey ? { apiKey } : {}) });
+    setSaveState("saving");
+    try {
+      await api.updateCampaign(campaignId, { llmSettings: next });
+      setSaveState("saved");
+      reloadCampaign();
+    } catch {
+      savedLlmRef.current = previous;
+      setSaveState("idle");
+      showToast("Не удалось сохранить");
+    }
+  }, [campaignId, reloadCampaign, showToast]);
+
+  // Автосохранение полей нейросети (ключ, модели, base URL) — с задержкой, как остальные поля.
   useEffect(() => {
     if (!campaignId || initedRef.current !== campaignId) return;
-    const next = {
-      ...(llmKey.trim() ? { apiKey: llmKey.trim() } : {}),
-      ...(llmModel.trim() ? { model: llmModel.trim() } : {}),
-      ...(llmBaseUrl.trim() ? { baseUrl: llmBaseUrl.trim() } : {}),
-    };
+    const next = buildLlmSettings({ key: llmKey, model: llmModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode });
     if (JSON.stringify(next) === savedLlmRef.current) return;
-    setSaveState("saving");
-    const timer = setTimeout(() => {
-      api.updateCampaign(campaignId, { llmSettings: next })
-        .then(() => { savedLlmRef.current = JSON.stringify(next); setSaveState("saved"); reloadCampaign(); })
-        .catch(() => { setSaveState("idle"); showToast("Не удалось сохранить"); });
-    }, 700);
+    const timer = setTimeout(() => { void saveLlmSettings(next); }, 700);
     return () => clearTimeout(timer);
-  }, [llmKey, llmModel, llmBaseUrl, campaignId, reloadCampaign, showToast]);
+  }, [llmKey, llmModel, llmBaseUrl, fastProvider, fastModel, fastMode, campaignId, saveLlmSettings]);
+
+  // Переключатели сохраняем сразу; модель и режим Fast у другого провайдера свои, поэтому сбрасываем.
+  function pickFastProvider(p: FastProvider) {
+    if (p === fastProvider) return;
+    setFastProvider(p);
+    setFastModel("");
+    setFastMode(false);
+    void saveLlmSettings(buildLlmSettings({ key: llmKey, model: llmModel, baseUrl: llmBaseUrl, fastProvider: p, fastModel: "", fastMode: false }));
+  }
+
+  function toggleFastMode(on: boolean) {
+    setFastMode(on);
+    void saveLlmSettings(buildLlmSettings({ key: llmKey, model: llmModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode: on }));
+  }
+
+  function removeLlmKey() {
+    setLlmKey("");
+    void saveLlmSettings({ ...buildLlmSettings({ key: "", model: llmModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode }), apiKey: "" });
+  }
 
   // Выбор нейросети применяем сразу (как тумблер).
   async function pickLlmProvider(p: LlmProviderKind) {
@@ -164,6 +220,35 @@ export function ManageCampaign() {
       showToast("Не удалось удалить кампанию");
     }
   }
+
+  const cliLabel = cliProvider ? `${cliProvider.name} (CLI)` : "Локальный CLI";
+  const keySaved = !!campaign?.llmSettings.hasApiKey;
+  // Подключение к API одно на кампанию: им пользуются и основная, и быстрая модель.
+  const apiConnection = (
+    <>
+      <label htmlFor="mc-llm-key">API-ключ</label>
+      <input
+        id="mc-llm-key"
+        type="password"
+        placeholder={keySaved ? "Ключ сохранён. Введите новый, чтобы заменить" : "sk-…"}
+        autoComplete="off"
+        value={llmKey}
+        onChange={(e) => setLlmKey(e.target.value)}
+      />
+      {keySaved && <button type="button" className="btn-ghost manage-key-remove" onClick={removeLlmKey}><Trash2 size={14} /> Удалить ключ</button>}
+      <label htmlFor="mc-llm-base">Base URL (необязательно)</label>
+      <input
+        id="mc-llm-base"
+        placeholder="https://api.openai.com/v1 — или совместимый API (OpenRouter, локальная модель)"
+        value={llmBaseUrl}
+        onChange={(e) => setLlmBaseUrl(e.target.value)}
+      />
+      <p className="muted manage-hint">
+        Ключ хранится локально в базе этого приложения и никуда, кроме выбранного API, не отправляется.
+        {!keySaved && !llmKey.trim() && ` Пока ключ не заполнен, используется ${cliProvider?.name ?? "локальный CLI"}.`}
+      </p>
+    </>
+  );
 
   return (
     <div className="view manage">
@@ -229,7 +314,7 @@ export function ManageCampaign() {
         <p className="muted manage-hint">Какая модель отвечает во всех ИИ-функциях кампании — мастерская, помощник документов, проверки, режим игры.</p>
         <div className="realism-seg" role="group" aria-label="Нейросеть">
           <button type="button" className={`realism-opt${llmProvider === "cli" ? " active" : ""}`} onClick={() => pickLlmProvider("cli")}>
-            {cliProvider ? `${cliProvider.name} (CLI)` : "Локальный CLI"}
+            {cliLabel}
           </button>
           <button type="button" className={`realism-opt${llmProvider === "openai" ? " active" : ""}`} onClick={() => pickLlmProvider("openai")}>
             OpenAI API
@@ -243,15 +328,6 @@ export function ManageCampaign() {
           </p>
         ) : (
           <>
-            <label htmlFor="mc-llm-key">API-ключ</label>
-            <input
-              id="mc-llm-key"
-              type="password"
-              placeholder="sk-…"
-              autoComplete="off"
-              value={llmKey}
-              onChange={(e) => setLlmKey(e.target.value)}
-            />
             <label htmlFor="mc-llm-model">Модель</label>
             <input
               id="mc-llm-model"
@@ -259,19 +335,43 @@ export function ManageCampaign() {
               value={llmModel}
               onChange={(e) => setLlmModel(e.target.value)}
             />
-            <label htmlFor="mc-llm-base">Base URL (необязательно)</label>
-            <input
-              id="mc-llm-base"
-              placeholder="https://api.openai.com/v1 — или совместимый API (OpenRouter, локальная модель)"
-              value={llmBaseUrl}
-              onChange={(e) => setLlmBaseUrl(e.target.value)}
-            />
-            <p className="muted manage-hint">
-              Ключ хранится локально в базе этого приложения и никуда, кроме выбранного API, не отправляется.
-              {llmProvider === "openai" && !llmKey.trim() && ` Пока ключ не заполнен, используется ${cliProvider?.name ?? "локальный CLI"}.`}
-            </p>
+            {apiConnection}
           </>
         )}
+
+        <h3 className="manage-subhead">Модель для быстрых задач</h3>
+        <p className="muted manage-hint">Продолжение текста в редакторе и подбор названий. Можно взять модель быстрее и дешевле основной.</p>
+        <div className="realism-seg" role="group" aria-label="Модель для быстрых задач">
+          {([["same", "Как у кампании"], ["cli", cliLabel], ["openai", "OpenAI API"]] as const).map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={fastProvider === key} className={`realism-opt${fastProvider === key ? " active" : ""}`} onClick={() => pickFastProvider(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {fastProvider === "cli" && cliProvider && !cliProvider.supportsModel ? (
+          <p className="muted manage-hint">Приложение не умеет выбирать модель для команды «{cliProvider.command}», поэтому используется её обычная модель.</p>
+        ) : fastProvider !== "same" && (
+          <>
+            <label htmlFor="mc-llm-fast-model">Быстрая модель</label>
+            <input
+              id="mc-llm-fast-model"
+              placeholder={(fastProvider === "cli" && cliProvider && FAST_MODEL_EXAMPLES[cliProvider.name]) || "Название модели"}
+              value={fastModel}
+              onChange={(e) => setFastModel(e.target.value.replace(/^-+|\s/g, ""))}
+            />
+            {!fastModel && <p className="muted manage-hint">Пока модель не указана, используется {fastProvider === "cli" ? "обычная модель CLI с короткими рассуждениями" : llmModel.trim() || "gpt-4o-mini"}.</p>}
+          </>
+        )}
+        {fastProvider === "cli" && cliProvider?.supportsFastMode && (
+          <>
+            <label className="checkbox manage-fast-mode">
+              <input type="checkbox" checked={fastMode} onChange={(e) => toggleFastMode(e.target.checked)} />
+              Режим Fast в {cliProvider.name}
+            </label>
+            <p className="muted manage-hint">Ответы приходят быстрее, но лимиты могут расходоваться быстрее.</p>
+          </>
+        )}
+        {fastProvider === "openai" && llmProvider !== "openai" && apiConnection}
       </section>
 
       {usage && usage.total.requests > 0 && (

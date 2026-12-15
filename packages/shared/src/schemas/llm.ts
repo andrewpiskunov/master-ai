@@ -13,12 +13,18 @@ export const CompleteInputSchema = z.object({
   messages: z.array(LlmMessageSchema).min(1),
   // Кампания, от имени которой идёт запрос — сервер выбирает её нейросеть.
   campaignId: z.string().optional(),
+  // Короткая задача, где важна скорость: сервер возьмёт быструю модель кампании, если она задана.
+  fast: z.boolean().optional(),
 });
 export type CompleteInput = z.infer<typeof CompleteInputSchema>;
 
 export interface CliProviderInfo {
   name: string;
   command: string;
+  // Умеет ли приложение передать этой команде другую модель.
+  supportsModel: boolean;
+  // Есть ли у команды ускоренный режим (Fast в Codex).
+  supportsFastMode: boolean;
 }
 
 export interface LlmRuntimeConfig {

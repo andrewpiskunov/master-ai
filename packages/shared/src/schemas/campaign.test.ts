@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CampaignSchema, NewCampaignSchema } from "./campaign.js";
+import { CampaignPatchSchema, CampaignSchema, NewCampaignSchema } from "./campaign.js";
 
 describe("CampaignSchema", () => {
   it("принимает валидную кампанию", () => {
@@ -10,10 +10,26 @@ describe("CampaignSchema", () => {
       description: null,
       realism: "balanced",
       llmProvider: "cli",
-      llmSettings: { apiKey: "sk-1", model: "gpt-4o-mini" },
+      llmSettings: { hasApiKey: true, model: "gpt-4o-mini", fast: { provider: "cli", model: "haiku" } },
       createdAt: "2026-06-29T00:00:00.000Z",
     };
     expect(CampaignSchema.parse(value)).toEqual(value);
+  });
+
+  it("не пропускает ключ нейросети в данные для клиента", () => {
+    const value = {
+      id: "abc", name: "Город Солнца", system: null, description: null, realism: "balanced",
+      llmProvider: "openai", llmSettings: { apiKey: "sk-1" }, createdAt: "x",
+    };
+    expect(CampaignSchema.parse(value).llmSettings).toEqual({});
+  });
+
+  it("не принимает имя быстрой модели, похожее на аргумент командной строки", () => {
+    const patch = (model: string) => CampaignPatchSchema.safeParse({ llmSettings: { fast: { provider: "cli", model } } }).success;
+    expect(patch("claude-haiku-4-5")).toBe(true);
+    expect(patch("openai/gpt-4o-mini")).toBe(true);
+    expect(patch("--dangerous")).toBe(false);
+    expect(patch("haiku --flag")).toBe(false);
   });
 
   it("NewCampaignSchema требует только name", () => {

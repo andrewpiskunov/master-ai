@@ -30,6 +30,15 @@ describe("CliProvider", () => {
     expect(out).toContain("user: привет");
   });
 
+  it("добавляет свои переменные окружения к унаследованным", async () => {
+    const provider = new CliProvider({
+      command: "node",
+      args: ["-e", "process.stdout.write(process.env.MASTER_AI_TEST+':'+!!(process.env.PATH||process.env.Path))"],
+      env: { MASTER_AI_TEST: "своя" },
+    });
+    expect(await collect(provider.complete(input))).toBe("своя:true");
+  });
+
   it("бросает LlmError при ненулевом коде выхода", async () => {
     const provider = new CliProvider({
       command: "node",

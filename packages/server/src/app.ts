@@ -37,8 +37,8 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   const llm = deps.llm ?? loadProvider();
   const campaignsSvc = new CampaignService(deps.db);
   // Нейросеть выбирается настройками кампании; без кампании — провайдер по умолчанию.
-  const llmFor: RouteDependencies["llmFor"] = (campaignId) =>
-    providerForCampaign(campaignId ? campaignsSvc.get(campaignId) : undefined, llm);
+  const llmFor: RouteDependencies["llmFor"] = (campaignId, task) =>
+    providerForCampaign(campaignId ? campaignsSvc.llmConfig(campaignId) : undefined, llm, task);
   const documentsSvc = new DocumentService(deps.db);
   const conversationsSvc = new ConversationService(deps.db);
   const proposalsSvc = new ProposalService(deps.db);

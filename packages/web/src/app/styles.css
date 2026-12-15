@@ -224,6 +224,9 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .manage-section-head { display: flex; align-items: center; justify-content: space-between; }
 .manage-section-head h2 { margin: 0 0 12px; }
 .manage-hint { font-size: 0.84rem; margin: 0 0 8px; }
+.manage-subhead { margin: 20px 0 4px; font-size: 0.95rem; }
+.manage-fast-mode { margin: 10px 0 4px; }
+.manage-key-remove { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 10px; }
 .manage-desc { width: 100%; resize: vertical; line-height: 1.5; }
 .realism-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
 .realism-opt { padding: 7px 16px; background: none; border: none; border-radius: 7px; color: var(--muted); font-weight: 600; font-size: 0.88rem; }

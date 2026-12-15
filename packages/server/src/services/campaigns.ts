@@ -1,15 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import type { Campaign, CampaignPatch, ImageAttachment, NewCampaign } from "@master-ai/shared";
+import type { Campaign, CampaignPatch, ImageAttachment, LlmProviderKind, LlmSettings, NewCampaign } from "@master-ai/shared";
 import { campaigns, documents, images, links, proposals, conversations, messages } from "../db/schema.js";
 
 type CampaignRow = typeof campaigns.$inferSelect;
 
-// llm_settings хранится JSON-строкой — наружу отдаём распарсенный объект.
+// Полные настройки нейросети с ключом — только для обращений к провайдеру.
+export interface CampaignLlmConfig {
+  llmProvider: LlmProviderKind;
+  llmSettings: LlmSettings;
+}
+
+// llm_settings хранится JSON-строкой — наружу отдаём распарсенный объект без ключа.
 function toCampaign(row: CampaignRow, cover: ImageAttachment | null = null, updatedAt = row.updatedAt): Campaign {
   const { coverImageId: _coverImageId, ...campaign } = row;
-  return { ...campaign, cover, updatedAt, llmSettings: JSON.parse(row.llmSettings) } as Campaign;
+  const { apiKey, ...llmSettings } = JSON.parse(row.llmSettings) as LlmSettings;
+  return { ...campaign, cover, updatedAt, llmSettings: { ...llmSettings, ...(apiKey?.trim() ? { hasApiKey: true } : {}) } } as Campaign;
 }
 
 export class CampaignService {
@@ -41,6 +48,12 @@ export class CampaignService {
     return this.read(id)[0];
   }
 
+  llmConfig(id: string): CampaignLlmConfig | undefined {
+    const row = this.db.select({ llmProvider: campaigns.llmProvider, llmSettings: campaigns.llmSettings })
+      .from(campaigns).where(eq(campaigns.id, id)).get();
+    return row && { llmProvider: row.llmProvider as LlmProviderKind, llmSettings: JSON.parse(row.llmSettings) as LlmSettings };
+  }
+
   // Обложка — только явный выбор мастера. Список получает метаданные медиа и
   // максимальную дату документов одним запросом, без чтения их текста или байтов.
   private read(id?: string): Campaign[] {
@@ -67,7 +80,11 @@ export class CampaignService {
     if (patch.description !== undefined) updates.description = patch.description;
     if (patch.realism !== undefined) updates.realism = patch.realism;
     if (patch.llmProvider !== undefined) updates.llmProvider = patch.llmProvider;
-    if (patch.llmSettings !== undefined) updates.llmSettings = JSON.stringify(patch.llmSettings);
+    if (patch.llmSettings !== undefined) {
+      // Клиент не знает сохранённый ключ, поэтому его отсутствие в патче — не удаление.
+      const { apiKey = this.llmConfig(id)?.llmSettings.apiKey, ...settings } = patch.llmSettings;
+      updates.llmSettings = JSON.stringify({ ...settings, ...(apiKey?.trim() ? { apiKey: apiKey.trim() } : {}) });
+    }
     if (Object.keys(updates).length) {
       updates.updatedAt = new Date().toISOString();
       this.db.update(campaigns).set(updates).where(eq(campaigns.id, id)).run();

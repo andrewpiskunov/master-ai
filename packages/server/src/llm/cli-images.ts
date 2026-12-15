@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ImageUploadSchema, type CompleteInput } from "@master-ai/shared";
+import { cliExecutable } from "./cli-args.js";
 import { LlmError } from "./provider.js";
 
 export function renderPrompt(input: CompleteInput, imagePaths?: string[][]): string {
@@ -23,7 +24,7 @@ export async function prepareCliImages(input: CompleteInput, command: string, ar
   if (!input.messages.some((message) => message.images?.length)) {
     return { args, prompt: renderPrompt(input), cleanup: async () => {} };
   }
-  const executable = (command.split(/[\\/]/).pop() ?? "").replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+  const executable = cliExecutable(command);
   if (executable !== "codex" && executable !== "claude") {
     throw new LlmError("Этот CLI не поддерживает вложенные изображения. Выберите Codex, Claude Code или API с поддержкой изображений.");
   }
