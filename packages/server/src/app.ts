@@ -1,5 +1,4 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import cors from "@fastify/cors";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { Database as SqliteDatabase } from "better-sqlite3";
 import { CampaignService } from "./services/campaigns.js";
@@ -16,6 +15,7 @@ import { WorkshopImageService } from "./services/workshop-images.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
 import { providerForCampaign } from "./llm/resolve.js";
+import { registerLocalOnly } from "./http/local-only.js";
 import type { RouteDependencies } from "./routes/dependencies.js";
 import { registerCampaignRoutes } from "./routes/campaign.js";
 import { registerDocumentRoutes } from "./routes/document.js";
@@ -32,7 +32,7 @@ import { loadImageGenerator, type ImageGenerator } from "./llm/image-generation.
 
 export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string }): FastifyInstance {
   const app = Fastify();
-  app.register(cors, { origin: true });
+  registerLocalOnly(app);
 
   const llm = deps.llm ?? loadProvider();
   const campaignsSvc = new CampaignService(deps.db);
