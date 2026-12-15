@@ -12,6 +12,58 @@ export const campaigns = sqliteTable("campaigns", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull().default(""),
   coverImageId: text("cover_image_id"),
+  // Игровая система из game_systems. Старое поле system остаётся подписью.
+  systemId: text("system_id"),
+});
+
+// Описание системы (GameSystem) — JSON. source_hash: по нему сервер обновляет встроенные системы.
+export const gameSystems = sqliteTable("game_systems", {
+  id: text("id").primaryKey(),
+  key: text("key"),
+  status: text("status").notNull().default("ready"),
+  definition: text("definition").notNull(),
+  sourceHash: text("source_hash"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+// Разделы правил; path — JSON-массив заголовков. Индекс поиска — таблица system_rules_fts.
+export const systemRules = sqliteTable("system_rules", {
+  id: text("id").primaryKey(),
+  systemId: text("system_id").notNull(),
+  position: integer("position").notNull(),
+  path: text("path").notNull(),
+  page: integer("page"),
+  text: text("text").notNull(),
+});
+
+// Описания треков, общие для всех кампаний. Сам звук лежит файлами в data/audio.
+export const audioTracks = sqliteTable("audio_tracks", {
+  id: text("id").primaryKey(),
+  source: text("source").notNull(),
+  kind: text("kind").notNull().default("music"),
+  title: text("title").notNull(),
+  artist: text("artist"),
+  album: text("album"),
+  // Имя файла в data/audio или id видео у внешнего источника.
+  fileName: text("file_name"),
+  externalId: text("external_id"),
+  mimeType: text("mime_type"),
+  size: integer("size"),
+  durationMs: integer("duration_ms"),
+  attribution: text("attribution"),
+  tags: text("tags").notNull().default("{}"),
+  tagsConfirmed: integer("tags_confirmed").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const audioLinks = sqliteTable("audio_links", {
+  id: text("id").primaryKey(),
+  campaignId: text("campaign_id").notNull(),
+  trackId: text("track_id").notNull(),
+  documentId: text("document_id"),
+  relation: text("relation").notNull(),
 });
 
 export const documents = sqliteTable("documents", {

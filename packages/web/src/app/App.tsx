@@ -12,6 +12,8 @@ import { KnowledgeBase } from "../features/campaigns/KnowledgeBase.js";
 import { PlayMaterials } from "../features/play/PlayMaterials.js";
 import { ManageCampaign } from "../features/campaigns/ManageCampaign.js";
 import { LinkMap } from "../features/campaigns/LinkMap.js";
+import { SystemsPage } from "../features/systems/SystemsPage.js";
+import { MusicPage } from "../features/audio/MusicPage.js";
 import { Layout } from "../ui/Layout.js";
 import { ToastProvider } from "../ui/toast.js";
 
@@ -22,6 +24,8 @@ export function App() {
         <Routes>
           <Route element={<Layout />}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/systems" element={<SystemsPage />} />
+            <Route path="/music" element={<MusicPage />} />
             <Route path="/campaigns/:campaignId" element={<CampaignWorkspace />}>
               <Route index element={<CampaignHome />} />
               <Route path="workshop" element={<WorkshopView />} />

@@ -1,4 +1,4 @@
-import { Link, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet } from "react-router-dom";
 import { Logo } from "./Logo.js";
 
 // Общий каркас приложения: липкая шапка с логотипом + контент страницы.
@@ -11,6 +11,10 @@ export function Layout() {
             <Logo size={28} />
             <span className="brand-name">MasterAI</span>
           </Link>
+          <nav className="app-nav" aria-label="Разделы">
+            <NavLink to="/systems">Системы</NavLink>
+            <NavLink to="/music">Музыка</NavLink>
+          </nav>
         </div>
       </header>
       <Outlet />

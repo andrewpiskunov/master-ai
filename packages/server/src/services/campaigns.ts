@@ -35,6 +35,7 @@ export class CampaignService {
       createdAt: now,
       updatedAt: now,
       coverImageId: null,
+      systemId: null,
     };
     this.db.insert(campaigns).values(row).run();
     return toCampaign(row);

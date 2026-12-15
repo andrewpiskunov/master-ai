@@ -28,7 +28,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // content-type ставим только когда есть тело: Fastify отвергает пустое
   // тело с content-type: application/json ошибкой 400 (например, approve/reject).
   const headers = init?.body != null

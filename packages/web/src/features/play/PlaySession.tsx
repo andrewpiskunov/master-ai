@@ -20,6 +20,8 @@ import { PlayImages } from "./PlayImages.js";
 import { ImagePreview } from "../images/ImageViewer.js";
 import { usePlayerScreen } from "./usePlayerScreen.js";
 import { useGameEntityEdits } from "./GameEntityEdits.js";
+import { RulesPanel } from "../systems/RulesPanel.js";
+import { AudioPlayer } from "../audio/AudioPlayer.js";
 
 // Делает названия упоминаемых документов кликабельными прямо в тексте сессии.
 function linkifyMentions(container: HTMLElement, prepared: MentionItem[]) {
@@ -108,7 +110,7 @@ export function PlaySession() {
   docRef.current = doc;
   const [docs, setDocs] = useState<Document[]>([]);
   const [campaignName, setCampaignName] = useState("");
-  const [tab, setTab] = useState<"scenario" | "docs" | "combat" | "images">("scenario");
+  const [tab, setTab] = useState<"scenario" | "docs" | "combat" | "images" | "rules">("scenario");
   const [imageTargetId, setImageTargetId] = useState<string | undefined>();
   const [imagesRevision, setImagesRevision] = useState(0);
   const imageRefreshVersion = useRef(0);
@@ -423,6 +425,9 @@ export function PlaySession() {
         </div>
       </header>
 
+      {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
+      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} />
+
       {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
 
       <div className="play-body">
@@ -458,8 +463,9 @@ export function PlaySession() {
               <button type="button" className={tab === "docs" ? "active" : ""} onClick={() => setTab("docs")}>Документы</button>
               <button type="button" className={tab === "images" ? "active" : ""} onClick={() => { if (tab !== "images") openImages(); }}>Изображения</button>
               <button type="button" className={tab === "combat" ? "active" : ""} onClick={() => setTab("combat")}>Бой</button>
+              <button type="button" className={tab === "rules" ? "active" : ""} onClick={() => setTab("rules")}>Правила</button>
             </div>
-            {/* Сценарий, документы и бой сохраняют состояние; галерея загружается при открытии. */}
+            {/* Сценарий, документы, бой и правила сохраняют состояние; галерея загружается при открытии. */}
             <div
               className="play-content play-scenario"
               style={{ display: tab === "scenario" ? undefined : "none" }}
@@ -549,6 +555,10 @@ export function PlaySession() {
                 onAiFill={aiFillCombat}
                 aiBusy={combatAiBusy}
               />
+            </div>
+
+            <div className="play-content" style={{ display: tab === "rules" ? undefined : "none" }}>
+              <RulesPanel campaignId={campaignId!} />
             </div>
           </div>
         </aside>

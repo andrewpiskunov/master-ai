@@ -41,7 +41,7 @@ describe("PlaySession (smoke)", () => {
     expect(await screen.findByText("Сценарий")).toBeInTheDocument();
     expect(screen.getByText("Документы")).toBeInTheDocument();
     expect(screen.getByText("Бой")).toBeInTheDocument();
-    expect(Array.from(document.querySelectorAll(".play-session-tabs button"), (button) => button.textContent)).toEqual(["Сценарий", "Документы", "Изображения", "Бой"]);
+    expect(Array.from(document.querySelectorAll(".play-session-tabs button"), (button) => button.textContent)).toEqual(["Сценарий", "Документы", "Изображения", "Бой", "Правила"]);
     expect(screen.getByRole("button", { name: /Следующая сессия/ })).toBeInTheDocument();
   });
 });

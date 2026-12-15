@@ -12,6 +12,8 @@ import { UsageService } from "./services/usage.js";
 import { TransferService } from "./services/transfer.js";
 import { MediaService } from "./services/media.js";
 import { WorkshopImageService } from "./services/workshop-images.js";
+import { GameSystemService } from "./services/game-systems.js";
+import { AudioService } from "./services/audio.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
 import { providerForCampaign } from "./llm/resolve.js";
@@ -28,9 +30,11 @@ import { registerLlmRoutes } from "./routes/llm.js";
 import { registerTransferRoutes } from "./routes/transfer.js";
 import { registerImageRoutes } from "./routes/images.js";
 import { registerImageGenerationRoutes } from "./routes/image-generation.js";
+import { registerSystemRoutes } from "./routes/systems.js";
+import { registerAudioRoutes } from "./routes/audio.js";
 import { loadImageGenerator, type ImageGenerator } from "./llm/image-generation.js";
 
-export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string }): FastifyInstance {
+export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string; audioDir?: string }): FastifyInstance {
   const app = Fastify();
   registerLocalOnly(app);
 
@@ -61,6 +65,8 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     usageSvc,
     mediaSvc,
     workshopImagesSvc,
+    systemsSvc: new GameSystemService(deps.db),
+    audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
     brainstormSvc,
     linksSvc: new LinkService(deps.db),
     searchSvc: new SearchService(deps.db),
@@ -79,6 +85,8 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerLlmRoutes(app, routes);
   registerTransferRoutes(app, routes);
   registerImageRoutes(app, routes);
+  registerSystemRoutes(app, routes);
+  registerAudioRoutes(app, routes);
   registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator });
 
   return app;

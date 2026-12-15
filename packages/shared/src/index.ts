@@ -8,6 +8,8 @@ export * from "./schemas/proposal.js";
 export * from "./schemas/links.js";
 export * from "./schemas/search.js";
 export * from "./schemas/consistency.js";
+export * from "./schemas/game-system.js";
+export * from "./schemas/audio.js";
 export * from "./lib/game.js";
 export * from "./lib/entity-blocks.js";
 export * from "./lib/workshop.js";

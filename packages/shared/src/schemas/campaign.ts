@@ -37,7 +37,9 @@ export type PublicLlmSettings = z.infer<typeof PublicLlmSettingsSchema>;
 export const CampaignSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
+  // Подпись системы, введённая мастером. Выбранная система с правилами — systemId.
   system: z.string().nullable(),
+  systemId: z.string().nullable().optional(),
   description: z.string().nullable(),
   realism: RealismSchema,
   llmProvider: LlmProviderSchema,
