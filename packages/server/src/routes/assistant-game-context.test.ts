@@ -3,6 +3,7 @@ import type { CompleteInput } from "@master-ai/shared";
 import { buildApp } from "../app.js";
 import { createDb } from "../db/client.js";
 import { CampaignService } from "../services/campaigns.js";
+import { ConversationService } from "../services/conversations.js";
 import { DocumentService } from "../services/documents.js";
 import { textToDoc } from "../services/proposals.js";
 
@@ -20,7 +21,7 @@ function setup() {
   opened.push({ app, sqlite });
   const create = (title: string, content: string, type = "npc", campaignId = campaign.id) =>
     documents.create({ campaignId, type, title, contentJson: textToDoc(content) });
-  return { app, campaign, session, documents, seen, create };
+  return { app, campaign, session, documents, conversations: new ConversationService(db), seen, create };
 }
 
 async function start(f: ReturnType<typeof setup>, message: string, system?: string) {
@@ -61,7 +62,9 @@ describe("game assistant campaign context", () => {
     }
     expect(sources.every((d) => !("images" in d))).toBe(true);
     expect(input.system).toContain("BRIEF: северная готика, магия требует цены.");
-    expect(input.system).toContain("CLIENT_OLD_SESSION_PLAN");
+    expect(input.system).not.toContain("CLIENT_OLD_SESSION_PLAN");
+    expect(input.system).toContain("План сессии:\nSERVER_CURRENT_SESSION_PLAN");
+    expect(input.system).toContain("сессию «Сессия 1» кампании «Маяк»");
     expect(input.system).not.toContain("FOREIGN_CAMPAIGN_SECRET");
     expect(input.system).not.toContain("DELETED_MATERIAL");
     expect(input.system).toContain("```edit-doc");
@@ -71,6 +74,16 @@ describe("game assistant campaign context", () => {
     expect(input.system).toContain("\n---\n");
     expect(input.system).not.toContain("action: update");
     expect(input.messages.at(-1)?.content).toBe("Измени карточки после разговора");
+  });
+
+  it("builds the game prompt on the server with the stored event log", async () => {
+    const f = setup();
+    const conversation = f.conversations.getOrCreateForDocument(f.campaign.id, f.session.id);
+    f.conversations.addMessage(conversation.id, "assistant", "Дверь открыта", { log: { title: "Вскрыли подвал", important: true } });
+    const input = await start(f, "Что дальше?");
+    expect(input.system).toContain("Лог событий этой сессии:\n- [важно] Вскрыли подвал");
+    expect(input.system).toContain("## Прочитай игрокам");
+    expect(input.system).toContain(`«Сессия 1» (Сессия) [id: ${f.session.id}]`);
   });
 
   it("marks oversized sources, keeps small cards and prioritizes a named full card within the shared budget", async () => {

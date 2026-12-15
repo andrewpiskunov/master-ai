@@ -15,7 +15,7 @@ function paste(target: HTMLElement, files = [new File(["map"], "map.png", { type
 }
 function Game({ docId = "d1" }: { docId?: string }) {
   const chat = useGameChat(docId);
-  return <GameChat docId={docId} campaignId="c1" chat={chat} pcs={[]} npcs={[]} documents={[]} buildSystem={() => "system"} playerView={false} currentText="" appliedBlocks={[]} onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} />;
+  return <GameChat docId={docId} campaignId="c1" chat={chat} pcs={[]} npcs={[]} documents={[]} playerView={false} currentText="" appliedBlocks={[]} onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} />;
 }
 function Chat({ kind, context = "1" }: { kind: "workshop" | "document" | "game"; context?: string }) {
   return <ToastProvider>{kind === "workshop"
@@ -47,7 +47,7 @@ describe.each(["workshop", "document", "game"] as const)("%s image composer", (k
     expect(api.startBrainstorm).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
     if (kind === "workshop") await waitFor(() => expect(api.startBrainstorm).toHaveBeenCalledWith("c1", "", [image]));
-    else await waitFor(() => expect(api.startAssistant).toHaveBeenCalledWith("d1", "", expect.any(String), expect.objectContaining({ images: [image] })));
+    else await waitFor(() => expect(api.startAssistant).toHaveBeenCalledWith("d1", "", kind === "game" ? undefined : expect.any(String), expect.objectContaining({ images: [image] })));
     expect(api.uploadImage).toHaveBeenCalledWith("c1", { name: "map.png", dataUrl: "data:image/png;base64,bWFw" });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Убрать map.png" })).not.toBeInTheDocument());
   });

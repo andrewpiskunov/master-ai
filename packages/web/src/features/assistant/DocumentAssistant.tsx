@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { MessageMeta } from "@master-ai/shared";
+import { entityBlocksPrompt, type MessageMeta } from "@master-ai/shared";
 import { ImageAttachments } from "../images/ImageAttachments.js";
 import { AssistantMessageMedia } from "./AssistantMessageMedia.js";
 import { useImageDraft, imageError } from "../images/useImageDraft.js";
@@ -8,7 +8,7 @@ import { api } from "../../api/client.js";
 import { Markdown } from "../../ui/Markdown.js";
 import { MentionTextarea } from "../../ui/MentionTextarea.js";
 import { useToast } from "../../ui/toast.js";
-import { entityBlocksPrompt, parseAssistant, type EditEntity, type NewEntity } from "./assistant-blocks.js";
+import { parseAssistant, type EditEntity, type NewEntity } from "./assistant-blocks.js";
 import { AssistantAnswer } from "./AssistantAnswer.js";
 
 interface Msg { role: "user" | "assistant"; content: string; createdAt?: string; meta?: MessageMeta }

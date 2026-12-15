@@ -19,6 +19,14 @@ export interface MessageMeta {
   workshopTopicStart?: true;
 }
 
+// Лог событий текстом — для промпта ИИ-мастера, итогов сессии и сбора участников боя.
+export function gameLogText(messages: { meta?: MessageMeta }[]): string {
+  return messages
+    .filter((m) => m.meta?.log)
+    .map((m) => `- ${m.meta!.log!.important ? "[важно] " : ""}${m.meta!.log!.title}`)
+    .join("\n");
+}
+
 // Вырезает служебный блок ```log {"title":…,"important":…}``` из ответа ИИ.
 // Незакрытый блок (стрим ещё идёт) — прячем хвост; битый JSON — блок убираем, log null.
 // after — текст ПОСЛЕ log-блока: по контракту блок завершает ответ, но модель может

@@ -19,7 +19,7 @@ const reply = { id: "answer", role: "assistant" as const, content: "Обрабо
 
 function Game({ onImagesChange }: { onImagesChange: () => void }) {
   const chat = useGameChat("d1", undefined, onImagesChange);
-  return <GameChat docId="d1" campaignId="c1" chat={chat} pcs={[]} npcs={[]} documents={[]} buildSystem={() => "system"} playerView={false} currentText="" appliedBlocks={[]} onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} onImagesChange={onImagesChange} />;
+  return <GameChat docId="d1" campaignId="c1" chat={chat} pcs={[]} npcs={[]} documents={[]} playerView={false} currentText="" appliedBlocks={[]} onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} onImagesChange={onImagesChange} />;
 }
 function Chat({ kind, onImagesChange = vi.fn(), docId = "d1" }: { kind: "document" | "game"; onImagesChange?: () => void; docId?: string }) {
   return <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ToastProvider>{kind === "document"

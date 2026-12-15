@@ -1,4 +1,4 @@
-import { activeWorkshopHistory, DOCUMENT_TEMPLATES, realismHint, type BrainstormResponse, type ConsistencyIssue, type ImageAttachment, type LlmMessage, type Proposal } from "@master-ai/shared";
+import { activeWorkshopHistory, DOCUMENT_TEMPLATES, gameLogText, realismHint, type BrainstormResponse, type ConsistencyIssue, type ImageAttachment, type LlmMessage, type Proposal } from "@master-ai/shared";
 import type { LLMProvider } from "../llm/provider.js";
 import { parseProposals } from "../llm/parse-proposals.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
@@ -221,10 +221,7 @@ export class BrainstormService {
     // Лог событий игрового чата; для старых сессий — ручной текстовый лог из fields.
     const conv = this.deps.conversations.getOrCreateForDocument(sess.campaignId, sessionId);
     const msgs = this.deps.conversations.listMessages(conv.id);
-    const gameLog = msgs
-      .filter((m) => m.meta?.log)
-      .map((m) => `- ${m.meta!.log!.important ? "[важно] " : ""}${m.meta!.log!.title}`)
-      .join("\n");
+    const gameLog = gameLogText(msgs);
     const legacy = typeof sess.fields?.sessionLog === "string" ? sess.fields.sessionLog : "";
     const log = (gameLog || legacy).slice(0, 4000);
     const chatTail = msgs.slice(-30)

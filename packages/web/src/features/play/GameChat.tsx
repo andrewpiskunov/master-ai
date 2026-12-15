@@ -94,7 +94,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId]);
 
-  async function send(text: string, actor: Actor, system: string, images?: ImageAttachment[]) {
+  async function send(text: string, actor: Actor, images?: ImageAttachment[]) {
     const t = text.trim();
     if ((!t && !images?.length) || busy || sendingRef.current) return false;
     sendingRef.current = true;
@@ -105,7 +105,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
     setMessages((prev) => [...prev, { role: "user", content: t, meta }, { role: "assistant", content: "" }]);
     setBusy(true);
     try {
-      await api.startAssistant(docId, t, system, { mode: "game", meta, ...(images?.length ? { images } : {}) });
+      await api.startAssistant(docId, t, undefined, { mode: "game", meta, ...(images?.length ? { images } : {}) });
       if (!scope.alive || scopeRef.current !== scope) return false;
       void pollJob(true);
       return true;
@@ -141,7 +141,7 @@ export type GameChatState = ReturnType<typeof useGameChat>;
 
 // Центральная колонка режима игры: лента чата с ИИ-мастером, чипы акторов, поле ввода.
 export function GameChat({
-  docId, campaignId, chat, pcs, npcs, documents, buildSystem, playerView,
+  docId, campaignId, chat, pcs, npcs, documents, playerView,
   currentText, appliedBlocks, docUpdatedAt, onApply, onCreateEntity, onEditEntity,
   mentions, onMentionClick, onImagesChange,
 }: {
@@ -151,7 +151,6 @@ export function GameChat({
   pcs: { id: string; title: string }[];
   npcs: { id: string; title: string }[];
   documents: { id?: string; title: string; type: string }[];
-  buildSystem: () => string;
   playerView: boolean;
   currentText: string;
   appliedBlocks: string[];
@@ -195,7 +194,7 @@ export function GameChat({
     try {
       const attached = images.items.length ? await images.upload(campaignId ?? (await api.getDocument(docId)).campaignId) : [];
       if (!images.isCurrent()) return;
-      const started = await chat.send(text, actor, buildSystem(), attached.length ? attached : undefined);
+      const started = await chat.send(text, actor, attached.length ? attached : undefined);
       if (started && images.isCurrent()) { setInput(""); images.clear(); }
     } catch (error) {
       if (images.isCurrent()) showToast(imageError(error));

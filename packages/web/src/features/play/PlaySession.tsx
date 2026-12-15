@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
-import { getDocumentType, type Document } from "@master-ai/shared";
+import { gameLogText, getDocumentType, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
@@ -10,7 +10,7 @@ import { Markdown } from "../../ui/Markdown.js";
 import { contentToHtml } from "../documents/editor/contentToHtml.js";
 import { pmText } from "../../lib/prosemirror-text.js";
 import { markdownToDoc } from "../documents/editor/DocumentEditor.js";
-import { blockKey, entityBlocksPrompt, parseAssistant, type NewEntity } from "../assistant/assistant-blocks.js";
+import { blockKey, parseAssistant, type NewEntity } from "../assistant/assistant-blocks.js";
 import { CombatTracker, type CombatState } from "./CombatTracker.js";
 import { TypeTag, TypeBadge } from "../campaigns/shared.js";
 import { prepareMentions, matchMentions, type MentionItem } from "../../lib/mentions.js";
@@ -215,41 +215,6 @@ export function PlaySession() {
     openMentionedDocs(content);
     parseAssistant(content).newDocs.forEach((nd) => showProposedDoc(nd));
   }, () => { void refreshImages(); });
-
-  // Текстовое представление лога событий — для промпта ИИ-мастера и сбора боя.
-  const gameLogText = (msgs: GameMsg[]) =>
-    msgs.filter((m) => m.meta?.log)
-      .map((m) => `- ${m.meta!.log!.important ? "[важно] " : ""}${m.meta!.log!.title}`)
-      .join("\n");
-
-  // Системный промпт ИИ-мастера: план сессии + лог + правила формата ответа.
-  function buildGameSystem(): string {
-    const d = docRef.current;
-    const logLines = gameLogText(chat.messages);
-    return (
-      `Ты — ИИ-мастер настольной ролевой игры, помогаешь живому мастеру вести сессию «${d?.title ?? ""}» кампании «${campaignName}». Всегда отвечай по-русски.\n\n` +
-      `План сессии:\n${d ? pmText(d.contentJson).trim() || "(пусто)" : "(пусто)"}\n\n` +
-      (logLines ? `Лог событий этой сессии:\n${logLines}\n\n` : "") +
-      `Сообщения вида «Действие (Имя): …» — заявки персонажей игроков или NPC. На такую заявку отвечай СТРОГО в формате:\n` +
-      `## Прочитай игрокам\n<ВСЁ художественное — только здесь: сцена целиком, реплики и реакции NPC, атмосфера; 2–8 предложений, читается игрокам вслух>\n` +
-      `## Скрытое для мастера\n<НЕОБЯЗАТЕЛЬНАЯ секция: 1–4 коротких пункта «- …» о том, чего игроки НЕ знают — сложности предстоящих проверок, ловушки и засады, истинные мотивы и планы NPC, последствия, которые сработают позже. НИКАКОГО повествования, диалогов и повторов сцены. Если скрывать нечего — пропусти секцию целиком, это нормально для большинства ответов>\n` +
-      `Жёсткие правила заявок:\n` +
-      `- НЕ пересказывай и не цитируй саму заявку, НЕ пиши префикс «Действие (…)» в ответе.\n` +
-      `- После секции «Скрытое для мастера» не пиши НИЧЕГО, кроме служебного log-блока.\n` +
-      `- НИКОГДА не предлагай варианты действий и «следующие шаги» — решения принимают живой мастер и игроки за столом.\n` +
-      `- Не повторяй один и тот же текст дважды: «Прочитай игрокам» — это ПОЛНАЯ сцена-ответ на заявку, а не вступление к ней.\n` +
-      `В САМОМ КОНЦЕ такого ответа добавь служебный блок:\n` +
-      "```log\n" +
-      `{"title": "<краткий заголовок события, 3–7 слов>", "important": <true только для поворотных событий: смерть, крупная находка, раскрытие тайны, начало и исход боя; иначе false>}\n` +
-      "```\n\n" +
-      `Образец правильного ответа на заявку (следуй ему по структуре и объёму, log-блок — последняя строка ответа):\n` +
-      `## Прочитай игрокам\nДверь со скрипом поддаётся. За ней — тёмный коридор; пахнет сыростью, где-то впереди мерно капает вода. У дальней стены угадывается силуэт сундука.\n` +
-      `## Скрытое для мастера\n- Перед сундуком растяжка: Восприятие СЛ 13, иначе дротики, 1d4 урона.\n- Скрип двери услышал охранник этажом выше — появится через 2 раунда.\n` +
-      "```log\n" + `{"title": "Партия вскрыла дверь в подвал", "important": false}\n` + "```\n\n" +
-      `Остальные сообщения — вопросы мастера тебе: отвечай обычным текстом и без log-блока. Но если в ответе есть текст, который мастер будет читать игрокам вслух (вступление, описание сцены, реплики NPC), — оформи его секцией «## Прочитай игрокам»; а всё, что игрокам знать рано (сюрпризы, скрытые механики, истинные планы NPC), — короткими пунктами в «## Скрытое для мастера». Порядок частей: сначала обычный текст мастеру, затем «Прочитай игрокам», затем «Скрытое для мастера». НЕ выдумывай свои заголовки вроде «Вступление (читать вслух)» — только эти две секции.\n\n` +
-      entityBlocksPrompt(docs.map((x) => ({ id: x.id, title: x.title, type: x.type })))
-    );
-  }
 
   // Переход из лога к сообщению в ленте чата.
   function jumpToMessage(messageId: string) {
@@ -469,7 +434,6 @@ export function PlaySession() {
             pcs={pcs}
             npcs={npcs}
             documents={docs.map((d) => ({ id: d.id, title: d.title, type: d.type }))}
-            buildSystem={buildGameSystem}
             playerView={playerView}
             currentText={pmText(doc.contentJson).trim()}
             appliedBlocks={(doc.fields?.appliedDocBlocks as string[] | undefined) ?? []}

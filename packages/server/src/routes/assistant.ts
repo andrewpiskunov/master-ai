@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AssistantJobService } from "../services/assistant-jobs.js";
 import { buildImageActionsContext, IMAGE_ACTIONS_PROMPT } from "../services/image-actions-context.js";
 import { parseImageActions } from "../llm/parse-proposals.js";
+import { buildGamePrompt } from "../services/game-prompt.js";
 import { buildWorkshopContext } from "../services/workshop-context.js";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
 
@@ -15,6 +16,7 @@ const MessageMetaSchema = z.object({
 const AssistantStartSchema = z.object({
   message: z.string(),
   imageIds: ImageIdsSchema.optional(),
+  // Промпт помощника документа. Игровой промпт сервер собирает сам.
   system: z.string().optional(),
   // Игровой чат режима игры: история префиксуется актором, ответ получает мету лога.
   mode: z.literal("game").optional(),
@@ -57,9 +59,12 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
     // Контроллер остановки: stop() обрывает генерацию у провайдера (CLI/HTTP) сразу.
     const abort = new AbortController();
     const currentDocuments = documentsSvc.listByCampaign(doc.campaignId);
-    const brief = parsed.data.mode === "game" ? campaignsSvc.get(doc.campaignId)?.description?.trim() : undefined;
+    const campaign = parsed.data.mode === "game" ? campaignsSvc.get(doc.campaignId) : undefined;
+    const brief = campaign?.description?.trim();
     const system = [
-      parsed.data.system,
+      parsed.data.mode === "game"
+        ? buildGamePrompt({ session: doc, campaignName: campaign?.name ?? "", messages: storedHistory, documents: currentDocuments })
+        : parsed.data.system,
       brief ? `Бриф кампании (учитывай тон, жанр, мир и домашние правила):\n${brief}` : undefined,
       parsed.data.mode === "game" ? buildWorkshopContext(currentDocuments, [], parsed.data.message, {}, "game") : undefined,
       IMAGE_ACTIONS_PROMPT,
