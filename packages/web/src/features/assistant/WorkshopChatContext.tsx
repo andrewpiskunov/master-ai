@@ -68,6 +68,8 @@ function WorkshopChatProviderContent({
   const [world, setWorld] = useState<WorldState | null>(null);
   const [worldBusy, setWorldBusy] = useState(false);
   const worldTokenRef = useRef(0);
+  // Беседа, для которой сводку уже запрашивали сами: после ошибки не повторяем, пока беседа не вырастет.
+  const worldAttemptRef = useRef<{ scope: object; count: number } | null>(null);
   const activeMessageCount = activeWorkshopHistory(messages).length;
   // Как только в беседе появилось хоть одно сообщение (приветствие или реплика
   // пользователя) — прекращаем опрос, чтобы он не затирал сообщения.
@@ -210,6 +212,7 @@ function WorkshopChatProviderContent({
         setMessages((prev) => [...prev, marker]);
         // Уже запущенная сводка прежней темы не должна вернуться в новый чат.
         worldTokenRef.current++;
+        worldAttemptRef.current = null;
         setWorld(null);
         setWorldBusy(false);
         // Reconcile any final stopped reply without letting the previous poll
@@ -260,8 +263,12 @@ function WorkshopChatProviderContent({
 
   // Один раз подтягиваем сводку, когда в беседе уже есть обмен репликами.
   useEffect(() => {
-    if (!world && !worldBusy && activeMessageCount >= 2) refreshWorld();
-  }, [activeMessageCount, world, worldBusy, refreshWorld]);
+    if (world || worldBusy || busy || activeMessageCount < 2) return;
+    const last = worldAttemptRef.current;
+    if (last?.scope === scope && last.count === activeMessageCount) return;
+    worldAttemptRef.current = { scope, count: activeMessageCount };
+    refreshWorld();
+  }, [activeMessageCount, world, worldBusy, busy, scope, refreshWorld]);
 
   return <Ctx.Provider value={{ campaignId, messages, proposals, busy, topicBusy, startTopic, awaitingWelcome, draft, setDraft, images, send, stop, approve, reject, world, worldBusy, refreshWorld }}>{children}</Ctx.Provider>;
 }

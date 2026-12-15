@@ -61,6 +61,27 @@ describe("workshop topic controls", () => {
     expect(screen.getByText(/напишите первый вопрос новой темы/i)).toBeInTheDocument();
   });
 
+  it("does not repeat a failed world summary until the conversation grows or the user asks", async () => {
+    // Отказ приходит не сразу, как у настоящего провайдера: мгновенный скрыл бы повторы.
+    vi.mocked(api.worldSummary).mockImplementation(() => new Promise((_, reject) => { setTimeout(() => reject(new Error("provider unavailable")), 10); }));
+    vi.mocked(api.startBrainstorm).mockResolvedValue({ started: true });
+    render(<Workshop />);
+    await screen.findByText("Не удалось обновить сводку мира");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect(api.worldSummary).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByTitle("Обновить сводку"));
+    await waitFor(() => expect(screen.getByTitle("Обновить сводку")).toBeEnabled());
+    expect(api.worldSummary).toHaveBeenCalledTimes(2);
+
+    vi.mocked(api.getConversation).mockResolvedValue([...history, { id: "u2", role: "user", content: "Ещё вопрос", createdAt: "y" }, { id: "a2", role: "assistant", content: "Новый ответ", createdAt: "y" }]);
+    vi.mocked(api.worldSummary).mockResolvedValue({ summary: "Сводка после восстановления", question: "" });
+    await userEvent.type(screen.getByRole("textbox", { name: "Сообщение" }), "Ещё вопрос");
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    expect(await screen.findByText("Сводка после восстановления")).toBeInTheDocument();
+    expect(api.worldSummary).toHaveBeenCalledTimes(3);
+  });
+
   it("ignores a late world summary from the previous topic", async () => {
     let finish!: (value: { summary: string; question: string }) => void;
     vi.mocked(api.worldSummary).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
