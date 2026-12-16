@@ -42,7 +42,9 @@ async function fill() {
 }
 
 it("повторный пересказ берёт общий журнал по явной связи и передаёт его в сообщении", async () => {
-  vi.mocked(request).mockResolvedValue({ log: "События с голосом и финалом", count: 1, omittedImportant: 2 });
+  // Страница запрашивает ещё и фонотеку.
+  vi.mocked(request).mockImplementation(async (url) => url.endsWith("/recap-log")
+    ? { log: "События с голосом и финалом", count: 1, omittedImportant: 2 } : []);
   vi.mocked(streamComplete).mockImplementation(async (_, chunk) => {
     chunk("Герои нашли ключ.");
     return "Герои нашли ключ.";
