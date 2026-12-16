@@ -21,6 +21,7 @@ const defaults = SpeechSettingsSchema.parse({ baseUrl: "http://127.0.0.1:8080", 
 export function SpeechSettingsForm() {
   const [view, setView] = useState<SpeechSettingsView | null>(null);
   const [settings, setSettings] = useState(defaults);
+  const [configured, setConfigured] = useState(false);
   const [key, setKey] = useState("");
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,6 +34,7 @@ export function SpeechSettingsForm() {
       if (!active) return;
       setView(data);
       setSettings(data.settings ?? defaults);
+      setConfigured(!!data.settings);
     }).catch(() => {
       if (active) setError("Не удалось загрузить настройки речи. Обновите страницу.");
     });
@@ -79,44 +81,47 @@ export function SpeechSettingsForm() {
     <form className="speech-settings" aria-label="Распознавание речи"
       onChange={() => { setError(""); setMessage(""); }}
       onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
-      <fieldset disabled={busy}>
-        <legend>Распознавание речи</legend>
-        <label>Адрес сервера
-          <input type="url" required maxLength={500} value={settings.baseUrl}
-            onChange={(e) => { setSettings({ ...settings, baseUrl: e.target.value }); setKey(""); }} />
-        </label>
-        <div className="speech-destination" aria-live="polite">
-          <strong>{!url ? "Укажите адрес сервера." : isLocalSpeechServer(url)
-            ? "Звук остаётся на компьютере." : "Звук уходит на " + url.host + "."}</strong>
-          <div className="muted">Для живого анализа текст реплик получает нейросеть кампании.</div>
-        </div>
-        <label>Путь к API
-          <input required maxLength={200} value={settings.path} onChange={(e) => setSettings({ ...settings, path: e.target.value })} />
-        </label>
-        <div className="speech-model">
-          <ModelSelect id="speech-model" label="Модель" emptyLabel="Выбирает сервер" value={settings.model}
-            models={url && !isLocalSpeechServer(url) ? cloudModels : localModels} onChange={(model) => setSettings({ ...settings, model })} />
-          <label>Язык
-            <input maxLength={10} value={settings.language} onChange={(e) => setSettings({ ...settings, language: e.target.value })} />
+      {/* Настроенный сервер сворачиваем: перед игрой важнее микрофоны. */}
+      <details open={!configured}>
+        <summary>Распознавание речи{view.settings && <span className="muted"> · {speechServer(view.settings.baseUrl)?.host}</span>}</summary>
+        <fieldset disabled={busy}>
+          <label>Адрес сервера
+            <input type="url" required maxLength={500} value={settings.baseUrl}
+              onChange={(e) => { setSettings({ ...settings, baseUrl: e.target.value }); setKey(""); }} />
           </label>
-        </div>
-        <label>Ключ API
-          <input type="password" autoComplete="new-password" value={key} maxLength={4096} disabled={remove}
-            placeholder={view.hasApiKey && !changedServer ? "Сохранён" : "Если требуется сервером"}
-            onChange={(e) => setKey(e.target.value)} />
-        </label>
-        {changedServer && <p className="muted">При смене сервера сохранённый ключ удалится.</p>}
-        {view.hasApiKey && !changedServer && (
-          <label className="checkbox">
-            <input type="checkbox" checked={remove} onChange={(e) => { setRemove(e.target.checked); setKey(""); }} />
-            Удалить сохранённый ключ
+          <label>Путь к API
+            <input required maxLength={200} value={settings.path} onChange={(e) => setSettings({ ...settings, path: e.target.value })} />
           </label>
-        )}
-        <div className="speech-actions">
-          <button type="submit" disabled={!dirty}>Сохранить</button>
-          <button type="button" className="btn-ghost" disabled={dirty} onClick={() => void submit(true)}>Проверить</button>
-        </div>
-      </fieldset>
+          <div className="speech-model">
+            <ModelSelect id="speech-model" label="Модель" emptyLabel="Выбирает сервер" value={settings.model}
+              models={url && !isLocalSpeechServer(url) ? cloudModels : localModels} onChange={(model) => setSettings({ ...settings, model })} />
+            <label>Язык
+              <input maxLength={10} value={settings.language} onChange={(e) => setSettings({ ...settings, language: e.target.value })} />
+            </label>
+          </div>
+          <label>Ключ API
+            <input type="password" autoComplete="new-password" value={key} maxLength={4096} disabled={remove}
+              placeholder={view.hasApiKey && !changedServer ? "Сохранён" : "Если требуется сервером"}
+              onChange={(e) => setKey(e.target.value)} />
+          </label>
+          {changedServer && <p className="muted">При смене сервера сохранённый ключ удалится.</p>}
+          {view.hasApiKey && !changedServer && (
+            <label className="checkbox">
+              <input type="checkbox" checked={remove} onChange={(e) => { setRemove(e.target.checked); setKey(""); }} />
+              Удалить сохранённый ключ
+            </label>
+          )}
+        </fieldset>
+      </details>
+      <div className="speech-destination" aria-live="polite">
+        <strong>{!url ? "Укажите адрес сервера." : isLocalSpeechServer(url)
+          ? "Звук остаётся на компьютере." : "Звук уходит на " + url.host + "."}</strong>
+        <div className="muted">Для живого анализа текст реплик получает нейросеть кампании.</div>
+      </div>
+      <div className="speech-actions">
+        {dirty && <button type="submit" disabled={busy}>Сохранить</button>}
+        <button type="button" className="btn-ghost" disabled={dirty || busy} onClick={() => void submit(true)}>Проверить</button>
+      </div>
       {error && <p role="alert">{error}</p>}
       <div role="status" className="muted">{busy ? "Подождите…" : message || (dirty && "Сохраните настройки перед проверкой.")}</div>
     </form>

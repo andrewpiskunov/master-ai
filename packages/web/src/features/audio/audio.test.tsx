@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AudioTagsSchema, type AudioTrack } from "@master-ai/shared";
+import { AudioTagsSchema, LiveSceneSchema, type AudioScene, type AudioTrack } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { audioApi } from "../../api/audio.js";
 import { AudioPlayer } from "./AudioPlayer.js";
 import { MusicPage } from "./MusicPage.js";
-import { playerRemote } from "./player-remote.js";
+import { musicScene } from "./music-scene.js";
 import { UploadTracks } from "./UploadTracks.js";
 
 function track(i: number): AudioTrack {
@@ -263,21 +263,28 @@ it("затухает файл → YouTube → файл, синхронизиру
   expect(playing.size).toBe(1);
 });
 
-it("включает трек по просьбе голосового режима и отличает его от выбора мастера", async () => {
-  const songs = [track(1), track(2), { ...track(3), kind: "ambient" as const }];
-  const { unmount } = await game(songs);
-  expect(playerRemote.getState()).toMatchObject({ trackId: null, playing: false });
+it("меняет музыку по сцене голосового режима, но не снимает паузу мастера", async () => {
+  const { container, unmount } = await game([track(1), track(2), { ...track(3), kind: "ambient" }]);
+  const name = () => container.querySelector(".audio-name");
+  // Сцену подтверждают два анализа подряд.
+  const twice = (scene: AudioScene) => act(() => {
+    for (let i = 0; i < 2; i++) musicScene.send(LiveSceneSchema.parse({ scene }));
+  });
+  twice("tavern");
+  expect(name()).toHaveTextContent("Трек 1");
+  expect(name()).toHaveAttribute("title", expect.stringContaining("выбрано по сцене"));
+  press("Пауза");
+  twice("combat");
+  expect(name()).toHaveTextContent("Трек 1");
+  expect(screen.getByLabelText("Воспроизвести")).toBeInTheDocument();
   press("Воспроизвести");
-  expect(playerRemote.getState()).toMatchObject({ trackId: songs[0].id, playing: true, startedBy: "manual" });
-  act(() => { playerRemote.play(songs[1].id); });
-  expect(playerRemote.getState()).toMatchObject({ trackId: songs[1].id, startedBy: "auto" });
-  act(() => { playerRemote.play(songs[2].id); playerRemote.play("чужой"); });
-  expect(playerRemote.getState().trackId).toBe(songs[1].id);
+  await tick(90_000);
+  twice("combat");
+  expect(name()).toHaveTextContent("Трек 2");
   press("Следующий трек");
-  expect(playerRemote.getState()).toMatchObject({ trackId: songs[0].id, startedBy: "manual" });
+  expect(name()?.getAttribute("title")).toBe("Трек 1");
   unmount();
-  expect(playerRemote.getState()).toMatchObject({ trackId: null, playing: false, startedBy: null });
-  expect(playerRemote.play(songs[0].id)).toBe(false);
+  expect(() => twice("combat")).not.toThrow();
 });
 
 it("не монтирует отменённое видео и игнорирует запоздалые ответы при быстром переключении", async () => {

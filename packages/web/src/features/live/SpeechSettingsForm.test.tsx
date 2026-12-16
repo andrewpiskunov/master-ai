@@ -14,6 +14,8 @@ it("предупреждает о передаче звука и смене кл
   vi.stubGlobal("fetch", fetch);
   render(<SpeechSettingsForm />);
   expect(await screen.findByText("Звук остаётся на компьютере.")).toBeVisible();
+  expect(screen.getByLabelText("Адрес сервера")).not.toBeVisible();
+  await userEvent.click(screen.getByText("Распознавание речи"));
   expect(screen.getByLabelText("Ключ API")).toHaveValue("");
   const input = screen.getByLabelText("Адрес сервера");
   await userEvent.clear(input);
@@ -40,11 +42,11 @@ it("оставляет ключ при смене модели, удаляет �
   render(<SpeechSettingsForm />);
   expect(await screen.findByLabelText("Модель")).toHaveDisplayValue("Другая модель…");
   await userEvent.type(screen.getByLabelText("Модель, своё название"), "2");
-  const save = screen.getByRole("button", { name: "Сохранить" });
-  await userEvent.click(save);
+  const save = () => userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+  await save();
   expect(JSON.parse(fetch.mock.calls[1][1].body)).not.toHaveProperty("apiKey");
   await userEvent.click(screen.getByLabelText("Удалить сохранённый ключ"));
-  await userEvent.click(save);
+  await save();
   expect(JSON.parse(fetch.mock.calls[2][1].body).apiKey).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Проверить" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Проверьте ключ.");

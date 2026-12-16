@@ -23,7 +23,7 @@ function instructions({ hints, journal }: LiveSettings) {
     `scene: ${AudioSceneSchema.options.join("|")} или null. moods: до 3 из ${AudioMoodSchema.options.join("|")}. energy 1–5, confidence 0–1.`,
     `Ключевой момент: ${LiveMomentSchema.options.join("|")} или null.`,
     journal && "events: 0–2 новых факта по 3–7 слов с номером реплики, important только для поворотов сюжета.",
-    hints && "hints: 0–2 подсказки только в ключевой момент. Проверка и названия 2–3 исходов строго по системе. Для трёх диапазонов укажи все три. rule — номер переданного раздела или null.",
+    hints && "hints: 0–2 подсказки только в ключевой момент. Проверка и названия 2–3 исходов строго по системе, только возможные для этой проверки. Для трёх диапазонов укажи все три. rule — номер переданного раздела или null.",
     JSON.stringify(example),
   ].filter(Boolean).join("\n");
 }

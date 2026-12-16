@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ListMusic, Pause, Play, Repeat, SkipForward, Sparkles, Volume2 } from "lucide-react";
-import { pickAudio, type AudioLink, type AudioSuggestion, type AudioTrack, type Document } from "@master-ai/shared";
+import { autoMusic, pickAudio, type AudioLink, type AudioSuggestion, type AudioTrack, type AutoMusicState, type Document, type LiveScene } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { MusicPlayer } from "./music-player.js";
-import { playerRemote, type PlayerState } from "./player-remote.js";
+import { musicScene } from "./music-scene.js";
 import { Sounds } from "./Sounds.js";
 import { TrackPicker } from "./TrackPicker.js";
 import { audioError, clockTime } from "./track-info.js";
 import "./audio.css";
+
+// manual — трек включил или остановил мастер, auto — голосовой режим или переход к следующему.
+type StartedBy = "manual" | "auto" | null;
 
 const volumeKey = "master-ai.music.volume";
 function savedVolume() {
@@ -25,12 +28,15 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
   const failed = useRef(new Set<string>());
   const selected = useRef<AudioTrack>();
   const advance = useRef<(error?: string) => void>();
+  const auto = useRef<AutoMusicState>();
+  const onScene = useRef<(scene: LiveScene) => void>();
   const [tracks, setTracks] = useState<AudioTrack[]>([]);
   const [links, setLinks] = useState<AudioLink[]>([]);
   const [history, setHistory] = useState<string[]>([]);
   const [current, setCurrent] = useState<AudioTrack>();
   const [playing, setPlaying] = useState(false);
-  const [startedBy, setStartedBy] = useState<PlayerState["startedBy"]>(null);
+  const [startedBy, setStartedBy] = useState<StartedBy>(null);
+  const [reason, setReason] = useState("");
   const [volume, setVolume] = useState(savedVolume);
   const [repeat, setRepeat] = useState(false);
   const [time, setTime] = useState(0);
@@ -71,7 +77,13 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
     setPlaying(false);
   }
 
-  function play(track: AudioTrack, resume = false, recovering = false, by: PlayerState["startedBy"] = "manual") {
+  // Паузу мастера автоматика не снимает.
+  function pause() {
+    stop();
+    setStartedBy("manual");
+  }
+
+  function play(track: AudioTrack, resume = false, recovering = false, by: StartedBy = "manual", why = "") {
     if (!player.current || track.kind !== "music") return;
     if (!recovering) {
       failed.current.clear();
@@ -83,6 +95,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
       selected.current = track;
       setCurrent(track);
       setStartedBy(by);
+      setReason(why);
       setHistory((prev) => [track.id, ...prev].slice(0, 5));
     }
     setPicker(false);
@@ -92,7 +105,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
 
   // Следующим ставим трек с той же сценой или настроением: после боевой темы не должна
   // включиться таверна. Если похожих нет, идём по списку.
-  function next(recovering = false, by: PlayerState["startedBy"] = "manual") {
+  function next(recovering = false, by: StartedBy = "manual") {
     const from = selected.current;
     const { scenes = [], moods = [], energy } = from?.tags ?? {};
     const index = available.findIndex((t) => t.id === from?.id);
@@ -106,17 +119,16 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
     play(track, false, recovering, by);
   }
 
-  // Голосовой режим включает трек по id и узнаёт отсюда, что играет и кто это выбрал.
-  useEffect(() => playerRemote.connect({
-    play: (id) => {
-      const track = available.find((t) => t.id === id);
-      if (track) play(track, false, false, "auto");
-    },
-  }), [available]);
-  useEffect(() => {
-    playerRemote.setState({ ...playerRemote.getState(), trackId: current?.id ?? null, playing, startedBy });
-  }, [current, playing, startedBy]);
-  useEffect(() => () => playerRemote.setState({ trackId: null, playing: false, startedBy: null, locked: false }), []);
+  onScene.current = (scene) => {
+    const decision = autoMusic({
+      state: auto.current, now: Date.now(), scene, tracks, links, history,
+      player: { trackId: current?.id ?? null, playing, startedBy },
+    });
+    auto.current = decision.state;
+    const track = decision.action === "switch" && tracks.find((t) => t.id === decision.trackId);
+    if (track) play(track, false, false, "auto", decision.reason);
+  };
+  useEffect(() => musicScene.connect((scene) => onScene.current?.(scene)), []);
 
   advance.current = (message) => {
     const track = selected.current;
@@ -157,9 +169,9 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
         onEnded={(e) => { if (player.current?.isCurrent(e.currentTarget)) advance.current?.(); }}
         onError={(e) => { if (player.current?.isCurrent(e.currentTarget)) player.current.fileError(); }} />)}
       <button className="btn-ghost" onClick={() => { setSuggestion(undefined); setPicker(true); }}><ListMusic size={16} /> Выбрать трек</button>
-      <strong className="audio-name" title={current?.title}>{current?.title ?? (available.length ? "Музыка" : "Нет музыки")}</strong>
+      <strong className="audio-name" title={current && [current.title, reason && `выбрано по сцене: ${reason}`].filter(Boolean).join(" · ")}>{current?.title ?? (available.length ? "Музыка" : "Нет музыки")}</strong>
       <button aria-label={playing ? "Пауза" : "Воспроизвести"} disabled={!current && !available.length}
-        onClick={() => playing ? stop() : current ? play(current, true) : next()}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
+        onClick={() => playing ? pause() : current ? play(current, true) : next()}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
       <button aria-label="Следующий трек" disabled={!available.length} className="btn-ghost" onClick={() => next()}><SkipForward size={15} /></button>
       <button aria-label="Повтор" aria-pressed={repeat} className="btn-ghost" onClick={() => setRepeat(!repeat)}><Repeat size={15} /></button>
       <span className="muted">{clockTime(time)}</span>
