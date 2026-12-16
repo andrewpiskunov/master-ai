@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, MessagesSquare, Star } from "lucide-react";
+import { Button, EmptyState, ErrorMessage, Loading, Row, Switch } from "../../ui/Controls.js";
+import { ArrowLeft, Star } from "lucide-react";
 import { useCampaign } from "../campaigns/shared.js";
 import { reviewApi, reviewError, type JournalEntry } from "./TranscriptReviewApi.js";
 import { TranscriptReviewCards } from "./TranscriptReviewCards.js";
-import { TranscriptReviewLines, type View } from "./TranscriptReviewLines.js";
+import { dayDividers, ReviewStar, TranscriptReviewLines, type View } from "./TranscriptReviewLines.js";
 import type { Utterance } from "@master-ai/shared";
 import "./TranscriptReview.css";
 
@@ -17,6 +18,8 @@ export function TranscriptReview() {
 }
 
 function Review({ sessionId, title, campaignId }: { sessionId: string; title: string; campaignId: string }) {
+  const { campaign } = useCampaign();
+  const [only, setOnly] = useState(false);
   const [journal, setJournal] = useState<JournalEntry[]>();
   const [error, setError] = useState("");
   const [eventIds, setEventIds] = useState<string[]>([]);
@@ -37,56 +40,58 @@ function Review({ sessionId, title, campaignId }: { sessionId: string; title: st
     if (entry.important) setEventIds((ids) => [...ids, entry.id]);
   }
 
+  const visible = journal?.filter((item) => !only || eventIds.includes(item.id));
+  const dates = dayDividers(visible?.map((e) => e.at) ?? []);
   return (
-    <div className="view view-wide transcript-review">
-      <header className="view-head">
-        <Link to={`/campaigns/${campaignId}`} className="btn btn-ghost" aria-label="К обзору кампании"><ArrowLeft size={17} /></Link>
-        <div>
-          <h1 className="page-title">Разобрать запись</h1>
-          <Link to={`/campaigns/${campaignId}/documents/${sessionId}`}>{title}</Link>
-        </div>
+    <main className="ui-page transcript-review">
+      <header className="ui-stack">
+        <Link to={"/campaigns/" + campaignId} className="review-back ui-line"><ArrowLeft size={14} />{campaign?.name ?? "К обзору кампании"}</Link>
+        <h1 className="page-title">Разбор записи</h1>
+        <Link className="muted" to={"/campaigns/" + campaignId + "/documents/" + sessionId}>{title}</Link>
       </header>
-      <div className="review-grid">
-        <div className="review-column">
-          <section className="panel" aria-label="Журнал событий">
-            <div className="review-row">
-              <h2>Журнал событий</h2>
-              {!!journal?.length && <button type="button" className="btn-ghost"
-                onClick={() => setEventIds(journal.filter((e) => e.important).map((e) => e.id))}>Только со звездой</button>}
-            </div>
-            {error ? <p role="alert">{error}</p> : !journal ? <p role="status">Загружаем журнал…</p>
-              : !journal.length ? <p className="muted">Выберите реплику, чтобы добавить первое событие.</p>
-              : <>
-                <p className="muted">Отметьте события для правок. Нажмите на событие речи, чтобы увидеть реплики рядом.</p>
-                <div className="review-journal">
-                  {journal.map((entry) => {
-                    const { id, title, source, at, important } = entry;
-                    const label = <>
-                      <span className="review-meta">
-                        {important && <Star size={14} fill="currentColor" aria-label="Важное" />}
-                        {at && <time dateTime={at}>{new Date(at).toLocaleTimeString("ru-RU")}</time>}
-                        {source === "live" ? <><MessagesSquare size={14} /> Речь</> : source === "chat" ? "Чат" : "Запись"}
-                      </span>
-                      {title}
-                    </>;
-                    return (
-                      <div key={id} className={view.event?.id === id ? "review-entry current" : "review-entry"}>
-                        <input type="checkbox" aria-label={`Для правок — ${title}`} checked={eventIds.includes(id)}
-                          onChange={(e) => setEventIds(e.target.checked ? [...eventIds, id] : eventIds.filter((key) => key !== id))} />
-                        {source === "live"
-                          ? <button type="button" className="btn-ghost" onClick={() => setView({ filters: { around: at }, event: entry })}>{label}</button>
-                          : <div>{label}</div>}
-                      </div>
-                    );
-                  })}
-                </div>
-              </>}
-            <TranscriptReviewCards sessionId={sessionId} eventIds={eventIds} utteranceIds={selected.map((line) => line.id)} />
-          </section>
-        </div>
+      <TranscriptReviewCards sessionId={sessionId} eventIds={eventIds} utteranceIds={selected.map((line) => line.id)}>
+        <section className="ui-stack" aria-label="Журнал событий">
+          <div className="ui-between review-head">
+            <h2>Журнал событий</h2>
+            <small className="ui-line">Только важное<Switch label="Только важное" checked={only} onChange={setOnly} /></small>
+          </div>
+          {error ? <ErrorMessage>{error}</ErrorMessage> : !journal ? <Loading>Загружаем журнал…</Loading>
+            : !journal.length ? <EmptyState icon={<Star size={24} />}>Выберите реплику, чтобы добавить первое событие.</EmptyState>
+            : <>
+              <div className="ui-panel review-journal">
+                {visible?.length ? visible.map((entry, i) => {
+                  const { id, title, source, at } = entry;
+                  const selected = eventIds.includes(id);
+                  const label = <span className="ui-col">
+                    <small>{at && <time dateTime={at}>{new Date(at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</time>}
+                      {source !== "live" && (source === "chat" ? " · Чат" : " · Запись")}
+                    </small>
+                    {title}
+                  </span>;
+                  return <Fragment key={id}>
+                    {dates[i]}
+                    <Row className={view.event?.id === id ? "current" : ""}>
+                      <ReviewStar label={"Для правок — " + title} checked={selected}
+                        toggle={() => setEventIds(selected ? eventIds.filter((key) => key !== id) : [...eventIds, id])} />
+                      {source === "live"
+                        ? <button type="button" className="review-event" title="Показать реплики рядом"
+                          onClick={() => setView({ filters: { around: at }, event: entry })}>{label}</button>
+                        : label}
+                    </Row>
+                  </Fragment>;
+                }) : <EmptyState action={<Button variant="link" onClick={() => setOnly(false)}>Показать все</Button>}>
+                  Отметьте важные события звездой.
+                </EmptyState>}
+              </div>
+              {journal.some((e) => eventIds.includes(e.id) !== e.important) &&
+                <Button variant="link" onClick={() => setEventIds(journal.filter((e) => e.important).map((e) => e.id))}>
+                  Вернуть исходные отметки
+                </Button>}
+            </>}
+        </section>
         <TranscriptReviewLines sessionId={sessionId} view={view} setView={setView} selected={selected}
           setSelected={setSelected} addRecord={addRecord} canRecord={!!journal} />
-      </div>
-    </div>
+      </TranscriptReviewCards>
+    </main>
   );
 }

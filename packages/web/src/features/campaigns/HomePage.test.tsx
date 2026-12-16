@@ -37,6 +37,11 @@ function renderPage() {
     <Route path="/campaigns/:id" element={<h1>Открыта кампания</h1>} />
   </Routes></MemoryRouter></ToastProvider>);
 }
+async function choose(label: string, name: string) {
+  await userEvent.click(screen.getByLabelText(label));
+  await userEvent.click(screen.getByRole("option", { name }));
+}
+
 function visibleCampaigns() {
   return within(screen.getByRole("list", { name: "Кампании" })).getAllByRole("link").map((link) => link.getAttribute("href"));
 }
@@ -61,25 +66,25 @@ describe("HomePage", () => {
   it("фильтрует по системе, включая кампании без системы", async () => {
     renderPage();
     await screen.findByText("Город Солнца");
-    await userEvent.selectOptions(screen.getByLabelText("Игровая система"), "Fate");
+    await choose("Игровая система", "Fate");
     expect(visibleCampaigns()).toEqual(["/campaigns/c2"]);
-    await userEvent.selectOptions(screen.getByLabelText("Игровая система"), "__unspecified");
+    await choose("Игровая система", "Без системы");
     expect(visibleCampaigns()).toEqual(["/campaigns/c3"]);
   });
 
   it("сортирует по дате создания и по русскому алфавиту", async () => {
     renderPage();
     await screen.findByText("Город Солнца");
-    await userEvent.selectOptions(screen.getByLabelText("Порядок кампаний"), "created");
+    await choose("Порядок кампаний", "Сначала новые");
     expect(visibleCampaigns()).toEqual(["/campaigns/c2", "/campaigns/c3", "/campaigns/c1"]);
-    await userEvent.selectOptions(screen.getByLabelText("Порядок кампаний"), "name");
+    await choose("Порядок кампаний", "По названию: А–Я");
     expect(visibleCampaigns()).toEqual(["/campaigns/c3", "/campaigns/c1", "/campaigns/c2"]);
   });
 
   it("показывает пустой результат и сбрасывает поиск вместе с фильтром", async () => {
     renderPage();
     await screen.findByText("Город Солнца");
-    await userEvent.selectOptions(screen.getByLabelText("Игровая система"), "Fate");
+    await choose("Игровая система", "Fate");
     await userEvent.type(screen.getByRole("searchbox"), "гавань");
     expect(screen.getByText("Кампании не найдены")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
@@ -128,8 +133,10 @@ describe("HomePage", () => {
     vi.mocked(api.createCampaign).mockResolvedValue(campaign());
     renderPage();
     if (!first) await userEvent.click(await screen.findByRole("button", { name: "Новая кампания" }));
-    await screen.findByRole("option", { name: "Остров" });
-    await userEvent.selectOptions(screen.getByLabelText("Система для правил и ИИ"), "island");
+    const system = await screen.findByLabelText("Система для правил и ИИ");
+    await waitFor(() => expect(system).toBeEnabled());
+    await userEvent.click(system);
+    await userEvent.click(await screen.findByRole("option", { name: "Остров" }));
     await userEvent.type(screen.getByLabelText("Название кампании"), "Мир");
     await userEvent.click(screen.getByRole("button", { name: first ? "Создать кампанию" : "Создать" }));
     expect(api.createCampaign).toHaveBeenCalledWith({ name: "Мир", systemId: "island" });
@@ -146,4 +153,19 @@ describe("HomePage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Создать" }));
     expect(await screen.findByRole("heading", { name: "Открыта кампания" })).toBeInTheDocument();
   });
+});
+
+it("показывает статистику по запросу и закрывает её с клавиатуры", async () => {
+  const total = { promptTokens: 10, completionTokens: 20, requests: 1, estimated: false, avgDurationMs: 120 };
+  vi.mocked(api.llmUsageGlobal).mockResolvedValue({
+    total, byFeature: [], byModel: [], byCampaign: [{ ...total, name: "Остров", campaignId: "c1" }],
+  });
+  renderPage();
+  const usage = await screen.findByRole("button", { name: "Расход нейросети по всем кампаниям" });
+  expect(usage).toHaveAttribute("aria-expanded", "false");
+  usage.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByRole("cell", { name: "Остров" })).toBeVisible();
+  await userEvent.keyboard(" ");
+  expect(screen.queryByRole("table")).toBeNull();
 });

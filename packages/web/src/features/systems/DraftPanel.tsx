@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { combatRules, type Campaign, type GameSystem, type SystemDraft } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { systemsApi } from "../../api/systems.js";
+import { Select } from "../../ui/Select.js";
+import { Button, Disclosure, ErrorMessage, Switch, Row } from "../../ui/Controls.js";
 import { removal } from "./DefinitionFields.js";
 
 const titles = {
@@ -85,40 +87,37 @@ export function DraftPanel({ id, value, change, onBusy }: {
     }
   }
 
-  return <section className="panel system-draft">
+  return <section className="ui-panel ui-stack system-draft">
     <h2>Черновик от ИИ</h2>
     <p className="muted">ИИ получит оглавление и тексты выбранных разделов готовых книг.</p>
     <div className="book-actions">
-      <label>Модель ИИ<select value={campaignId} disabled={!!step || choosing} onChange={(e) => setCampaignId(e.target.value)}>
-        <option value="">По умолчанию</option>
-        {campaigns?.map((c) => <option key={c.id} value={c.id}>Кампания «{c.name}»</option>)}
-      </select></label>
+      <label>Модель ИИ<Select ariaLabel="Модель ИИ" value={campaignId} disabled={!!step || choosing} onChange={setCampaignId}
+        options={[{ value: "", label: "По умолчанию" }, ...(campaigns ?? []).map((c) => ({ value: c.id, label: "Кампания «" + c.name + "»" }))]} /></label>
       {!campaigns && <p role="alert">Кампании не загрузились. Доступна модель по умолчанию.</p>}
       {step ? <>
         <span role="status">{step === 1 ? "Шаг 1 из 2. ИИ выбирает разделы…" : "Шаг 2 из 2. ИИ составляет описание…"}</span>
-        <button type="button" className="btn-ghost" onClick={() => controller.current?.abort()}>Отменить запрос</button>
-      </> : <button type="button" disabled={choosing} onClick={generate}>Составить описание по книгам</button>}
+        <Button variant="link" onClick={() => controller.current?.abort()}>Отменить запрос</Button>
+      </> : <Button disabled={choosing} onClick={generate}>Составить описание по книгам</Button>}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorMessage>{error}</ErrorMessage>}
     {draft && <>
       {choosing ? <>
         <h3>Какие части заменить?</h3>
         <div className="definition-grid">
-          {parts.map((key) => <label key={key}>
-            <input type="checkbox" checked={selected.includes(key)} onChange={(e) => setSelected(e.target.checked
-              ? [...selected, key] : selected.filter((item) => item !== key))} /> {titles[key]}
-          </label>)}
+          {parts.map((key) => <Row key={key}>{titles[key]}
+            <Switch label={titles[key]} checked={selected.includes(key)} onChange={(checked) => setSelected(checked
+              ? [...selected, key] : selected.filter((item) => item !== key))} />
+          </Row>)}
         </div>
         <div className="book-actions">
-          <button type="button" disabled={!selected.length} onClick={apply}>Подставить выбранное</button>
-          <button type="button" className="btn-ghost" onClick={() => { setChoosing(false); setDraft(undefined); }}>Отклонить</button>
+          <Button disabled={!selected.length} onClick={apply}>Подставить выбранное</Button>
+          <Button variant="link" onClick={() => { setChoosing(false); setDraft(undefined); }}>Отклонить</Button>
         </div>
       </> : <p role="status">Черновик подставлен. Проверьте изменения и сохраните систему.</p>}
       {draft.warnings.length > 0 && <ul role="alert">{draft.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
-      <details open>
-        <summary>Использованные разделы · {draft.sources.length}</summary>
+      <Disclosure defaultOpen title={"Использованные разделы · " + draft.sources.length}>
         <ul>{draft.sources.map((s, i) => <li key={i}>{s.bookTitle} · {s.path.join(" → ")}{s.page !== null && `, стр. ${s.page}`}</li>)}</ul>
-      </details>
+      </Disclosure>
     </>}
   </section>;
 }

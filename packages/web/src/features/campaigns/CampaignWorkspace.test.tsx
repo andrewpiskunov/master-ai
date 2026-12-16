@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { CampaignWorkspace } from "./CampaignWorkspace.js";
@@ -48,7 +49,15 @@ describe("CampaignWorkspace + KnowledgeBase", () => {
     // документ-NPC попал в базу знаний
     expect(await screen.findByText("Барон")).toBeInTheDocument();
     // навигация присутствует
-    expect(screen.getByRole("link", { name: /база знаний/i })).toBeInTheDocument();
+    const knowledge = screen.getByRole("link", { name: /база знаний/i });
+    expect(knowledge).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Меню кампании" });
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    knowledge.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
   });
 
   it("показывает «Кампания не найдена» при 404 и не запускает беседу мастерской", async () => {

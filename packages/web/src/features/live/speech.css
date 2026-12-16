@@ -1,91 +1,40 @@
-.speech-page { max-width: 808px; }
-.speech-page .page-title { margin-bottom: 30px; }
-.modal.speech-dialog, .modal.speech-editor { max-height: calc(100dvh - 40px); overflow: auto; position: relative; }
-.modal.speech-dialog { max-width: 806px; background: var(--bg-2); }
-.speech-dialog > .modal-title { display: none; }
-.speech-editor .modal-title { padding-right: 36px; }
-.speech-editor .speech-close { position: absolute; top: 16px; right: 16px; }
-.speech-models, .speech-cloud { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
-.speech-models { container-type: inline-size; }
-.speech-title, .speech-actions, .speech-language, .speech-choice, .speech-switch, .speech-licenses {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-}
-.speech-title { margin: 0 2px 12px; }
-.speech-title h2 { font-size: 16px; font-weight: 600; margin: 0 auto 0 0; }
-.speech-models button, .speech-editor .speech-icon, .speech-language select {
-  font: inherit; font-size: 13px; font-weight: 500; border-radius: var(--radius-sm);
-  padding: 3px 10px; height: 29px; white-space: nowrap; color: var(--text);
-  border: 1px solid var(--border); background: var(--surface-2);
-}
-.speech-models button:not(:disabled):hover, .speech-editor .speech-icon:hover {
-  background: var(--surface-3); border-color: var(--muted);
-}
-.speech-switch { gap: 0; flex-wrap: nowrap; padding: 2px; border: 1px solid var(--border); border-radius: 10px; }
-.speech-switch button { background: transparent; border: 0; height: 24px; color: var(--muted); padding: 2px 10px; }
-.speech-switch button[aria-pressed=true] { background: var(--surface-3); color: var(--text-strong); }
-.speech-frame { background: var(--surface); border-radius: 14px; border: 1px solid var(--border); overflow: hidden; }
-.speech-models table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.speech-models :is(th, td) { padding: 11px 6px; text-align: left; font-weight: 400; vertical-align: middle; }
-.speech-models tr { border-bottom: 1px solid var(--border); }
-.speech-models .is-current { background: var(--surface-3); }
-.speech-models .is-muted :is(th, td:not(:last-child)) { opacity: .6; }
-.speech-models thead th, .speech-models .speech-size, .speech-used, .speech-models small, .speech-licenses {
-  font-size: 13px; color: var(--muted);
-}
-.speech-models :is(th, td):first-child { padding-left: 18px; }
-.speech-models tbody th { font-weight: 500; }
-.speech-models small { display: block; font-weight: 400; margin-top: 2px; }
-.speech-models table :is(th, td):last-child { padding-right: 18px; width: 174px; }
-.speech-models thead th:nth-child(2) { width: 20%; }
-.speech-models .speech-size { width: 84px; text-align: right; white-space: nowrap; }
-.speech-models .is-cloud :is(th, td):last-child { width: 228px; }
-.speech-actions { justify-content: flex-end; gap: 6px; }
-.speech-actions button.speech-primary:not(:disabled) {
-  color: var(--accent-fg); background: var(--accent); border-color: var(--accent);
-}
-.speech-actions button.speech-primary:not(:disabled):hover { background: var(--accent-hover); }
-.speech-actions progress { width: 68px; height: 9px; accent-color: var(--accent); }
-.speech-actions button:only-child { min-width: 105px; }
-.is-cloud .speech-actions button:only-child { min-width: 146px; }
-.speech-models .speech-icon, .speech-editor .speech-icon {
-  display: inline-grid; place-items: center; width: 29px; background: transparent; border-color: transparent; padding: 0;
-}
-.speech-models button.speech-delete, .speech-models [role=alert], .speech-cloud [role=alert] { color: var(--danger); }
-.speech-language { justify-content: space-between; padding: 11px 18px; }
-.speech-language select { width: auto; font-size: 14px; }
-.speech-licenses { font-size: 12px; margin: 10px 4px; gap: 4px 16px; }
-.speech-licenses a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.speech-choice { justify-content: space-between; font-size: 14px; }
-.game-ready.speech-ready { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.speech-ready button { font-size: 13px; padding: 5px 10px; }
+.ui-page.speech-page { max-width: 864px; gap: var(--s8); }
+.modal.speech-dialog { max-width: 850px; }
+.speech-models { container-type: inline-size; display: grid; gap: var(--s3); overflow-wrap: anywhere; }
+.speech-actions, .speech-choice, .speech-licenses { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.speech-choice { justify-content: space-between; font-size: var(--body); }
 .speech-choice span { flex: 1 1 170px; }
-.speech-cloud fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
-.speech-cloud :is(input, select) { margin-top: 5px; color: var(--text); padding: 7px 10px; }
-.speech-cloud input[type=checkbox] { width: auto; vertical-align: middle; margin: 0 7px 0 0; }
-.speech-cloud button { display: block; margin-left: auto; }
-
-@container (max-width: 630px) {
-  .speech-title .speech-switch { order: 1; }
-  .speech-title h2 { flex: 1 1 75%; }
-  .speech-models :is(table, tbody) { display: block; }
-  .speech-models thead { display: none; }
-  .speech-models tr {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center; gap: 9px 6px; padding: 12px;
-  }
-  .speech-models tbody tr > :is(th, td):nth-child(n) { padding: 0; width: auto; }
-  .speech-models tbody th { grid-column: 1 / -1; }
-  .speech-models tbody td { font-size: 12px; }
-  .speech-models table.is-cloud tbody td:last-child { grid-column: 2 / -1; width: auto; }
-  .speech-models .speech-actions { gap: 3px; }
-  .speech-models .speech-actions button { padding-inline: 5px; font-size: 12px; }
-  .speech-actions progress { width: 42px; }
-  .speech-language { padding: 12px; }
+.speech-frame { overflow: hidden; }
+.speech-frame :is(table, thead, tbody) { display: block; width: 100%; }
+.speech-frame tr { display: grid; grid-template-columns: minmax(0, 1fr) 120px 64px 160px; align-items: center; gap: 12px;
+  min-height: 76px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.speech-frame .is-cloud tr { grid-template-columns: minmax(0, 1fr) 144px 176px; }
+.speech-frame :is(th, td) { padding: 0; text-align: left; font-weight: 400; font-size: var(--small); }
+.speech-frame thead tr { min-height: 44px; padding-block: 12px; color: var(--muted); }
+.speech-frame tbody th { font-weight: 600; font-size: var(--body); color: var(--text-strong); }
+.speech-frame small { display: block; font-weight: 400; margin-top: 4px; }
+.speech-frame .is-current { background: #192941; box-shadow: inset 3px 0 var(--accent); }
+.speech-frame .speech-size, .speech-licenses, .speech-frame .is-muted :is(th, td) { color: var(--muted); }
+.speech-frame [role=alert] { color: var(--error); }
+.speech-actions { justify-content: flex-end; gap: var(--s1); }
+.speech-actions .ui-button { font-size: var(--small); }
+.speech-actions .ui-outline:only-child { min-width: 116px; }
+.speech-actions progress { flex: 1; width: 64px; height: 6px; accent-color: var(--accent); }
+.speech-actions .speech-remove, .is-cloud .speech-actions .ui-icon { order: 1; }
+.speech-used { color: var(--success); }
+.speech-frame .speech-language { padding: 16px 20px; min-height: 80px; }
+.speech-licenses { font-size: var(--small); gap: 4px 16px; }
+.speech-licenses a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .speech-actions .speech-reveal { opacity: 0; }
+  tr:is(:hover, :focus-within) .speech-reveal { opacity: 1; }
 }
-@media (max-width: 480px) {
-  .modal.speech-dialog, .modal.speech-editor { padding: 14px; }
-  .app-header-inner:has(.app-nav a[href="/settings"]) { padding-inline: 10px; }
-  .app-header-inner:has(.app-nav a[href="/settings"]) .brand-name { display: none; }
-  .app-nav:has(a[href="/settings"]) { margin-left: auto; font-size: 14px; gap: 0; }
-  .app-nav:has(a[href="/settings"]) a { padding-inline: 6px; }
+@container (max-width: 735px) {
+  .speech-frame thead { display: none; }
+  .speech-frame :is(table, .is-cloud) tr { grid-template-columns: 1fr auto; gap: 8px 12px; padding: var(--s4); }
+  .speech-frame tbody th { grid-column: 1/-1; }
+  .speech-frame td:nth-child(2)::before { content: "Качество · "; color: var(--muted); }
+  .speech-frame td:last-child { grid-area: 2/2/4/3; align-self: center; max-width: 174px; }
+  .speech-frame .speech-size { grid-area: 3/1; }
+  .speech-frame .speech-language { align-items: flex-start; flex-direction: column; padding: var(--s4); }
 }

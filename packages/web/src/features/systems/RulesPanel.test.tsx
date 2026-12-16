@@ -46,7 +46,7 @@ describe("Правила в игре", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Комплект системы/ }));
     await userEvent.click(screen.getByRole("button", { name: /Бой/ }));
     const button = await screen.findByRole("button", { name: /^Защита стр. 94/ });
-    expect(screen.getByText("Краткие правила").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("Краткие правила").closest("button")).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("Авторы правил")).toBeInTheDocument();
     await userEvent.click(button);
     expect(await screen.findByRole("alert")).toHaveTextContent("Откройте раздел ещё раз");
@@ -104,11 +104,21 @@ it("открывает описание системы из списка", async
   vi.mocked(systemsApi.list).mockResolvedValue([{ id: "demo", name: "Остров", key: "demo", builtin: true, edition: "", status: "ready", ruleCount: 1, updatedAt: "" }]);
   render(<MemoryRouter><SystemsPage /></MemoryRouter>);
   await userEvent.click(await screen.findByRole("button", { name: /Остров/ }));
-  expect(await screen.findByText("Проверяйте удачу.")).toBeInTheDocument();
-  expect(screen.getByText(/Удача · 1d20/)).toBeInTheDocument();
-  expect(screen.getByText("Везение")).toBeInTheDocument();
-  expect(screen.getByText("Оглавление")).toBeInTheDocument();
+  expect(await screen.findByRole("tab", { name: "Обзор" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("Лицензия CC-BY-4.0")).toBeInTheDocument();
+  expect(screen.queryByText("Редакция")).toBeNull();
+  expect(screen.queryByText("Без редакции")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Коротко о правилах" }));
+  expect(screen.getByText("Проверяйте удачу.")).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: "Лист и бой" }));
+  expect(screen.queryByText("Проверяйте удачу.")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /Порядок ходов/ }));
+  expect(screen.getByText("Действуйте свободно.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /Удача.*1d20/ }));
+  expect(screen.getByText("Успех")).toBeVisible();
+  expect(screen.getByText("Везение")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("tab", { name: "Правила" }));
+  expect(screen.getByText("Оглавление")).toBeInTheDocument();
 });
 
 it("показывает выжимку, диапазоны, шкалы и порядок ходов без книги", async () => {
@@ -119,7 +129,7 @@ it("показывает выжимку, диапазоны, шкалы и по�
   }] });
   vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition: bands, toc: [], books: [], builtin: false });
   panel();
-  expect((await screen.findByText("Краткие правила")).closest("details")).toHaveAttribute("open");
+  expect((await screen.findByText("Краткие правила")).closest("button")).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("Из описания системы")).toBeVisible();
   expect(screen.getByText("Проверяйте удачу.")).toBeVisible();
   expect(screen.getByText("Цена").parentElement).toHaveTextContent("7…9 · Цена");

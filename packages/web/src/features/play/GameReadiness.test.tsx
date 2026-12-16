@@ -40,13 +40,15 @@ function show(data = campaign, documents = [hero]) {
 
 it("сворачивает готовый список для своей модели и установленной речи без запуска и запроса к модели", async () => {
   show();
-  await screen.findByText("Всё готово к игре");
+  await screen.findByText("Всё готово");
   expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   expect(api.llmModels).not.toHaveBeenCalled();
   expect(api.startAssistant).not.toHaveBeenCalled();
   expect(speechApi.prepare).not.toHaveBeenCalled();
   expect(speechApi.save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Распознавание · GigaAM v4"));
+  fireEvent.click(screen.getByText("Всё готово"));
+  expect(screen.getByText("Распознавание · GigaAM v4")).toBeVisible();
+  fireEvent.click(screen.getByText("Настроить речь"));
   expect(await screen.findByRole("dialog")).toBeVisible();
 });
 
@@ -54,6 +56,8 @@ it("показывает несовместимую быструю модель 
   show({ ...campaign, llmSettings: { fast: { provider: "cli", model: "gpt-6-luna" } } });
   const warning = await screen.findByText("Быстрая модель не подходит к Claude Code");
   expect(warning.parentElement?.querySelector("a")).toHaveAttribute("href", "/campaigns/c/manage");
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(screen.getByText(/Все проверки/));
   expect(screen.getAllByRole("listitem")).toHaveLength(5);
   expect(screen.getByText("Распознавание · GigaAM v4")).toBeVisible();
   fireEvent.click(screen.getByText("Настроить речь"));
@@ -78,10 +82,10 @@ it("пустой отпечаток, сбой фонотеки и отсутст
 it("помнит свёрнутый список кампании", async () => {
   localStorage.setItem("master-ai:readiness-folded:c", "yes");
   show(campaign, []);
-  const list = (await screen.findByText("Готовность к игре")).closest("details")!;
-  expect(list).not.toHaveAttribute("open");
-  expect(list.querySelector("summary")).toHaveTextContent("Готовность к игре · 4 из 5");
-  list.open = true;
-  fireEvent(list, new Event("toggle"));
+  const list = await screen.findByRole("button", { name: /Готовность к игре/ });
+  expect(list).toHaveAttribute("aria-expanded", "false");
+  expect(list).toHaveTextContent("Требует внимания");
+  fireEvent.click(list);
+  expect(screen.getByText(/Готово 4 из 5/)).toBeVisible();
   expect(localStorage.getItem("master-ai:readiness-folded:c")).toBeNull();
 });

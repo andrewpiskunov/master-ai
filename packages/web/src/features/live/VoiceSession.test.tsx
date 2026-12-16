@@ -84,6 +84,8 @@ it("окно модели поверх игры и под уведомления
   const layer = (element: Element) => Number(getComputedStyle(element).zIndex);
   expect(layer(dialog.parentElement!)).toBeGreaterThan(layer(panel.closest(".play-mode")!));
   expect(layer(document.querySelector(".toaster")!)).toBeGreaterThan(layer(dialog.parentElement!));
+  expect(dialog).toHaveFocus();
+  await userEvent.tab();
   expect(within(dialog).getByRole("button", { name: "Закрыть" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   expect(dialog).not.toBeInTheDocument();

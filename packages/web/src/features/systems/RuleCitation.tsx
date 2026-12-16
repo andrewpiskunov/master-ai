@@ -36,7 +36,6 @@ function CampaignRule({ campaignId, prefix, children }: { campaignId: string; pr
     {rule && createPortal(<Modal title={rule.path.join(" → ")} onClose={close} className="system-modal rule-citation">
       <p className="muted">{rule.bookTitle ?? "Комплект системы"}{rule.page !== null && ` · стр. ${rule.page}`}</p>
       <Markdown textOnly>{rule.text}</Markdown>
-      <div className="modal-actions"><button autoFocus onClick={close}>Закрыть</button></div>
     </Modal>, document.body)}
   </>;
 }

@@ -1,18 +1,25 @@
-import { useEffect, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { IconButton } from "./Controls.js";
+import { useOverlay } from "./overlay.js";
 
-// Простое модальное окно: затемнение + панель, закрытие по фону и Esc.
-export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
+export function Modal({ title, onClose, children, className = "", footer }: {
+  title: string; onClose: () => void; children: ReactNode; className?: string; footer?: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // В старых окнах галереи уже есть собственные кнопки, ловушка фокуса и блокировка прокрутки.
+  const ownControls = className === "entity-image-picker" || className === "campaign-cover-picker";
+  useOverlay(ref, onClose, undefined, ownControls);
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <h3 className="modal-title">{title}</h3>
+    <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={ref} tabIndex={-1} className={("modal " + className).trim()} role="dialog" aria-modal="true"
+        aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <header className="modal-heading">
+          <h2 className="modal-title">{title}</h2>
+          {!ownControls && <IconButton label="Закрыть" onClick={onClose}><X size={16} /></IconButton>}
+        </header>
         {children}
+        {footer && <footer className="modal-actions">{footer}</footer>}
       </div>
     </div>
   );

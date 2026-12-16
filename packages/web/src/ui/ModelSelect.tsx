@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Select } from "./Select.js";
 
 export type ModelOption = { id: string; note?: string };
 const other = "\0other";
@@ -13,15 +14,14 @@ export function ModelSelect({ id, label, value, models, emptyLabel, maxLength = 
   const custom = typing || (!!value && !models.some((m) => m.id === value));
   return <div className="model-select">
     <label htmlFor={id}>{label}</label>
-    <select id={id} value={custom ? other : value} onChange={(e) => {
-      const choice = e.target.value;
+    <Select id={id} value={custom ? other : value} onChange={(choice) => {
       setTyping(choice === other);
       if (choice !== other) onChange(choice);
-    }}>
-      <option value="">{emptyLabel}</option>
-      {models.map(({ id: model, note }) => <option key={model} value={model}>{model}{note && ` — ${note}`}</option>)}
-      <option value={other}>Другая модель…</option>
-    </select>
+    }} options={[
+      { value: "", label: emptyLabel },
+      ...models.map(({ id, note }) => ({ value: id, label: note ? id + " — " + note : id })),
+      { value: other, label: "Другая модель…" },
+    ]} />
     {/* Фокус удерживает поле открытым, даже если набранное совпало с готовым вариантом. */}
     {custom && <input aria-label={`${label}, своё название`} placeholder="Название модели" maxLength={maxLength} value={value}
       onFocus={() => setTyping(true)} onChange={(e) => onChange(e.target.value)} />}

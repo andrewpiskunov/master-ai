@@ -1,0 +1,20 @@
+.ui-page.manage { max-width: 920px; }
+.manage-section { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s6); }
+.manage-section .ui-row { padding-inline: 0; border-top: 1px solid var(--border); }
+.manage .manage-hint { font-size: var(--small); }
+.manage :is(.manage-field, .model-select, .system-select) {
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  column-gap: var(--s4); row-gap: var(--s1); margin: 0; padding-top: var(--s3); border-top: 1px solid var(--border);
+}
+.manage :is(.model-select, .system-select) > :nth-child(n+3) { grid-column: 2; }
+.manage-section > button { align-self: flex-start; }
+.manage-subhead { border-top: 1px solid var(--border); padding-top: var(--s4); }
+.manage .manage-danger h2 { color: var(--error); }
+.manage-export-row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+@media (max-width: 799px) {
+  .manage-section { padding: var(--s4); }
+  .manage-section .ui-segments { width: 100%; }
+  .manage-section .ui-segments button { flex: auto; padding-inline: var(--s1); overflow-wrap: normal; }
+  .manage :is(.manage-field, .model-select, .system-select) { grid-template-columns: minmax(0, 1fr); }
+  .manage :is(.model-select, .system-select) > :nth-child(n+3) { grid-column: 1; }
+}

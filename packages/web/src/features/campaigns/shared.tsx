@@ -100,12 +100,15 @@ export function TypeTag({ type }: { type: string }) {
   );
 }
 
-const clip = (s: string, max = 120) => (s.length > max ? `${s.slice(0, max).trimEnd()}…` : s);
+export function docSnippet(content: unknown): string {
+  const text = docSummary(content);
+  return text.length > 120 ? text.slice(0, 120).trimEnd() + "…" : text;
+}
 
 // Краткое описание документа для карточки: первое заполненное поле шаблона
 // («Метка: значение») или первый содержательный абзац; заголовки разделов и
 // пустые поля пропускаем. Работает по структуре ProseMirror, а не по markdown.
-export function docSnippet(content: unknown): string {
+export function docSummary(content: unknown): string {
   const node = content as { content?: unknown[]; type?: string } | null;
   const nodes = node && Array.isArray(node.content) ? node.content : null;
   if (!nodes) return "";
@@ -113,7 +116,7 @@ export function docSnippet(content: unknown): string {
     const n = raw as { type?: string };
     if (n.type === "heading") continue; // заголовок раздела шаблона
     if (n.type === "bulletList" || n.type === "orderedList" || n.type === "listItem") {
-      const inner = docSnippet(raw); // спускаемся в пункты списка
+      const inner = docSummary(raw); // спускаемся в пункты списка
       if (inner) return inner;
       continue;
     }
@@ -122,10 +125,10 @@ export function docSnippet(content: unknown): string {
     const colon = text.indexOf(":");
     if (colon >= 0 && colon <= 40) {
       const value = text.slice(colon + 1).trim();
-      if (value) return clip(value); // заполненное поле
+      if (value) return value; // заполненное поле
       continue; // «Метка:» без значения — пропускаем
     }
-    return clip(text); // обычный абзац
+    return text; // обычный абзац
   }
   return "";
 }

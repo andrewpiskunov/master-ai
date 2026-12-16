@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import type { GameSystemSummary } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import { plural } from "../../lib/format.js";
+import { Select } from "../../ui/Select.js";
 import "./systems.css";
 
 export function useSystems(revision = 0) {
@@ -23,11 +24,11 @@ export function SystemSelect({ value, onChange, disabled }: { value: string; onC
   return (
     <div className="system-select">
       <label htmlFor={id}>Система для правил и ИИ</label>
-      <select id={id} disabled={disabled || !ready} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{systems === undefined ? "Загрузка…" : "Без системы"}</option>
-        {value && !ready?.some((s) => s.id === value) && <option value={value} disabled>{systems === undefined ? "Загрузка…" : "Выбранная система недоступна"}</option>}
-        {ready?.map((s) => <option key={s.id} value={s.id}>{s.name}{s.edition && ` · ${s.edition}`}</option>)}
-      </select>
+      <Select id={id} disabled={disabled || !ready} value={value} onChange={onChange} options={[
+        { value: "", label: systems === undefined ? "Загрузка…" : "Без системы" },
+        ...(value && !selected ? [{ value, label: systems === undefined ? "Загрузка…" : "Выбранная система недоступна", disabled: true }] : []),
+        ...(ready ?? []).map((s) => ({ value: s.id, label: [s.name, s.edition].filter(Boolean).join(" · ") })),
+      ]} />
       {selected && <small className="muted system-summary">
         {selected.ruleCount} {plural(selected.ruleCount, ["раздел", "раздела", "разделов"])} правил.
         Система задаёт проверки, поля листа и шкалы боя.

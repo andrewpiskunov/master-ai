@@ -78,7 +78,8 @@ it("связывает новые диапазоны с исходами и об
   await userEvent.click(screen.getByText("Проверки · 0"));
   await userEvent.click(await screen.findByText("Добавить проверку"));
   fireEvent.change(screen.getByLabelText("Название проверки"), { target: { value: "Сила" } });
-  fireEvent.change(screen.getByLabelText("Вид проверки"), { target: { value: "bands" } });
+  await userEvent.click(screen.getByLabelText("Вид проверки"));
+  await userEvent.click(screen.getByRole("option", { name: "По диапазонам" }));
   const dice = screen.getByLabelText(/Кубы/);
   fireEvent.change(dice, { target: { value: "что" } });
   await userEvent.click(screen.getByText("Сохранить"));

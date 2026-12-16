@@ -65,7 +65,7 @@ it("обновляет ход загрузки до готовности, не �
   expect(screen.queryByText("✓ Используется")).toBeNull();
   fireEvent.click(button("На этом компьютере"));
   expect(speechApi.select).not.toHaveBeenCalled();
-  expect(button("Использовать")).toHaveClass("speech-primary");
+  expect(button("Использовать")).toHaveClass("ui-primary");
   vi.mocked(speechApi.select).mockResolvedValue({ ...local, active: "parakeet-v3", models: local.models.map((m) => ({ ...m, installed: true })) });
   fireEvent.click(button("Использовать"));
   await screen.findByRole("row", { name: /Parakeet.*Используется/ });
@@ -80,25 +80,26 @@ it("при действующем совместимом сервисе выде
   vi.mocked(speechApi.download).mockResolvedValue(installed);
   fireEvent.click(row(/Parakeet/).getByText("Скачать"));
   const useParakeet = await row(/Parakeet/).findByText("Использовать");
-  expect(useParakeet).toHaveClass("speech-primary");
-  expect(row(/GigaAM/).getByText("Использовать")).not.toHaveClass("speech-primary");
+  expect(useParakeet).toHaveClass("ui-primary");
+  expect(row(/GigaAM/).getByText("Использовать")).not.toHaveClass("ui-primary");
   expect(speechApi.select).not.toHaveBeenCalled();
   vi.mocked(speechApi.select).mockResolvedValueOnce({ ...installed, active: "parakeet-v3" })
     .mockResolvedValueOnce({ ...installed, active: "gigaam-v4" });
   fireEvent.click(useParakeet);
   await row(/Parakeet/).findByText("✓ Используется");
   fireEvent.click(row(/GigaAM/).getByText("Использовать"));
-  expect(await row(/Parakeet/).findByText("Использовать")).not.toHaveClass("speech-primary");
+  expect(await row(/Parakeet/).findByText("Использовать")).not.toHaveClass("ui-primary");
 });
 
 it("один список языков для обеих вкладок, неподходящую модель нельзя скачать", async () => {
   await show();
+  fireEvent.click(screen.getByLabelText("Язык"));
   expect(screen.getAllByRole("option")).toHaveLength(15);
   vi.mocked(speechApi.language).mockResolvedValue({
     ...local, language: "ja", active: null, fingerprint: null,
     models: local.models.map((m) => ({ ...m, compatible: m.id === "whisper-turbo" })),
   });
-  fireEvent.change(screen.getByLabelText("Язык"), { target: { value: "ja" } });
+  fireEvent.click(screen.getByRole("option", { name: "日本語" }));
   await screen.findAllByText("Не поддерживает ваш язык");
   expect(row(/Parakeet/).getByText("Скачать")).toBeDisabled();
   expect(row(/GigaAM/).getByText("Использовать")).toBeDisabled();
@@ -121,7 +122,9 @@ it("OpenAI проверяет ключ, оставляет ошибку в ок�
   fireEvent.click(button("Добавить API-ключ"));
   const dialog = within(screen.getByRole("dialog", { name: "OpenAI" }));
   expect(dialog.getByLabelText("Модель")).toHaveValue("gpt-4o-transcribe");
-  expect(dialog.getAllByRole("option").map((n) => n.textContent)).toEqual(["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]);
+  fireEvent.click(dialog.getByLabelText("Модель"));
+  expect(screen.getAllByRole("option").map((n) => n.textContent)).toEqual(["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]);
+  fireEvent.keyDown(window, { key: "Escape" });
   expect(dialog.queryByLabelText("Адрес сервера")).toBeNull();
   vi.mocked(speechApi.save).mockRejectedValueOnce(new ApiError(422, "Проверьте ключ"));
   fireEvent.change(dialog.getByLabelText("Ключ API"), { target: { value: "wrong" } });
@@ -134,7 +137,8 @@ it("OpenAI проверяет ключ, оставляет ошибку в ок�
   expect(await screen.findByText(/https:\/\/api.openai.com/)).toBeVisible();
   expect(speechApi.save).toHaveBeenLastCalledWith({ settings, apiKey: "updated" }, expect.any(AbortSignal));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(row(/OpenAI.*Изменить/).getByText("✓ Используется")).toBeVisible();
+  expect(row(/OpenAI/).getByRole("button", { name: "Изменить" })).toBeVisible();
+  expect(row(/OpenAI/).getByText("✓ Используется")).toBeVisible();
 });
 
 it("показывает свой адрес как совместимый сервис, предупреждает о смене ключа и даёт удалить его", async () => {
