@@ -23,6 +23,12 @@ export function VoiceSetup({ voice, devices, documents, choose, consent, agree, 
   const running = voice.phase === "live" || voice.phase === "starting";
   const settings = voice.settings;
 
+  // «По умолчанию» годится только первому входу, второму нужен свой микрофон.
+  function add(id: InputId) {
+    const used = sources.map((source) => devices[source]);
+    change(id, used.includes("default") ? inputs.find((d) => !used.includes(d.deviceId))?.deviceId ?? "default" : "default");
+  }
+
   function change(id: InputId, value: string) {
     voice.stop();
     const next = { ...devices };
@@ -88,9 +94,9 @@ export function VoiceSetup({ voice, devices, documents, choose, consent, agree, 
           </fieldset>;
         })}
         <div className="live-row">
-          {!devices.gm && <button type="button" className="btn-ghost" onClick={() => change("gm", "default")}>+ Мой микрофон</button>}
-          {!devices.table && <button type="button" className="btn-ghost" onClick={() => change("table", "default")}>+ Общий микрофон</button>}
-          {nextPlayer && <button type="button" className="btn-ghost" onClick={() => change(nextPlayer, "default")}>+ Микрофон игрока</button>}
+          {!devices.gm && <button type="button" className="btn-ghost" onClick={() => add("gm")}>+ Мой микрофон</button>}
+          {!devices.table && <button type="button" className="btn-ghost" onClick={() => add("table")}>+ Общий микрофон</button>}
+          {nextPlayer && <button type="button" className="btn-ghost" onClick={() => add(nextPlayer)}>+ Микрофон игрока</button>}
           {!devices.call && (callSupported()
             ? <button type="button" className="btn-ghost" onClick={() => change("call", "call")}>+ Звук звонка</button>
             : <small className="muted">Звук звонка недоступен. Откройте игру в Chrome или Edge на localhost или по HTTPS.</small>)}

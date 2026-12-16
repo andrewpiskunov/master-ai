@@ -562,7 +562,7 @@ export function DocumentPage() {
           {systemError && (doc.type === "pc" || doc.type === "npc") && <p role="alert">{systemError}</p>}
           {system && <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
             system={system} onChange={changeSheet} status={sheetStatus} />}
-          {doc.type === "session" && <SessionSounds key={doc.id} session={doc} documents={allDocuments} content={contentJson} />}
+          {doc.type === "session" && <SessionSounds key={"sounds-" + doc.id} session={doc} documents={allDocuments} content={contentJson} />}
           <DocumentEditor
             ref={editorRef}
             key={documentId}
