@@ -7,7 +7,7 @@ import { speechApi } from "../../api/speech.js";
 import { musicScene } from "../audio/music-scene.js";
 import { LiveMode } from "./LiveMode.js";
 import * as panel from "./LivePanel.js";
-import { fakeAudio, fakeStream, resetAudio, savedSpeech } from "./capture/media.test-utils.js";
+import { fakeAudio, fakeCall, fakeStream, resetAudio, savedSpeech } from "./capture/media.test-utils.js";
 
 vi.mock("../../api/live.js");
 vi.mock("../../api/speech.js");
@@ -32,9 +32,89 @@ async function setup(two = false) {
   fireEvent.click(button("Голос"));
   await screen.findByText("Анализ сцены");
   fireEvent.click(screen.getByLabelText(/Все участники/));
-  if (two) fireEvent.change(screen.getByLabelText("Микрофон — Игроки"), { target: { value: "b" } });
+  if (two) {
+    fireEvent.click(button("+ Общий микрофон"));
+    fireEvent.change(screen.getByLabelText("Микрофон — Игроки"), { target: { value: "b" } });
+  }
   return view;
 }
+
+it.each(["", "a"])("открывает старый выбор устройств, включая один общий вход (мастер %s)", async (gm) => {
+  localStorage.setItem("master-ai:voice-devices", JSON.stringify({ gm, table: "b" }));
+  audio.getUserMedia.mockImplementation(async ({ audio }) => fakeStream(audio.deviceId.exact).stream);
+  await setup();
+  expect(screen.getByLabelText("Микрофон — Игроки")).toHaveValue("b");
+  if (gm) expect(screen.getByLabelText("Микрофон — Мастер")).toHaveValue("a");
+  else expect(screen.queryByLabelText("Микрофон — Мастер")).toBeNull();
+  expect(screen.queryByText("+ Звук звонка")).toBeNull();
+  expect(screen.getByText(/Звук звонка недоступен/)).toBeVisible();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  expect(audio.getUserMedia).toHaveBeenCalledTimes(gm ? 2 : 1);
+});
+
+it("разрешает один звонок, показывает уровень без отправки и открывает выбор заново только по нажатию", async () => {
+  const first = fakeCall(), second = fakeCall();
+  const getDisplayMedia = vi.fn().mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
+  Object.assign(audio.media, { getDisplayMedia });
+  vi.mocked(liveApi.recognize).mockResolvedValue(noise);
+  await setup();
+  fireEvent.click(button("Убрать · Мой микрофон"));
+  expect(button("Включить голос")).toBeDisabled();
+  fireEvent.click(button("+ Звук звонка"));
+  fireEvent.click(button("Проверить уровни"));
+  expect(getDisplayMedia).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(button("Подключить звонок")); });
+  expect(first.video.stop).toHaveBeenCalledOnce();
+  act(() => audio.talk(0, 0, 0, 45));
+  expect((screen.getAllByLabelText("Уровень — Звук звонка")[0] as HTMLMeterElement).value).toBeGreaterThan(0);
+  expect(liveApi.recognize).not.toHaveBeenCalled();
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, managed: true });
+  vi.mocked(speechApi.startLocal).mockResolvedValue({});
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  expect(first.audio.stop).toHaveBeenCalledOnce();
+  expect(getDisplayMedia).toHaveBeenCalledOnce();
+  expect(speechApi.startLocal).toHaveBeenCalledOnce();
+  await act(async () => { fireEvent.click(button("Подключить звонок")); });
+  await act(async () => audio.talk(1));
+  expect(getDisplayMedia).toHaveBeenCalledTimes(2);
+  expect(audio.getUserMedia).not.toHaveBeenCalled();
+  expect(vi.mocked(liveApi.recognize).mock.calls[0][1]).toBe("table");
+  fireEvent.click(button("Пауза"));
+  expect(second.audio.stop).toHaveBeenCalledOnce();
+});
+
+it("добавляет до четырёх личных входов, требует разных персонажей и отклоняет сохранённый чужой выбор", async () => {
+  const at = new Date().toISOString();
+  const documents = ["Ли", "Лада"].map((title) => ({
+    id: title, campaignId: "c", type: "pc", title, contentJson: {}, fields: {}, createdAt: at, updatedAt: at, status: null,
+  }));
+  const view = render(<LiveMode {...props} documents={documents} />);
+  fireEvent.click(button("Голос"));
+  await screen.findByText("Анализ сцены");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  fireEvent.click(button("Убрать · Мой микрофон"));
+  const add = () => fireEvent.click(button("+ Микрофон игрока"));
+  add();
+  fireEvent.change(screen.getByLabelText("Персонаж — Игрок 1"), { target: { value: "Ли" } });
+  add();
+  fireEvent.change(screen.getByLabelText("Микрофон — Игрок 2"), { target: { value: "b" } });
+  fireEvent.change(screen.getByLabelText("Персонаж — Игрок 2"), { target: { value: "Ли" } });
+  expect(button("Включить голос")).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("своего персонажа");
+  fireEvent.change(screen.getByLabelText("Персонаж — Игрок 2"), { target: { value: "Лада" } });
+  expect(button("Включить голос")).toBeEnabled();
+  view.unmount();
+  render(<LiveMode {...props} />);
+  fireEvent.click(button("Голос"));
+  await screen.findByText("Анализ сцены");
+  expect(button("Включить голос")).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("этой кампании");
+  add();
+  add();
+  expect(screen.queryByText("+ Микрофон игрока")).toBeNull();
+});
 
 it("до согласия нет доступа, при проверке нет отправки, согласие запоминается только для сессии", async () => {
   const a = fakeStream();
@@ -46,10 +126,11 @@ it("до согласия нет доступа, при проверке нет 
   expect(button("Проверить уровни")).toBeDisabled();
   expect(audio.getUserMedia).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText(/Все участники/));
+  fireEvent.click(button("+ Общий микрофон"));
   fireEvent.change(screen.getByLabelText("Микрофон — Игроки"), { target: { value: "default" } });
   expect(screen.getByRole("alert")).toHaveTextContent(/один и тот же/);
   expect(button("Включить голос")).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Микрофон — Игроки"), { target: { value: "" } });
+  fireEvent.click(button("Убрать · Общий микрофон"));
   fireEvent.click(button("Проверить уровни"));
   await waitFor(() => expect(audio.ports).toHaveLength(1));
   act(() => audio.talk());

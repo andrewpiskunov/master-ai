@@ -16,10 +16,13 @@ export const liveApi = {
   settings: (id: string, settings: LiveSettings) =>
     change(`${path(id)}/settings`, "PUT", LiveSettingsSchema.parse(settings)),
   recognize: async (id: string, source: SpeechSource, startedAt: number, endedAt: number, body: ArrayBuffer, signal: AbortSignal,
-    { fragmentId, epoch, fingerprint }: { fragmentId: string; epoch: number; fingerprint: string }) => {
+    { fragmentId, epoch, fingerprint, characterId, level }: {
+      fragmentId: string; epoch: number; fingerprint: string; characterId?: string; level?: number;
+    }) => {
     const query = new URLSearchParams({
       source, startedAt: new Date(startedAt).toISOString(), endedAt: new Date(endedAt).toISOString(),
       fragmentId, epoch: String(epoch), fingerprint,
+      ...(characterId && { characterId, level: String(level) }),
     });
     return UtteranceResultSchema.parse(await request(`${utterances(id)}?${query}`, {
       method: "POST", headers: { "content-type": "audio/wav" }, body, signal,

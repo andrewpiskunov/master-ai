@@ -1,24 +1,41 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { SpeechSource } from "@master-ai/shared";
-import { roles, sources, type Devices } from "./capture/microphones.js";
+import type { Document } from "@master-ai/shared";
+import { callSupported, deviceError, isPlayer, players, roles, sources, type Devices, type InputId } from "./capture/devices.js";
 import { SpeechSettingsForm } from "./SpeechSettingsForm.js";
 import type { Voice } from "./useVoice.js";
 
-export function Level({ source, levels }: { source: SpeechSource; levels: Voice["levels"] }) {
-  const level = useSyncExternalStore(levels.subscribe, () => levels.values[source]);
+export function Level({ source, levels }: { source: InputId; levels: Voice["levels"] }) {
+  const level = useSyncExternalStore(levels.subscribe, () => levels.values[source] ?? 0);
   return <meter min={0} max={1} value={Math.min(1, Math.sqrt(level * 4))} aria-label={`Уровень — ${roles[source]}`} />;
 }
 
-export function VoiceSetup({ voice, devices, choose, consent, agree, enable }: {
+export function VoiceSetup({ voice, devices, documents, choose, consent, agree, enable }: {
+  documents: Document[];
   voice: Voice; devices: Devices; choose: (devices: Devices) => void;
   consent: boolean; agree: (value: boolean) => void; enable: () => void;
 }) {
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const preview = voice.phase === "preview" || voice.phase === "checking";
-  const duplicate = !!devices.gm && devices.gm === devices.table;
-  const valid = !duplicate && (devices.table || devices.gm) && consent;
+  const characters = documents.filter((d) => d.type === "pc");
+  const error = deviceError(devices, characters.map((d) => d.id));
+  const valid = !error && consent;
+  const nextPlayer = players.find((id) => !devices[id]);
   const running = voice.phase === "live" || voice.phase === "starting";
   const settings = voice.settings;
+
+  function change(id: InputId, value: string) {
+    voice.stop();
+    const next = { ...devices };
+    if (value) next[id] = value;
+    else {
+      delete next[id];
+      if (isPlayer(id)) {
+        next.characters = { ...devices.characters };
+        delete next.characters[id];
+      }
+    }
+    choose(next);
+  }
 
   useEffect(() => {
     let current = true;
@@ -48,21 +65,38 @@ export function VoiceSetup({ voice, devices, choose, consent, agree, enable }: {
           if (preview || voice.phase === "paused") voice.stop();
           agree(e.target.checked);
         }} /> Все участники согласны на распознавание и анализ речи</label>
-        {sources.map((source) => <label key={source}>
-          <span className="live-row">{source === "gm" ? "Мастер" : "Игроки · общий микрофон"} <Level source={source} levels={voice.levels} /></span>
-          <select aria-label={`Микрофон — ${roles[source]}`} value={devices[source]} onChange={(e) => {
-            voice.stop();
-            choose({ ...devices, [source]: e.target.value });
-          }}>
-            <option value="">Выключен</option>
-            <option value="default">По умолчанию</option>
-            {inputs.map((input, i) => <option key={input.deviceId} value={input.deviceId}>{input.label || `Микрофон ${i + 1}`}</option>)}
-            {devices[source] && devices[source] !== "default" && !inputs.some((d) => d.deviceId === devices[source]) &&
-              <option value={devices[source]}>Нет в списке устройств</option>}
-          </select>
-        </label>)}
-        {duplicate && <span role="alert">Выбран один и тот же микрофон. Оставьте одну роль или выберите другое устройство.</span>}
-        <button type="button" className="btn-ghost" disabled={!valid} onClick={() => preview ? voice.stop() : void voice.start(devices, true)}>
+        {sources.filter((id) => devices[id]).map((id) => {
+          const title = id === "gm" ? "Мой микрофон" : id === "table" ? "Общий микрофон" : roles[id];
+          return <fieldset key={id} className="live-settings">
+            <legend className="live-row">{title} <Level source={id} levels={voice.levels} />
+              <button type="button" className="btn-ghost" aria-label={`Убрать · ${title}`} onClick={() => change(id, "")}>Убрать</button>
+            </legend>
+            {id === "call" ? <small>После запуска или проверки нажмите «Подключить звонок» у шкалы и выберите вкладку со звуком.</small> :
+              <select aria-label={`Микрофон — ${roles[id]}`} value={devices[id]} onChange={(e) => change(id, e.target.value)}>
+                <option value="default">По умолчанию</option>
+                {inputs.map((input, i) => <option key={input.deviceId} value={input.deviceId}>{input.label || `Микрофон ${i + 1}`}</option>)}
+                {devices[id] !== "default" && !inputs.some((d) => d.deviceId === devices[id]) &&
+                  <option value={devices[id]}>Нет в списке устройств</option>}
+              </select>}
+            {isPlayer(id) && <select aria-label={`Персонаж — ${roles[id]}`} value={devices.characters?.[id] ?? ""} onChange={(e) => {
+              voice.stop();
+              choose({ ...devices, characters: { ...devices.characters, [id]: e.target.value } });
+            }}>
+              <option value="">{characters.length ? "Выберите персонажа" : "Сначала создайте карточку игрока"}</option>
+              {characters.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+            </select>}
+          </fieldset>;
+        })}
+        <div className="live-row">
+          {!devices.gm && <button type="button" className="btn-ghost" onClick={() => change("gm", "default")}>+ Мой микрофон</button>}
+          {!devices.table && <button type="button" className="btn-ghost" onClick={() => change("table", "default")}>+ Общий микрофон</button>}
+          {nextPlayer && <button type="button" className="btn-ghost" onClick={() => change(nextPlayer, "default")}>+ Микрофон игрока</button>}
+          {!devices.call && (callSupported()
+            ? <button type="button" className="btn-ghost" onClick={() => change("call", "call")}>+ Звук звонка</button>
+            : <small className="muted">Звук звонка недоступен. Откройте игру в Chrome или Edge на localhost или по HTTPS.</small>)}
+        </div>
+        {error && <span role="alert">{error}</span>}
+        <button type="button" className="btn-ghost" disabled={!preview && !valid} onClick={() => preview ? voice.stop() : void voice.start(devices, true)}>
           {preview ? "Закончить проверку" : "Проверить уровни"}
         </button>
         <small className="muted">При проверке уровней звук остаётся в браузере. После разрешения доступа появятся названия устройств.</small>

@@ -6,7 +6,9 @@ import {
   type LiveEvent, type LiveScene, type LiveSettings, type LiveState, type Utterance, type UtteranceResult,
 } from "@master-ai/shared";
 import { liveEvents, liveScenes, messages, utterances } from "../db/schema.js";
-import { sameSpeech } from "./speech-filter.js";
+import { samePlayerSpeech, sameSpeech } from "./speech-filter.js";
+
+type Speech = Omit<Utterance, "id" | "speaker" | "relevant"> & { speaker?: string | null };
 
 // Хранение голосового режима: расшифровка, события и сводка сцены одной сессии.
 // Распознаёт речь services/speech.ts, анализирует services/live-analysis.ts.
@@ -92,12 +94,12 @@ export class LiveService {
       .orderBy(asc(utterances.startedAt), asc(utterances.id)).all() as Utterance[];
   }
 
-  addUtterance(utterance: Omit<Utterance, "id" | "speaker" | "relevant">, fragmentId?: string): Utterance {
-    const row: Utterance = { ...utterance, id: randomUUID(), speaker: null, relevant: null };
+  addUtterance(utterance: Speech, fragmentId?: string): Utterance {
+    const row: Utterance = { speaker: null, ...utterance, id: randomUUID(), relevant: null };
     return this.db.insert(utterances).values({ ...row, fragmentId }).returning().get() as Utterance;
   }
 
-  patchUtterance(sessionId: string, id: string, patch: Partial<Pick<Utterance, "speaker" | "relevant" | "text">>): Utterance | undefined {
+  patchUtterance(sessionId: string, id: string, patch: Partial<Pick<Utterance, "speaker" | "speakerEdited" | "relevant" | "text">>): Utterance | undefined {
     return this.db.update(utterances).set(patch)
       .where(and(eq(utterances.id, id), eq(utterances.sessionId, sessionId))).returning().get() as Utterance | undefined;
   }
@@ -109,7 +111,7 @@ export class LiveService {
     if (saved) return { utterance: saved as Utterance, skipped: null, replacedIds: [] };
   }
 
-  saveSpeech(input: Omit<Utterance, "id" | "speaker" | "relevant">, epoch: number, fragmentId: string): UtteranceResult {
+  saveSpeech(input: Speech, epoch: number, fragmentId: string): UtteranceResult {
     const { sessionId, source, startedAt, endedAt, text } = input;
     const before = new Date(Date.parse(startedAt) - 1500).toISOString();
     const after = new Date(Date.parse(endedAt) + 1500).toISOString();
@@ -119,12 +121,27 @@ export class LiveService {
       if (previous) return previous;
       const nearby = tx.select({
         id: utterances.id, text: utterances.text, start: utterances.startedAt, end: utterances.endedAt,
+        source: utterances.source, characterId: utterances.characterId, level: utterances.level, edited: utterances.speakerEdited,
       }).from(utterances).where(and(
-        eq(utterances.sessionId, sessionId), eq(utterances.source, source === "gm" ? "table" : "gm"),
+        eq(utterances.sessionId, sessionId),
         lte(utterances.startedAt, after), gte(utterances.endedAt, before),
       )).all();
-      const copies = nearby.filter((row) => sameSpeech(row.text, text, row.start < endedAt && row.end > startedAt)).map((row) => row.id);
-      if (copies.length && source === "table") return { utterance: null, skipped: "echo", replacedIds: [] };
+      const copies: string[] = [];
+      for (const row of nearby) {
+        const overlap = row.start < endedAt && row.end > startedAt;
+        if (row.source !== source) {
+          if (!sameSpeech(row.text, text, overlap)) continue;
+          if (source !== "gm" || row.edited) return { utterance: null, skipped: "echo", replacedIds: [] };
+        } else {
+          if (!overlap || (input.characterId ?? null) === row.characterId) continue;
+          // Личный микрофон точнее общего: у его реплики уже есть имя. Между личными решает громкость.
+          const personal = !!input.characterId && !!row.characterId;
+          if (!(personal ? samePlayerSpeech : sameSpeech)(row.text, text)) continue;
+          const better = personal ? (input.level ?? 0) > (row.level ?? 0) : !!input.characterId;
+          if (row.edited || !better) return { utterance: null, skipped: "echo", replacedIds: [] };
+        }
+        copies.push(row.id);
+      }
       if (copies.length) tx.delete(utterances).where(inArray(utterances.id, copies)).run();
       const utterance = live.addUtterance(input, fragmentId);
       return { utterance, skipped: null, replacedIds: copies };

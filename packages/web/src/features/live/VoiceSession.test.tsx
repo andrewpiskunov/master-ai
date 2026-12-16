@@ -70,6 +70,48 @@ async function play() {
   return view;
 }
 
+it.each([false, true])("создаёт следующую сессию один раз после финальной фразы, пропустить ожидание — %s", async (skip) => {
+  const audio = fakeAudio(), mic = fakeStream();
+  audio.getUserMedia.mockResolvedValue(mic.stream);
+  const line = { ...state.utterances[0], text: "Отдаю ключ", id: "last", relevant: null };
+  const recognized = { utterance: line, skipped: null, replacedIds: [] };
+  let send!: (value: typeof recognized) => void, answer!: (value: typeof result) => void;
+  vi.mocked(liveApi.recognize).mockReturnValue(new Promise((resolve) => { send = resolve; }));
+  vi.mocked(liveApi.analyze).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  vi.mocked(api.nextSession).mockReturnValue(new Promise(() => {}));
+  await play();
+  click("Голос");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Включить голос");
+  await screen.findByText("Пауза");
+  act(() => audio.talk(0, 0, 0, 45));
+  click("Завершить встречу");
+  expect(screen.getByText(/Дослушиваем/)).toBeVisible();
+  await act(async () => audio.talk(0, 0, 45));
+  expect(mic.track.stop).toHaveBeenCalledOnce();
+  expect(screen.getByText(/Осталось распознать фрагментов — 1/)).toBeVisible();
+  expect(api.nextSession).not.toHaveBeenCalled();
+  if (skip) {
+    click("Не ждать");
+    await screen.findByText(/Ожидание прервано/);
+    expect(vi.mocked(liveApi.recognize).mock.calls[0][5].aborted).toBe(true);
+    await act(async () => send(recognized));
+    expect(liveApi.analyze).not.toHaveBeenCalled();
+    expect(screen.getByText(/пропущено фрагментов — 1/)).toBeVisible();
+  } else {
+    await act(async () => send(recognized));
+    expect(screen.getByText(/Завершаем анализ/)).toBeVisible();
+    expect(api.nextSession).not.toHaveBeenCalled();
+    await act(async () => answer({ ...result, utterances: [{ ...line, relevant: true }],
+      events: [{ ...state.events[0], id: "final", title: "Ключ передан" }] }));
+    expect(screen.getByText(/Последние события — .*Ключ передан/)).toBeVisible();
+    expect(screen.getByText(/Распознано в конце — 1/)).toBeVisible();
+  }
+  expect(api.nextSession).toHaveBeenCalledOnce();
+  expect(api.nextSession).toHaveBeenCalledWith("s");
+  expect(screen.queryByText("Не ждать")).toBeNull();
+});
+
 it("объединяет журнал по времени, меняет важность и удаляет событие речи", async () => {
   const { container } = await play();
   const entries = container.querySelectorAll(".game-log-item");

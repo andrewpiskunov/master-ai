@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SpeechClient } from "./speech.js";
-import { isSpeechNoise, sameSpeech } from "./speech-filter.js";
+import { isSpeechNoise, samePlayerSpeech, sameSpeech } from "./speech-filter.js";
 import { speechPrompt } from "./speech-store.js";
 import { makeWav, readPcm } from "./speech-wav.js";
 
@@ -58,7 +58,8 @@ describe("Распознавание", () => {
     vi.stubGlobal("fetch", fetch);
     const client = new SpeechClient();
     const callers = Array.from({ length: 9 }, () => new AbortController());
-    const results = callers.map((c, i) => client.transcribe(config, wav, "", c.signal, i === 0 ? 50 : 5000)
+    const cloud = { settings: { ...config.settings, baseUrl: "https://speech.example" } };
+    const results = callers.map((c, i) => client.transcribe(cloud, wav, "", c.signal, i === 0 ? 50 : 5000)
       .catch((e: Error) => e.message));
     expect(await results[8]).toContain("Очередь");
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -72,6 +73,22 @@ describe("Распознавание", () => {
     expect(peak).toBe(2);
     expect(count).toBe(0);
     expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("на локальном сервере разбирает входы по одному и ставит вторую фразу в хвост", async () => {
+    const order: string[] = [];
+    let active = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url, { body }: RequestInit) => {
+      order.push(String((body as FormData).get("prompt")));
+      expect(++active).toBe(1);
+      await Promise.resolve();
+      active--;
+      return Response.json({ text: "Да" });
+    }));
+    const client = new SpeechClient();
+    const say = (name: string) => client.transcribe(config, wav, name, new AbortController().signal);
+    await Promise.all([say("Мастер").then(() => say("Ещё мастер")), say("Ли"), say("Рита"), say("Звонок")]);
+    expect(order).toEqual(["Мастер", "Ли", "Рита", "Звонок", "Ещё мастер"]);
   });
 });
 
@@ -95,6 +112,12 @@ describe("Заголовок WAV", () => {
 });
 
 describe("Текст", () => {
+  it("у двух игроков пропускает отдельные короткие ответы и различает отрицание и почти дословное эхо", () => {
+    expect(samePlayerSpeech("Я иду!", "Я иду.")).toBe(false);
+    expect(samePlayerSpeech("Я открываю большие ворота", "Я не открываю большие ворота")).toBe(false);
+    expect(samePlayerSpeech("Поднимите решётку", "Поднимите решетку!")).toBe(true);
+    expect(samePlayerSpeech("Заглядываю под старый мост", "Заглядываю под старый мостик")).toBe(true);
+  });
   it.each(["", " — ... ?! 🎲", "Субтитры сделал DimaTorzok", "Продолжение следует…", "Спасибо за просмотр!",
     "Редактор субтитров А. Сёмкин", "да да да да да да", "за мной, за мной, за мной!", "Ильва. Тёмный лес. Фаро."])("отсеивает %s", (text) => {
     expect(isSpeechNoise(text, "Ильва, Темный лес, Фаро")).toBe(true);

@@ -27,6 +27,7 @@ import { useGameEntityEdits } from "./GameEntityEdits.js";
 import { RulesPanel } from "../systems/RulesPanel.js";
 import { AudioPlayer } from "../audio/AudioPlayer.js";
 import { LiveMode } from "../live/LiveMode.js";
+import type { FinishProgress, FinishResult, Voice } from "../live/useVoice.js";
 
 // Делает названия упоминаемых документов кликабельными прямо в тексте сессии.
 function linkifyMentions(container: HTMLElement, prepared: MentionItem[]) {
@@ -121,6 +122,10 @@ export function PlaySession() {
   const [playerView, setPlayerView] = useState(false);
   const [voiceHeader, setVoiceHeader] = useState<HTMLDivElement | null>(null);
   const [voicePanel, setVoicePanel] = useState<HTMLDivElement | null>(null);
+  const [voiceEnd, setVoiceEnd] = useState<Pick<Voice, "finish"> | null>(null);
+  const [progress, setProgress] = useState<FinishProgress>();
+  const [voiceResult, setVoiceResult] = useState<FinishResult>();
+  const skipVoice = useRef<AbortController>();
   const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
   const { requestEdit, dialog: editDialog } = useGameEntityEdits({ campaignId, sessionId: documentId, onSaved: (updated) => {
     setDocs((current) => current.map((d) => d.id === updated.id ? updated : d));
@@ -134,6 +139,8 @@ export function PlaySession() {
     setConflict(null);
     conflictRef.current = false;
     setNextBusy(false);
+    setProgress(undefined);
+    setVoiceResult(undefined);
     setCombatAiBusy(false);
     rosterRequest.current?.abort();
     setLiveEvents([]);
@@ -423,9 +430,21 @@ export function PlaySession() {
     if (!documentId || nextBusy) return;
     rosterRequest.current?.abort();
     setNextBusy(true);
-    showToast("Подводим итоги сессии и готовим следующую — это может занять до минуты…");
+    setVoiceResult(undefined);
     try {
+      if (voiceEnd) {
+        const skip = skipVoice.current = new AbortController();
+        const result = await voiceEnd.finish(setProgress, skip.signal);
+        if (!imageScope.active) return;
+        skipVoice.current = undefined;
+        setProgress(undefined);
+        if (!result) { setNextBusy(false); return; }
+        setVoiceResult(result);
+      }
+      showToast("Подводим итоги сессии и готовим следующую — это может занять до минуты…");
       await waitForFields(documentId);
+      if (!imageScope.active) return;
+      if (conflictRef.current) { setNextBusy(false); return; }
       const next = await api.nextSession(documentId);
       await waitForFields(documentId);
       if (!imageScope.active) return;
@@ -437,6 +456,8 @@ export function PlaySession() {
       showToast(`Создана «${next.title}» — итоги и пересказ готовы`);
       navigate(`/campaigns/${campaignId}/documents/${next.id}`, { replace: true });
     } catch {
+      if (!imageScope.active) return;
+      setProgress(undefined);
       showToast("Не удалось создать следующую сессию");
       setNextBusy(false);
     }
@@ -464,16 +485,32 @@ export function PlaySession() {
           <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => { if (tab === "combat") setTab("scenario"); setPlayerView((v) => !v); }} title="Показ игрокам: скрыть секции «только мастер»">
             {playerView ? <Eye size={15} /> : <EyeOff size={15} />} {playerView ? "Показ игрокам" : "Всё видно"}
           </button>
-          <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy || !!conflict} title="Завершить сессию: ИИ подведёт итоги и создаст следующую">
-            {nextBusy ? "Создаём…" : <>Следующая сессия <ArrowRight size={15} /></>}
+          <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy || !!conflict} title={(voiceEnd ? "Дослушаем текущую фразу и закроем микрофоны. " : "") + "ИИ подведёт итоги и создаст следующую сессию"}>
+            {progress ? "Завершаем…" : nextBusy ? "Создаём…" : voiceEnd ? "Завершить встречу" : <>Следующая сессия <ArrowRight size={15} /></>}
           </button>
+          {progress && <button type="button" className="btn-ghost" onClick={() => skipVoice.current?.abort()}>Не ждать</button>}
           <button type="button" className="btn-ghost play-exit" onClick={exit}><X size={16} /> Выйти</button>
         </div>
       </header>
 
+      {(progress || voiceResult) && <div className="live-strip" role="status">
+        {progress && (progress.step === "phrase" ? "Дослушиваем фразу, до 5 с…" : progress.step === "recognition"
+          ? `Входы закрыты. Осталось распознать фрагментов — ${progress.remaining}` : "Входы закрыты. Завершаем анализ…")}
+        {voiceResult && <>
+          Запись завершена. Распознано в конце — {voiceResult.processed}, пропущено фрагментов — {voiceResult.skipped}.
+          Разобрано реплик — {voiceResult.analyzed}, без анализа — {voiceResult.missed}.
+          {voiceResult.reason !== "done" && <span className="live-fault">
+            {voiceResult.reason === "timeout" ? "Прошло 45 с." : voiceResult.reason === "skip" ? "Ожидание прервано." : "Анализ не удался."}
+            {" "}В итоги войдут только готовые события.
+          </span>}
+        </>}
+        {!playerView && liveEvents.length > 0 && <span>Последние события — {liveEvents.slice(-3).map((e) => e.title).join(" · ")}</span>}
+      </div>}
+
       {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
       <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView} />
       <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
+        finishRef={setVoiceEnd} ending={nextBusy}
         systemId={campaign?.systemId} header={voiceHeader} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
 
       {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}

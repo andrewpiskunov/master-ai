@@ -3,7 +3,7 @@ import { BookOpen, Pencil, Trash2 } from "lucide-react";
 import type { Document, LiveHint, Utterance } from "@master-ai/shared";
 import { liveApi } from "../../api/live.js";
 import { systemsApi } from "../../api/systems.js";
-import { roles } from "./capture/microphones.js";
+import { roles } from "./capture/devices.js";
 
 export type AddNote = (text: string, logTitle?: string) => Promise<boolean>;
 

@@ -15,7 +15,10 @@ const fragment = z.object({
   source: SpeechSourceSchema, startedAt: timestamp, endedAt: timestamp,
   fragmentId: z.string().uuid(), epoch: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe()),
   fingerprint: fingerprintSchema,
-}).strict().refine((value) => value.endedAt > value.startedAt);
+  characterId: id.optional(),
+  level: z.string().trim().min(1).pipe(z.coerce.number().min(0).max(1)).optional(),
+}).strict().refine((value) => value.endedAt > value.startedAt &&
+  (value.characterId ? value.source === "table" && value.level !== undefined : value.level === undefined));
 const clearQuery = z.object({ scene: z.literal("1").optional() }).strict();
 const patch = UtteranceSchema.pick({ speaker: true, text: true, relevant: true }).extend({
   text: z.string().trim().min(1).max(4_000),
@@ -103,6 +106,11 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     }
     if (previous) return previous;
 
+    const character = phrase.characterId ? documentsSvc.get(phrase.characterId) : undefined;
+    if (phrase.characterId && (character?.campaignId !== session.campaignId || character.type !== "pc")) {
+      return reply.code(400).send({ error: "Выберите для микрофона персонажа игрока из этой кампании." });
+    }
+    const speaker = character ? character.title.trim().slice(0, 120) || "Персонаж игрока" : null;
     const prompt = speechStore.prompt(session);
     const controller = connection(reply);
     pending.set(controller, session.id);
@@ -122,7 +130,9 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     if (text.length > 4_000) return reply.code(422).send({ error: "Ответ слишком длинный. Проверьте модель распознавания." });
     if (isSpeechNoise(text, prompt)) return { skipped: "noise", utterance: null, replacedIds: [] };
     if (documentsSvc.get(session.id)?.type !== "session") return reply.code(404).send(missingSession);
-    return liveSvc.saveSpeech({ ...phrase, sessionId: session.id, text }, epoch, fragmentId);
+    // Пока распознавали звук, карточку могли удалить. Подпись всё равно останется.
+    if (character && !documentsSvc.get(character.id)) phrase.characterId = undefined;
+    return liveSvc.saveSpeech({ ...phrase, speaker, sessionId: session.id, text }, epoch, fragmentId);
   });
 
   app.patch(path + "/:utteranceId", (req, reply) => {
@@ -131,7 +141,9 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     if (!params.success || !change.success) return reply.code(400).send({ error: "Проверьте реплику. Введите текст до 4000 символов и имя до 120." });
     const { id, utteranceId } = params.data;
     if (documentsSvc.get(id)?.type !== "session") return reply.code(404).send(missingSession);
-    return liveSvc.patchUtterance(id, utteranceId, change.data) ?? reply.code(404).send(missingItem);
+    return liveSvc.patchUtterance(id, utteranceId, {
+      ...change.data, ...("speaker" in change.data && { speakerEdited: true }),
+    }) ?? reply.code(404).send(missingItem);
   });
 
   app.delete(path + "/:utteranceId", (req, reply) => {

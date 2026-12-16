@@ -4,6 +4,27 @@ import { Analysis } from "./analysis.js";
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+it("перед завершением дожидается начатого анализа и разбирает хвост по частям без обычного интервала", async () => {
+  let release!: () => void;
+  const analyze = vi.fn().mockReturnValueOnce(new Promise((resolve) => {
+    release = () => resolve({ status: "done", pending: 2 });
+  })).mockResolvedValueOnce({ status: "busy", pending: 2 })
+    .mockResolvedValueOnce({ status: "done", pending: 1, retryAfterMs: 300_000 })
+    .mockResolvedValueOnce({ status: "done", pending: 0 });
+  const loop = new Analysis(300, analyze, vi.fn(), vi.fn());
+  loop.received();
+  await vi.advanceTimersByTimeAsync(0);
+  loop.hold();
+  loop.received();
+  const wait = loop.finish();
+  expect(analyze).toHaveBeenCalledOnce();
+  release();
+  await vi.advanceTimersByTimeAsync(1001);
+  expect(await wait).toBe(true);
+  expect(analyze.mock.calls.map(([force]) => force)).toEqual([false, true, true, true]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("ждёт паузу обоих микрофонов и интервал, сохраняет речь во время запроса", async () => {
   let finish!: () => void;
   const analyze = vi.fn().mockImplementationOnce(() => new Promise((resolve) => {

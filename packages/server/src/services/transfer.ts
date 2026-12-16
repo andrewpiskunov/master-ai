@@ -240,7 +240,7 @@ export class TransferService {
       }
       for (const u of data.utterances ?? []) {
         tx.insert(utterances).values({
-          ...u, id: randomUUID(), sessionId: sessionId(u.sessionId),
+          ...u, id: randomUUID(), sessionId: sessionId(u.sessionId), characterId: mapDoc(u.characterId),
           startedAt: new Date(u.startedAt).toISOString(), endedAt: new Date(u.endedAt).toISOString(),
         }).run();
       }

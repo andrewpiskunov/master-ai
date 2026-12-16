@@ -32,7 +32,7 @@ function setup() {
   const identity = () => ({
     fragmentId: randomUUID(), epoch: String(live.epoch(session.id)), fingerprint: new SpeechStore(db).view().fingerprint ?? "0".repeat(64),
   });
-  const post = (source = "gm", start = 10000, payload = wav, path = base, ids = identity()) => app.inject({
+  const post = (source = "gm", start = 10000, payload = wav, path = base, ids: Record<string, string> = identity()) => app.inject({
     method: "POST", headers: { "content-type": "audio/wav" }, payload,
     url: path + "?source=" + source + "&startedAt=" + new Date(start).toISOString() + "&endedAt=" + new Date(start + 1000).toISOString()
       + "&" + new URLSearchParams(ids),
@@ -104,6 +104,85 @@ describe("Настройки речи", () => {
 });
 
 describe("Фрагмент речи", () => {
+  it("до отправки проверяет тип и кампанию карточки, роль и уровень входа", async () => {
+    const { campaigns, documents, save, post, identity, card } = setup();
+    const campaignId = campaigns.create({ name: "Другая" }).id;
+    const stranger = documents.create({ campaignId, title: "Тень", type: "pc" });
+    const pc = card("pc", "Ли");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await save();
+    for (const characterId of [stranger.id, card("npc", "Орк").id, "нет"]) {
+      const bad = await post("table", 0, wav, undefined, { ...identity(), characterId, level: "0.1" });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error).toContain("этой кампании");
+    }
+    const ids = { ...identity(), characterId: pc.id };
+    for (const level of ["", "NaN", "-1", "1.1", "Infinity"]) {
+      expect((await post("table", 0, wav, undefined, { ...ids, level })).statusCode).toBe(400);
+    }
+    expect((await post("table", 0, wav, undefined, ids)).statusCode).toBe(400);
+    expect((await post("gm", 0, wav, undefined, { ...ids, level: "0.1" })).statusCode).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("сразу подписывает личный вход, сохраняет имя при переименовании и удалении, принимает правку и сброс", async () => {
+    const { app, live, documents, session, save, post, base, card, identity } = setup();
+    const hero = card("pc", "Рита");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text: "Смотрю на воду" })));
+    await save();
+    const ids = { ...identity(), characterId: hero.id, level: "0.3" };
+    const { utterance } = (await post("table", Date.now(), wav, base, ids)).json();
+    expect(utterance).toMatchObject({ speaker: "Рита", characterId: hero.id, level: 0.3 });
+    documents.update(hero.id, { title: "Ли" });
+    expect(live.utterances(session.id)[0].speaker).toBe("Рита");
+    documents.delete(hero.id);
+    expect(live.utterances(session.id)[0]).toMatchObject({ characterId: null, speaker: "Рита" });
+    for (const speaker of ["Астра", null]) {
+      const res = await app.inject({ method: "PATCH", url: base + "/" + utterance.id, payload: { speaker } });
+      expect(res.json()).toMatchObject({ speaker, speakerEdited: true });
+    }
+  });
+
+  it("при совпадении личных входов оставляет громкий, сохраняет разные ответы и убирает эхо мастера", async () => {
+    const { save, post, say, card, identity } = setup();
+    const a = card("pc", "Ли").id, b = card("pc", "Рита").id;
+    await save();
+    const text = "Заглядываю под старый мост";
+    const player = async (characterId: string, level: number, start = 10000, line = text) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text: line })));
+      const ids = { ...identity(), characterId, level: String(level) };
+      return UtteranceResultSchema.parse((await post("table", start, wav, undefined, ids)).json());
+    };
+    const quiet = await player(a, 0.1);
+    const loud = await player(b, 0.5, 10100, "Заглядываю под старый мост!");
+    expect(loud.replacedIds).toEqual([quiet.utterance!.id]);
+    expect((await player(a, 0.2)).skipped).toBe("echo");
+    expect((await player(a, 0.2, 11100)).skipped).toBeNull();
+    expect((await player(a, 0.2, 10000, "Заглядываю под старый стол")).skipped).toBeNull();
+    for (const id of [a, b]) expect((await player(id, 0.2, 30000, "Да")).skipped).toBeNull();
+    const gm = await say(text, "gm");
+    expect(gm.replacedIds).toContain(loud.utterance!.id);
+    expect((await player(a, 1)).skipped).toBe("echo");
+    expect((await say(text, "table")).skipped).toBe("echo");
+  });
+
+  it("из общего и личного микрофона остаётся подписанная реплика, в каком бы порядке их ни распознали", async () => {
+    const { save, post, card, identity, live, session } = setup();
+    const id = card("pc", "Ли").id;
+    await save();
+    const say = async (start: number, text: string, characterId?: string) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text })));
+      const ids = { ...identity(), ...(characterId && { characterId, level: "0.01" }) };
+      return UtteranceResultSchema.parse((await post("table", start, wav, undefined, ids)).json());
+    };
+    const shared = await say(0, "Открываю сундук и прячусь за дверью");
+    expect((await say(100, "Открываю сундук и прячусь за дверь", id)).replacedIds).toEqual([shared.utterance!.id]);
+    expect((await say(200, "Открываю сундук, прячусь за дверью")).skipped).toBe("echo");
+    expect((await say(300, "А я стою на страже")).skipped).toBeNull();
+    expect(live.utterances(session.id).map((u) => u.speaker)).toEqual(["Ли", null]);
+  });
+
   it("не отправляет WAV по изменённому пути и не принимает неполную привязку", async () => {
     const { app, save, post, identity, base } = setup();
     await save();
@@ -121,7 +200,7 @@ describe("Фрагмент речи", () => {
 
   it("два запроса одного фрагмента, завершённые в обратном порядке, получают одну реплику", async () => {
     const { save, post, identity, base, live, session } = setup();
-    await save();
+    await save({ settings: { ...settings, baseUrl: "https://speech.example" } });
     const ids = identity();
     let finish!: (value: Response) => void;
     const fetch = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
@@ -270,7 +349,7 @@ describe("Фрагмент речи", () => {
 
   it("ищет эхо за пределами последних 200 реплик даже при обратном порядке завершения", async () => {
     const { save, post, live, session } = setup();
-    await save();
+    await save({ settings: { ...settings, baseUrl: "https://speech.example" } });
     let finish!: (response: Response) => void;
     const fetch = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
       .mockResolvedValueOnce(Response.json({ text: "У ворот стража." }));

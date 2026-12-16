@@ -148,6 +148,13 @@
       "when": 1782760400000,
       "tag": "0020_book_reviews",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1782760500000,
+      "tag": "0024_player_microphones",
+      "breakpoints": true
     }
   ]
 }

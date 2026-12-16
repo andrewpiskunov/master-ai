@@ -2,8 +2,10 @@ import type { UtteranceResult } from "@master-ai/shared";
 import { ApiError } from "../../../api/client.js";
 import type { Fragment } from "./microphones.js";
 import { wav } from "./wav.js";
+import { isPlayer } from "./devices.js";
+import { rms } from "./segmenter.js";
 
-type Packet = Omit<Fragment, "samples"> & { body: ArrayBuffer; fragmentId: string };
+type Packet = Omit<Fragment, "samples"> & { body: ArrayBuffer; fragmentId: string; level?: number };
 export type QueueStatus = "idle" | "sending" | "retry";
 const maxAge = 180_000;
 
@@ -15,6 +17,13 @@ export class SpeechQueue {
   private timeout?: ReturnType<typeof setTimeout>;
   private delay = 1000;
   private stopped = false;
+  private drained?: () => void;
+  get count() { return this.pending.length; }
+
+  drain() {
+    if (!this.count) return Promise.resolve();
+    return new Promise<void>((resolve) => { this.drained = resolve; });
+  }
 
   constructor(
     private send: (packet: Packet, signal: AbortSignal) => Promise<UtteranceResult>,
@@ -25,7 +34,8 @@ export class SpeechQueue {
 
   enqueue({ samples, ...fragment }: Fragment) {
     if (this.stopped) return;
-    this.pending.push({ ...fragment, body: wav(samples), fragmentId: crypto.randomUUID() });
+    const level = isPlayer(fragment.source) ? Math.min(1, rms(samples)) : undefined;
+    this.pending.push({ ...fragment, body: wav(samples), fragmentId: crypto.randomUUID(), level });
     if (!this.request && !this.timer) void this.next();
   }
 
@@ -40,7 +50,7 @@ export class SpeechQueue {
     }
     const packet = this.pending[0];
     this.notify(packet ? "sending" : "idle", lost, undefined, lostAt);
-    if (!packet) return;
+    if (!packet) { this.drained?.(); return; }
     const controller = this.request = new AbortController();
     const remaining = () => packet.endedAt + maxAge - Date.now();
     this.timeout = setTimeout(() => controller.abort(), Math.min(65_000, remaining()));
@@ -89,5 +99,6 @@ export class SpeechQueue {
     this.request?.abort();
     this.notify("idle", this.pending.length, undefined, this.pending.at(-1)?.endedAt);
     this.pending = [];
+    this.drained?.();
   }
 }

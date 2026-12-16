@@ -49,3 +49,13 @@ export function sameSpeech(first: string, second: string, simultaneous = true): 
       left.endsWith(" " + right) || right.endsWith(" " + left)) return false;
   return overlap(a.map(stemRussian), b.map(stemRussian)) >= 0.8 || overlap(bigrams(left), bigrams(right)) >= 0.78;
 }
+
+// Два игрока могут одновременно ответить «да». Для личных входов одного
+// совпадения по смыслу мало, нужна почти дословная длинная фраза.
+export function samePlayerSpeech(first: string, second: string): boolean {
+  const a = words(first), b = words(second);
+  if (Math.min(a.length, b.length) < 2 || a.includes("не") !== b.includes("не")) return false;
+  const left = a.join(" "), right = b.join(" ");
+  if (Math.min(left.length, right.length) < 10) return false;
+  return left === right || (a.length === b.length && overlap(bigrams(left), bigrams(right)) >= 0.9);
+}
