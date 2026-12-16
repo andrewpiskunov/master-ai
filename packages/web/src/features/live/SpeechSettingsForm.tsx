@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Trash2, X } from "lucide-react";
+import { Download, Settings, Trash2, X } from "lucide-react";
 import { isLocalSpeechServer, speechLanguages, type LocalModel, type SpeechSettingsView } from "@master-ai/shared";
 import { speechApi } from "../../api/speech.js";
+import { Button, IconButton, Segments, ErrorMessage, Loading, Row } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
 import { Modal } from "../../ui/Modal.js";
 import { CloudSpeech, configured, providers, type Provider } from "./CloudSpeech.js";
 import { useSpeechSettings, type SpeechForm } from "./useSpeechSettings.js";
@@ -32,20 +34,20 @@ function LocalRows({ view, form: { busy, change }, downloaded }: Props & { downl
         {progress ? <>
           <progress aria-label={"Загрузка " + name} max={progress.total} value={progress.bytes} />
           <span title={progress.checking ? "Проверка SHA-256" : undefined}>{Math.floor(progress.bytes * 100 / progress.total)}%</span>
-          <button type="button" className="speech-icon" aria-label="Отменить загрузку" disabled={busy}
-            onClick={() => void change(speechApi.cancel)}><X size={15} /></button>
+          <IconButton label="Отменить загрузку" disabled={busy}
+            onClick={() => void change(speechApi.cancel)}><X size={15} /></IconButton>
         </> : !installed ?
-          <button type="button" disabled={disabled || !!view.progress} onClick={() => void change(() => speechApi.download(id))}>Скачать</button>
+          <Button disabled={disabled || !!view.progress} onClick={() => void change(() => speechApi.download(id))}><Download size={14} />Скачать</Button>
           : confirm === id ? <>
-            <button type="button" className="speech-delete" disabled={busy} onClick={() => {
+            <Button className="ui-danger" disabled={busy} onClick={() => {
               setConfirm(undefined); void change(() => speechApi.remove(id));
-            }}>Удалить?</button>
-            <button type="button" onClick={() => setConfirm(undefined)}>Нет</button>
+            }}>Удалить?</Button>
+            <Button onClick={() => setConfirm(undefined)}>Нет</Button>
           </> : <>
-            <button type="button" className="speech-icon" aria-label={"Удалить " + name} disabled={busy}
-              onClick={() => setConfirm(id)}><Trash2 size={14} /></button>
-            {current ? used : <button type="button" className={id === downloaded ? "speech-primary" : undefined} disabled={disabled || !!error}
-              onClick={() => void change(() => speechApi.select(id))}>Использовать</button>}
+            <IconButton label={"Удалить " + name} disabled={busy} className={current ? "speech-remove" : "speech-reveal"}
+              onClick={() => setConfirm(id)}><Trash2 size={16} /></IconButton>
+            {current ? used : <Button variant={id === downloaded ? "primary" : "outline"} disabled={disabled || !!error}
+              onClick={() => void change(() => speechApi.select(id))}>Использовать</Button>}
           </>}
       </div></td>
     </tr>;
@@ -62,18 +64,16 @@ function CloudRows({ view, form: { change, busy }, edit }: Props & { edit: (id: 
       <th scope="row">{providers[id]}<small>{hint}</small>{saved && <small>{saved.baseUrl}{saved.model && " · " + saved.model}</small>}</th>
       <td>Не измерено</td>
       <td><div className="speech-actions">
-        <button type="button" disabled={busy} onClick={() => edit(id)}>
-          {saved ? "Изменить" : id === "openai" ? "Добавить API-ключ" : "Настроить"}
-        </button>
-        {current ? used : saved && <button type="button" disabled={busy}
-          onClick={() => void change(() => speechApi.select("cloud"))}>Использовать</button>}
+        {saved ? <IconButton label="Изменить" title={"Настроить " + providers[id]} disabled={busy} onClick={() => edit(id)}>
+          <Settings size={16} />
+        </IconButton> : <Button disabled={busy} onClick={() => edit(id)}>
+          {id === "openai" ? "Добавить API-ключ" : "Настроить"}
+        </Button>}
+        {current ? used : saved && <Button disabled={busy}
+          onClick={() => void change(() => speechApi.select("cloud"))}>Использовать</Button>}
       </div></td>
     </tr>;
   })}</>;
-}
-
-function Close({ close }: { close: () => void }) {
-  return <button type="button" autoFocus className="speech-icon speech-close" aria-label="Закрыть" onClick={close}><X size={18} /></button>;
 }
 
 function SpeechModels({ form, view, close }: Props & { close?: () => void }) {
@@ -95,42 +95,36 @@ function SpeechModels({ form, view, close }: Props & { close?: () => void }) {
   const automatic = !cloud && view.models.find((m) => m.id === view.active && m.id !== "whisper-turbo");
 
   const table = <section className="speech-models" aria-label="Речевая модель">
-    <div className="speech-title">
-      <h2>Речевая модель</h2>
-      <div className="speech-switch" role="group" aria-label="Место распознавания">
-        <button type="button" aria-pressed={!cloud} onClick={() => setTab("local")}>На этом компьютере</button>
-        <button type="button" aria-pressed={cloud} onClick={() => setTab("cloud")}>Облако</button>
-      </div>
-      {close && <Close close={close} />}
+    <div className="ui-between">
+      {!close && <h2>Речевая модель</h2>}
+      <Segments label="Место распознавания" options={{ local: "На этом компьютере", cloud: "Облако" }}
+        value={cloud ? "cloud" : "local"} onChange={setTab} />
     </div>
-    {!cloud && view.unavailable && <p role="alert">{view.unavailable}</p>}
-    <div className="speech-frame">
+    {!cloud && view.unavailable && <ErrorMessage>{view.unavailable}</ErrorMessage>}
+    <div className="ui-panel speech-frame">
       <table className={cloud ? "is-cloud" : ""} aria-label={cloud ? "Облако" : "На этом компьютере"}>
         <thead><tr><th>Модель</th><th>Качество</th>{!cloud && <th className="speech-size">Размер</th>}
           <th><span className="sr-only">Действие</span></th></tr></thead>
         <tbody>{cloud ? <CloudRows view={view} form={form} edit={edit} />
           : <LocalRows view={view} form={form} downloaded={downloaded} />}</tbody>
       </table>
-      <div className="speech-language">
-        <div>Язык<small>Язык, на котором вы говорите.{automatic && " " + automatic.name + " определяет его сам."}</small></div>
-        <select aria-label="Язык" value={view.language} disabled={busy}
-          onChange={(e) => void change(() => speechApi.language(e.target.value))}>
-          {Object.entries(speechLanguages).map(([code, title]) => <option key={code} value={code}>{title}</option>)}
-        </select>
-      </div>
+      <Row className="speech-language">
+        <div className="ui-col"><strong>Язык</strong><small>Язык, на котором вы говорите.{automatic && " " + automatic.name + " определяет его сам."}</small></div>
+        <Select ariaLabel="Язык" value={view.language} disabled={busy}
+          onChange={(v) => void change(() => speechApi.language(v))}
+          options={Object.entries(speechLanguages).map(([value, label]) => ({ value, label }))} />
+      </Row>
     </div>
     <div className="speech-licenses">{view.models.map((m) =>
       <span key={m.id}><a href={m.url} target="_blank" rel="noreferrer">{m.name}</a> · {licenses[m.id]}</span>)}</div>
-    {!editing && error && <p role="alert">{error} <button type="button" onClick={reload}>Обновить</button></p>}
+    {!editing && error && <ErrorMessage>{error} <Button variant="link" onClick={reload}>Обновить</Button></ErrorMessage>}
   </section>;
 
   return <>
-    {!close && table}
-    {editing ? createPortal(<Modal title={providers[editing]} onClose={() => edit()} className="speech-editor">
-      <Close close={() => edit()} />
+    {close ? createPortal(<Modal title="Речевая модель" onClose={close} className="speech-dialog">{table}</Modal>, document.body) : table}
+    {editing && createPortal(<Modal title={providers[editing]} onClose={() => edit()} className="speech-editor">
       <CloudSpeech form={form} provider={editing} close={() => edit()} />
-    </Modal>, document.body) : close && createPortal(
-      <Modal title="Речевая модель" onClose={close} className="speech-dialog">{table}</Modal>, document.body)}
+    </Modal>, document.body)}
   </>;
 }
 
@@ -140,10 +134,10 @@ export function SpeechDialog({ form, close }: { form: SpeechForm; close: () => v
 
 export function SettingsPage() {
   const form = useSpeechSettings();
-  return <main className="speech-page">
+  return <main className="ui-page speech-page">
     <h1 className="page-title">Настройки</h1>
     {form.view ? <SpeechModels form={form} view={form.view} />
-      : form.error ? <p role="alert">{form.error} <button type="button" onClick={form.reload}>Повторить загрузку</button></p>
-      : <p className="muted">Загрузка настроек речи…</p>}
+      : form.error ? <ErrorMessage>{form.error} <Button onClick={form.reload}>Повторить загрузку</Button></ErrorMessage>
+      : <Loading>Загрузка настроек речи…</Loading>}
   </main>;
 }

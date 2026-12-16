@@ -43,10 +43,16 @@ function renderPage() {
   );
 }
 
+async function choose(select: HTMLElement, name: string | RegExp) {
+  await userEvent.click(select);
+  await userEvent.click(await screen.findByRole("option", { name }));
+}
+
 it("добавляет расшифровку только при явном выборе для экспорта в JSON", async () => {
   renderPage();
   const link = screen.getByRole("link", { name: "Экспорт в JSON" });
-  const box = screen.getByRole("checkbox", { name: /расшифровку и события/ });
+  const box = screen.getByRole("switch", { name: /расшифровку и события/ });
+  expect(box.closest(".ui-row")).toHaveTextContent("получатели файла смогут прочитать реплики");
   expect(box).not.toBeChecked();
   expect(link).toHaveAttribute("href", "/api/campaigns/c1/export-json");
   await userEvent.click(box);
@@ -75,13 +81,14 @@ describe("Выбор системы", () => {
     vi.mocked(api.updateCampaign).mockResolvedValueOnce({ ...campaign, systemId: "island", system: "Остров" })
       .mockResolvedValueOnce({ ...campaign, system: "Остров" });
     renderPage();
+    await userEvent.click(await screen.findByText("Без системы"));
     await screen.findByRole("option", { name: "Остров" });
     expect(screen.queryByText("Черновик")).not.toBeInTheDocument();
     const select = screen.getByLabelText("Система для правил и ИИ");
-    await userEvent.selectOptions(select, "island");
+    await userEvent.click(screen.getByRole("option", { name: "Остров" }));
     expect(api.updateCampaign).toHaveBeenCalledWith("c1", { systemId: "island", system: null });
     expect(screen.getByLabelText("Подпись системы в каталоге")).toHaveValue("Остров");
-    await userEvent.selectOptions(select, "");
+    await choose(select, "Без системы");
     expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { systemId: null, system: "Остров" });
     expect(select).toHaveValue("");
   });
@@ -90,7 +97,7 @@ describe("Выбор системы", () => {
 describe("ManageCampaign: фактический CLI", () => {
   it("показывает Codex и его команду вместо жёстко заданного Claude", async () => {
     renderPage();
-    expect(await within(screen.getByRole("group", { name: "Нейросеть" })).findByRole("button", { name: "Codex (CLI)" })).toHaveClass("active");
+    expect(await within(screen.getByRole("group", { name: "Нейросеть" })).findByRole("button", { name: "Codex (CLI)" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/командой «codex»/)).toBeInTheDocument();
     expect(screen.queryByText(/Claude/)).not.toBeInTheDocument();
   });
@@ -146,10 +153,11 @@ describe("ManageCampaign: ключ API", () => {
     useCampaignMock.mockReturnValue({ campaignId: "c1", campaign: withKey, reloadCampaign: vi.fn() });
     vi.mocked(api.llmModels).mockResolvedValueOnce({ models: ["big", "small"] });
     const { unmount } = renderPage();
+    await userEvent.click(await screen.findByText("big"));
     await screen.findByRole("option", { name: "small" });
     expect(screen.getByLabelText("Модель")).toHaveValue("big");
     expect(screen.queryByLabelText("Модель, своё название")).not.toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText("Модель"), "small");
+    await userEvent.click(screen.getByRole("option", { name: "small" }));
     await waitFor(() => expect(api.updateCampaign).toHaveBeenCalledWith("c1", { llmSettings: { model: "small" } }), { timeout: 2000 });
     unmount();
     vi.mocked(api.llmModels).mockRejectedValueOnce(new Error("Сервис не отдал список моделей."));
@@ -184,9 +192,9 @@ describe("ManageCampaign: быстрая модель", () => {
     await userEvent.click(await group().findByRole("button", { name: "Codex (CLI)" }));
     expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { fast: { provider: "cli" } } });
     const models = screen.getByLabelText("Быстрая модель");
-    await userEvent.selectOptions(models, "gpt-6-luna");
+    await choose(models, /^gpt-6-luna/);
     await waitFor(() => expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { fast: { provider: "cli", model: "gpt-6-luna" } } }), { timeout: 2000 });
-    await userEvent.selectOptions(models, "Другая модель…");
+    await choose(models, "Другая модель…");
     const input = screen.getByLabelText("Быстрая модель, своё название");
     await userEvent.clear(input);
     await userEvent.type(input, "mini model");
@@ -197,10 +205,11 @@ describe("ManageCampaign: быстрая модель", () => {
 
   it("включает режим Fast отдельно и сбрасывает его при смене провайдера", async () => {
     renderPage();
-    expect(screen.queryByRole("checkbox", { name: "Режим Fast в Codex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Режим Fast в Codex" })).not.toBeInTheDocument();
     await userEvent.click(await group().findByRole("button", { name: "Codex (CLI)" }));
-    const toggle = screen.getByRole("checkbox", { name: "Режим Fast в Codex" });
+    const toggle = screen.getByRole("switch", { name: "Режим Fast в Codex" });
     expect(toggle).not.toBeChecked();
+    expect(toggle.closest(".ui-row")).toHaveTextContent("Ответы приходят быстрее");
     await userEvent.click(toggle);
     expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { fast: { provider: "cli", fastMode: true } } });
     await userEvent.click(group().getByRole("button", { name: "OpenAI API" }));
@@ -220,7 +229,7 @@ describe("ManageCampaign: быстрая модель", () => {
     renderPage();
     await userEvent.click(await group().findByRole("button", { name: "my-llm (CLI)" }));
     expect(screen.getByText(/не умеет выбирать модель для команды «my-llm»/)).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: /Режим Fast/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /Режим Fast/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Быстрая модель")).not.toBeInTheDocument();
   });
 });
@@ -241,16 +250,16 @@ describe("Листы при смене системы", () => {
 
   it.each([true, false])("показывает сравнение до записи, можно отказаться или перенести выбранные листы (%s)", async (copy) => {
     prepareTransfer();
-    await screen.findByRole("option", { name: "Копия" });
+    await screen.findByText("Остров");
     const select = screen.getByLabelText("Система для правил и ИИ");
-    await userEvent.selectOptions(select, "new");
+    await choose(select, "Копия");
     expect(await screen.findByText("Хиты → Жизнь · 4")).toBeVisible();
     expect(screen.getByText(/уже заполнено/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
     expect(select).toHaveValue("old");
     expect(api.updateCampaign).not.toHaveBeenCalled();
-    await userEvent.selectOptions(select, "new");
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Лис" }));
+    await choose(select, "Копия");
+    await userEvent.click(await screen.findByRole("switch", { name: "Лис" }));
     await userEvent.click(screen.getByRole("button", { name: copy ? "Перенести совместимые поля" : "Начать с пустыми" }));
     expect(api.updateCampaign).toHaveBeenCalledWith("c1", {
       systemId: "new", system: null, sheetTransfer: { sourceId: "old", revision: "rev", selected: copy ? ["pc"] : [] },
@@ -264,11 +273,15 @@ it("при смене сервиса убирает даже введённый 
     campaign: { ...campaign, llmProvider: "openai", llmSettings: { hasApiKey: true, baseUrl: "https://host/v1" } } });
   vi.mocked(api.llmModels).mockResolvedValue({ models: ["old"] });
   renderPage();
+  await userEvent.click(screen.getByLabelText("Модель"));
   await screen.findByRole("option", { name: "old" });
+  await userEvent.keyboard("{Escape}");
   fireEvent.change(screen.getByLabelText("API-ключ"), { target: { value: "private" } });
   fireEvent.change(screen.getByLabelText(/Base URL/), { target: { value: "https://host:444/v1" } });
   expect(screen.getByLabelText("API-ключ")).toHaveValue("");
   expect(screen.getByText(/Введите новый API-ключ/)).toBeVisible();
+  await userEvent.click(screen.getByLabelText("Модель"));
+  expect(screen.getByRole("listbox")).toBeVisible();
   expect(screen.queryByRole("option", { name: "old" })).toBeNull();
   await waitFor(() => expect(api.updateCampaign).toHaveBeenCalledWith("c1", {
     llmSettings: { baseUrl: "https://host:444/v1" },
@@ -287,11 +300,11 @@ it.each([["Codex", "gpt-6-luna"], ["Claude Code", "sonnet"]])("управляе�
   const saved = (settings: object) => waitFor(() =>
     expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { model: "api-only", ...settings } }),
     { timeout: 2500 });
-  await userEvent.selectOptions(select, model);
+  await choose(select, new RegExp("^" + model));
   await saved({ cliModel: model });
-  await userEvent.selectOptions(select, "Другая модель…");
+  await choose(select, "Другая модель…");
   fireEvent.change(screen.getByLabelText("Основная модель, своё название"), { target: { value: "--my model" } });
   await saved({ cliModel: "mymodel" });
-  await userEvent.selectOptions(select, "");
+  await choose(select, "Из настроек CLI");
   await saved({});
 });

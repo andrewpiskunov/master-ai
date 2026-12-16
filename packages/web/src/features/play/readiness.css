@@ -1,6 +1,12 @@
-.game-ready { display: block; padding: 12px 16px; margin-bottom: 16px; }
-.game-ready ul { margin: 6px 0 0; padding: 0; list-style: none; }
-.game-ready li { display: grid; align-items: center; grid-template-columns: 1em minmax(0, 1fr) minmax(0, auto); gap: 8px; padding: 4px 0; font-size: .86rem; overflow-wrap: anywhere; }
-.game-ready li > :first-child { color: var(--accent-hover); font-weight: bold; }
-.game-ready li > :last-child { font-size: .83rem; text-align: right; padding: 4px 6px; }
-.game-ready > summary { cursor: pointer; }
+.game-ready > .ui-row strong { gap: var(--s3); }
+.game-ready > .ui-row span { color: var(--warning); font-size: var(--small); font-weight: 500; }
+.game-ready[data-ready=true] > .ui-row span { color: var(--success); }
+.game-ready > .ui-row span svg { color: var(--muted); }
+.game-ready ul { padding: 0; margin: 0; border-top: 1px solid var(--border); }
+.game-ready li > span { flex: 1 1 55%; }
+.game-ready li > :is(a, button) { color: var(--link); max-width: 45%; text-align: right; }
+.game-ready > .ui-link { margin: 4px 8px; }
+@media (max-width: 799px) {
+  .game-ready > .ui-row strong { gap: var(--s2); }
+  .game-ready > .ui-row span { text-align: right; }
+}

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, useId, type FormEvent } from "react";
+import { useEffect, useMemo, useState, useId } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Plus, Sparkles, RefreshCw, MessageCircle, FileText, Cpu, Search, ImagePlus, Clock3, Compass, X, ChevronDown } from "lucide-react";
+import { ArrowRight, Plus, Sparkles, RefreshCw, MessageCircle, FileText, Cpu, ImagePlus, Clock3 } from "lucide-react";
 import type { Campaign, GlobalLlmUsageStats } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { fmtDuration, fmtTokens, plural } from "../../lib/format.js";
+import { Button, Disclosure, EmptyState, ErrorMessage, IconButton, Loading, SearchField } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
 import { useToast } from "../../ui/toast.js";
 import { CampaignCoverPicker } from "./CampaignCoverPicker.js";
 import { SystemSelect } from "../systems/SystemSelect.js";
@@ -33,52 +35,47 @@ function pickIdeas(): string[] {
   return shuffled.slice(0, 5);
 }
 
-function WelcomeScreen({ onCreate, busy }: { onCreate: (name: string, systemId: string) => void; busy: boolean }) {
+function CampaignForm({ onCreate, busy, onCancel }: {
+  onCreate: (name: string, systemId: string) => void; busy: boolean; onCancel?: () => void;
+}) {
   const [name, setName] = useState("");
   const [selected, setSelected] = useState("");
   const [ideas, setIdeas] = useState<string[]>(() => pickIdeas());
 
-  return (
-    <div className="welcome-wrap">
-      <form className="welcome" onSubmit={(e) => { e.preventDefault(); onCreate(name, selected); }}>
-        <h1 className="welcome-title">Добро пожаловать — создадим первую кампанию</h1>
-        <p className="welcome-sub">Назовите её, а дальше я помогу выстроить мир.</p>
-
-        <input
-          className="welcome-input"
-          aria-label="Название кампании"
-          placeholder="Как называется ваша кампания?"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          autoFocus
-        />
-
-        <div className="welcome-spark-head">
-          <span className="welcome-spark-label"><Sparkles size={14} /> Нужна идея?</span>
-          <button type="button" className="welcome-refresh" onClick={() => setIdeas(pickIdeas())}>
-            <RefreshCw size={13} /> Обновить
-          </button>
-        </div>
-        <div className="welcome-ideas">
-          {ideas.map((idea) => (
-            <button key={idea} type="button" className="welcome-idea" onClick={() => setName(idea)}>{idea}</button>
-          ))}
-        </div>
-
-        <SystemSelect value={selected} onChange={setSelected} />
-        <button type="submit" className="welcome-create" disabled={!name.trim() || busy}>
-          <Plus size={18} strokeWidth={2} /> {busy ? "Создаём кампанию…" : "Создать кампанию"}
-        </button>
-
-        <div className="welcome-divider"><span>Дальше</span></div>
-        <ul className="welcome-steps">
-          <li><Sparkles size={16} /> Помощник откроется с идеями по вашему названию</li>
-          <li><MessageCircle size={16} /> Вы дорабатываете кампанию в коротком чате с ИИ</li>
-          <li><FileText size={16} /> Лучшие идеи станут первыми документами кампании</li>
-        </ul>
-      </form>
+  return <form className="library-create ui-panel ui-stack" onSubmit={(e) => { e.preventDefault(); onCreate(name, selected); }}>
+    {!onCancel && <>
+      <h1 className="page-title">Добро пожаловать — создадим первую кампанию</h1>
+      <p className="muted">Назовите её, а дальше я помогу выстроить мир.</p>
+    </>}
+    <label>Название кампании
+      <input placeholder={onCancel ? "Например, Тень над Глубоководьем" : "Как называется ваша кампания?"}
+        value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+    </label>
+    <div className="ui-col">
+      <div className="ui-between">
+        <small className="ui-line"><Sparkles size={14} />Нужна идея?</small>
+        <Button variant="link" onClick={() => setIdeas(pickIdeas())}><RefreshCw size={14} />Обновить</Button>
+      </div>
+      <div className="library-ideas">
+        {ideas.map((idea) => <Button key={idea} onClick={() => setName(idea)}>{idea}</Button>)}
+      </div>
     </div>
-  );
+    <SystemSelect value={selected} onChange={setSelected} />
+    <div className="ui-line">
+      {onCancel && <Button variant="link" disabled={busy} onClick={onCancel}>Отмена</Button>}
+      <Button type="submit" variant="primary" disabled={!name.trim() || busy}>
+        <Plus size={16} />{busy ? "Создаём…" : onCancel ? "Создать" : "Создать кампанию"}
+      </Button>
+    </div>
+    {!onCancel && <>
+      <h2>Дальше</h2>
+      <ul className="welcome-steps ui-stack muted">
+        <li className="ui-line"><Sparkles size={16} />Помощник откроется с идеями по вашему названию</li>
+        <li className="ui-line"><MessageCircle size={16} />Вы дорабатываете кампанию в коротком чате с ИИ</li>
+        <li className="ui-line"><FileText size={16} />Лучшие идеи станут первыми документами кампании</li>
+      </ul>
+    </>}
+  </form>;
 }
 
 function CampaignCover({ campaign }: { campaign: Campaign }) {
@@ -112,20 +109,16 @@ function activityDate(campaign: Campaign): string { return campaign.updatedAt ||
 export function HomePage() {
   const { showToast } = useToast();
   const navigate = useNavigate();
-  const searchId = useId();
   const systemId = useId();
   const sortId = useId();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [ideas, setIdeas] = useState<string[]>(() => pickIdeas());
   const [usage, setUsage] = useState<GlobalLlmUsageStats | null>(null);
   const [query, setQuery] = useState("");
   const [system, setSystem] = useState("all");
-  const [selected, setSelected] = useState("");
   const [order, setOrder] = useState<CampaignOrder>("activity");
   const [editingCover, setEditingCover] = useState<Campaign | null>(null);
 
@@ -151,7 +144,6 @@ export function HomePage() {
       setBusy(false);
     }
   }
-  function handleSubmit(e: FormEvent) { e.preventDefault(); void create(name, selected); }
   function resetControls() { setQuery(""); setSystem("all"); setOrder("activity"); }
 
   const systems = useMemo(() => Array.from(new Set(campaigns.map((campaign) => campaign.system?.trim()).filter((value): value is string => !!value))).sort((a, b) => a.localeCompare(b, "ru")), [campaigns]);
@@ -166,48 +158,63 @@ export function HomePage() {
   }, [campaigns, query, system, order]);
 
   if (loaded && !loadError && campaigns.length === 0) {
-    return <main className="home"><WelcomeScreen onCreate={create} busy={busy} /></main>;
+    return <main className="ui-page welcome"><CampaignForm onCreate={create} busy={busy} /></main>;
   }
 
-  return <main className="home campaign-library">
-    <header className="library-header">
-      <div><p className="library-eyebrow"><Compass size={14} strokeWidth={1.6} /> Мастерская миров</p><h1>Кампании</h1><p className="library-intro">Ваши истории, миры и приключения. Продолжим?</p></div>
-      {!creating && <button type="button" className="library-new" onClick={() => setCreating(true)}><Plus size={17} /> Новая кампания</button>}
+  return <main className="ui-page campaign-library">
+    <header className="ui-between">
+      <h1 className="page-title">Кампании</h1>
+      {!creating && <Button variant="primary" onClick={() => setCreating(true)}><Plus size={16} />Новая кампания</Button>}
     </header>
+    {creating && <CampaignForm onCreate={create} busy={busy} onCancel={() => setCreating(false)} />}
 
-    {creating && <form className="card create-form library-create" onSubmit={handleSubmit}>
-      <label htmlFor="campaign-name">Название кампании</label>
-      <input id="campaign-name" placeholder="Например, Тень над Глубоководьем" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-      <div className="welcome-spark-head"><span className="welcome-spark-label"><Sparkles size={14} /> Нужна идея?</span><button type="button" className="welcome-refresh" onClick={() => setIdeas(pickIdeas())}><RefreshCw size={13} /> Обновить</button></div>
-      <div className="welcome-ideas">{ideas.map((idea) => <button key={idea} type="button" className="welcome-idea" onClick={() => setName(idea)}>{idea}</button>)}</div>
-      <SystemSelect value={selected} onChange={setSelected} />
-      <div className="home-actions"><button type="submit" disabled={!name.trim() || busy}>{busy ? "Создаём…" : "Создать"}</button><button type="button" className="btn-ghost" disabled={busy} onClick={() => { setCreating(false); setName(""); setSelected(""); }}>Отмена</button></div>
-    </form>}
-
-    <div className="library-toolbar">
-      <div className="library-search"><label className="sr-only" htmlFor={searchId}>Поиск кампаний</label><Search size={17} aria-hidden="true" /><input id={searchId} type="search" placeholder="Название, описание или система" value={query} onChange={(event) => setQuery(event.target.value)} />{query && <button type="button" className="btn-ghost" aria-label="Очистить поиск" onClick={() => setQuery("")}><X size={15} /></button>}</div>
-      <div className="library-filter"><label htmlFor={systemId}>Игровая система</label><select id={systemId} value={system} onChange={(event) => setSystem(event.target.value)}><option value="all">Все системы</option>{systems.map((value) => <option key={value} value={value}>{value}</option>)}<option value={UNSPECIFIED}>Без системы</option></select></div>
-      <div className="library-filter"><label htmlFor={sortId}>Порядок кампаний</label><select id={sortId} value={order} onChange={(event) => setOrder(event.target.value as CampaignOrder)}><option value="activity">По последней активности</option><option value="created">Сначала новые</option><option value="name">По названию: А–Я</option></select></div>
+    <div className="ui-stack">
+      <div className="library-toolbar">
+        <SearchField label="Поиск кампаний" placeholder="Название, описание или система" value={query} onChange={setQuery} />
+        <div className="ui-col">
+          <label htmlFor={systemId}>Игровая система</label>
+          <Select id={systemId} value={system} onChange={setSystem} options={[
+            { value: "all", label: "Все системы" },
+            ...systems.map((value) => ({ value, label: value })),
+            { value: UNSPECIFIED, label: "Без системы" },
+          ]} />
+        </div>
+        <div className="ui-col">
+          <label htmlFor={sortId}>Порядок кампаний</label>
+          <Select id={sortId} value={order} onChange={(value) => setOrder(value as CampaignOrder)} options={[
+            { value: "activity", label: "По активности" },
+            { value: "created", label: "Сначала новые" },
+            { value: "name", label: "По названию: А–Я" },
+          ]} />
+        </div>
+      </div>
+      {loaded && !loadError && <div className="ui-between">
+        <small aria-live="polite">
+          {visible.length} {plural(visible.length, ["кампания", "кампании", "кампаний"])}
+          {(query.trim() || system !== "all") && " из " + campaigns.length}
+        </small>
+        {(query.trim() || system !== "all") && <Button variant="link" onClick={resetControls}>Сбросить фильтры</Button>}
+      </div>}
     </div>
-    <div className="library-results"><span aria-live="polite">{loaded ? `${visible.length} ${plural(visible.length, ["кампания", "кампании", "кампаний"])}${query.trim() || system !== "all" ? ` из ${campaigns.length}` : ""}` : "Загружаем кампании…"}</span>{(query.trim() || system !== "all") && <button type="button" className="btn-ghost" onClick={resetControls}>Сбросить фильтры</button>}</div>
 
-    {!loaded ? <div className="library-loading" role="status"><Compass size={28} strokeWidth={1.2} /><span>Открываем ваши миры…</span></div>
-      : loadError ? <div className="library-empty"><Compass size={30} strokeWidth={1.2} /><h2>Не получилось открыть каталог</h2><p>Обновите страницу, чтобы загрузить кампании снова.</p></div>
-      : visible.length === 0 ? <div className="library-empty"><Search size={30} strokeWidth={1.2} /><h2>Кампании не найдены</h2><p>Попробуйте другое название или выберите другую систему.</p></div>
+    {!loaded ? <Loading>Загружаем кампании…</Loading>
+      : loadError ? <ErrorMessage>Не получилось открыть каталог. Обновите страницу, чтобы загрузить кампании снова.</ErrorMessage>
+      : visible.length === 0 ? <EmptyState>
+        <strong>Кампании не найдены</strong><p>Попробуйте другое название или выберите другую систему.</p>
+      </EmptyState>
       : <ul className="library-grid" aria-label="Кампании">{visible.map((campaign) => <li key={campaign.id} className="library-card">
         <Link to={`/campaigns/${campaign.id}`} className="library-card-link" aria-label={campaign.name}>
-          <div className="library-cover"><CampaignCover campaign={campaign} /><span className="library-system">{campaign.system?.trim() || "Без системы"}</span></div>
-          <div className="library-card-content"><h2>{campaign.name}</h2><p className={`library-description${campaign.description?.trim() ? "" : " is-empty"}`}>{campaign.description?.trim() || "У каждой истории есть начало. Какой будет следующая глава?"}</p><div className="library-card-footer"><span><Clock3 size={12} /> <time dateTime={activityDate(campaign)}>{formatWhen(activityDate(campaign))}</time></span><ArrowRight size={17} aria-hidden="true" /></div></div>
+          <div className="library-cover"><CampaignCover campaign={campaign} /><span className="ui-badge library-system">{campaign.system?.trim() || "Без системы"}</span></div>
+          <div className="library-card-content"><h2>{campaign.name}</h2><p className="library-description">{campaign.description?.trim() || "У каждой истории есть начало. Какой будет следующая глава?"}</p><div className="library-card-footer"><span><Clock3 size={12} /> <time dateTime={activityDate(campaign)}>{formatWhen(activityDate(campaign))}</time></span><ArrowRight size={17} aria-hidden="true" /></div></div>
         </Link>
-        <button type="button" className="library-cover-edit" aria-label={`Изменить обложку «${campaign.name}»`} title="Изменить обложку" onClick={() => setEditingCover(campaign)}><ImagePlus size={16} /></button>
+        <IconButton className="library-cover-edit" label={`Изменить обложку «${campaign.name}»`} title="Изменить обложку" onClick={() => setEditingCover(campaign)}><ImagePlus size={16} /></IconButton>
       </li>)}</ul>}
 
-    {usage && usage.total.requests > 0 && <details className="library-usage">
-      <summary><span><Cpu size={15} /> Расход нейросети по всем кампаниям</span><ChevronDown size={16} /></summary>
+    {usage && usage.total.requests > 0 && <Disclosure title={<span className="ui-line"><Cpu size={15} />Расход нейросети по всем кампаниям</span>}>
       <div className="library-usage-body"><div className="usage-total"><span className="usage-total-num">{usage.total.estimated ? "≈ " : ""}{fmtTokens(usage.total.promptTokens + usage.total.completionTokens)}</span><span className="usage-total-sub">токенов за {fmtTokens(usage.total.requests)} {plural(usage.total.requests, ["запрос", "запроса", "запросов"])} · среднее время ответа {fmtDuration(usage.total.avgDurationMs)}</span></div>
         <div className="library-usage-scroll"><table className="usage-table"><thead><tr><th>Кампания</th><th>Запросы</th><th>Токены</th><th>Ср. время</th></tr></thead><tbody>{usage.byCampaign.map((campaign) => <tr key={campaign.campaignId}><td>{campaign.name}</td><td>{fmtTokens(campaign.requests)}</td><td>{campaign.estimated ? "≈ " : ""}{fmtTokens(campaign.promptTokens + campaign.completionTokens)}</td><td>{fmtDuration(campaign.avgDurationMs)}</td></tr>)}</tbody></table></div>
       </div>
-    </details>}
+    </Disclosure>}
     {editingCover && <CampaignCoverPicker campaign={editingCover} onChange={(updated) => setCampaigns((current) => current.map((campaign) => campaign.id === updated.id ? updated : campaign))} onClose={() => setEditingCover(null)} />}
   </main>;
 }

@@ -51,7 +51,7 @@ export function ConsistencyCheck({ campaignId, documents }: { campaignId: string
 
   return (
     <>
-      <button type="button" className="btn-ghost consistency-btn" onClick={openOrRun} disabled={loading}>
+      <button type="button" className="ui-button ui-link consistency-btn" onClick={openOrRun} disabled={loading}>
         <ShieldAlert size={15} strokeWidth={1.8} /> Проверить на противоречия
       </button>
       {open && (

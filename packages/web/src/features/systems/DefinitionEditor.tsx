@@ -6,6 +6,7 @@ import {
   CheckFields, Choice, Entries, LexiconFields, newCheck, SheetFields, temporaryKey, TextField, TrackFields,
 } from "./DefinitionFields.js";
 import { DraftPanel } from "./DraftPanel.js";
+import { Button, Disclosure, ErrorMessage } from "../../ui/Controls.js";
 import "./definition.css";
 
 function assignKeys<T extends { id: string }>(items: T[], name: (item: T) => string, length = 60) {
@@ -56,11 +57,7 @@ function prepare(value: GameSystem, original: GameSystem) {
 }
 
 function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return <details className="panel" onToggle={(e) => setOpen(e.currentTarget.open)}>
-    <summary>{title} · {count}</summary>
-    {open && children}
-  </details>;
+  return <Disclosure title={title + " · " + count}><div className="definition-body">{children}</div></Disclosure>;
 }
 
 const leave = "В описании системы есть несохранённые изменения. Уйти без сохранения?";
@@ -103,23 +100,13 @@ export function DefinitionEditor({ system, onClose }: { system: GameSystemDetail
     } finally { setBusy(false); }
   }
   const { meta, turnOrder } = value;
-  return <main className="home definition-editor">
+  return <main className="ui-page definition-editor">
     <h1 className="page-title">Изменить систему</h1>
-    <div className="definition-controls">
-      <div className="book-actions">
-        <button disabled={busy || generating} onClick={save}>Сохранить</button>
-        <button className="btn-ghost" disabled={busy} onClick={() => {
-          if (!dirty || window.confirm(leave)) onClose(false);
-        }}>Отмена</button>
-        {dirty && <span className="muted">Есть несохранённые изменения</span>}
-      </div>
-      {error && <p role="alert">{error}</p>}
-    </div>
-    <fieldset disabled={busy} className="definition-body">
+    <div {...{ inert: busy ? "" : undefined }} className="definition-body">
       {system.books.some((book) => book.status === "ready") &&
         <DraftPanel id={system.id} value={value} change={setValue} onBusy={setGenerating} />}
-      <fieldset disabled={generating} className="definition-body">
-        <section className="panel system-form">
+      <div {...{ inert: generating ? "" : undefined }} className="definition-body">
+        <section className="ui-panel system-form">
           <div className="definition-grid">
             <TextField label="Название системы" max={120} value={meta.name} change={(name) => setValue({ ...value, meta: { ...meta, name } })} />
             <TextField label="Редакция" max={120} value={meta.edition} change={(edition) => setValue({ ...value, meta: { ...meta, edition } })} />
@@ -167,7 +154,19 @@ export function DefinitionEditor({ system, onClose }: { system: GameSystemDetail
         <Section title="Словарик поиска" count={value.lexicon.length}>
           <LexiconFields value={value.lexicon} change={(lexicon) => setValue({ ...value, lexicon })} />
         </Section>
-      </fieldset>
-    </fieldset>
+      </div>
+    </div>
+    <footer className="definition-controls ui-stack">
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      <div className="ui-between">
+        {dirty && <small>Есть несохранённые изменения</small>}
+        <div className="book-actions">
+          <Button variant="link" disabled={busy} onClick={() => {
+            if (!dirty || window.confirm(leave)) onClose(false);
+          }}>Отмена</Button>
+          <Button variant="primary" disabled={busy || generating} onClick={save}>Сохранить</Button>
+        </div>
+      </div>
+    </footer>
   </main>;
 }

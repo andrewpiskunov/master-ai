@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Check as Tick, Minus, ChevronDown, ChevronRight } from "lucide-react";
 import type { RuleHeading, RuleHit, SystemRule } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
+import { Button, ErrorMessage } from "../../ui/Controls.js";
 import { Markdown } from "../../ui/Markdown.js";
 
-function FullRule({ systemId, id, selection }: RuleHeading & { selection?: Selection }) {
+export function FullRule({ systemId, id, selection }: RuleHeading & { selection?: Selection }) {
   const [rule, setRule] = useState<SystemRule | null>();
   useEffect(() => {
     let active = true;
@@ -13,9 +14,9 @@ function FullRule({ systemId, id, selection }: RuleHeading & { selection?: Selec
     return () => { active = false; };
   }, [systemId, id]);
   if (rule === undefined) return <p role="status">Открываем раздел…</p>;
-  if (!rule) return <p role="alert">Не удалось загрузить текст. Откройте раздел ещё раз.</p>;
+  if (!rule) return <ErrorMessage>Не удалось загрузить текст. Откройте раздел ещё раз.</ErrorMessage>;
   return <>
-    {selection && <button className="btn-ghost" onClick={() => selection.edit(rule)}>Править раздел</button>}
+    {selection && <Button variant="link" onClick={() => selection.edit(rule)}>Править раздел</Button>}
     <Markdown textOnly={!!rule.bookId}>{rule.text}</Markdown>
   </>;
 }
@@ -31,9 +32,11 @@ export type Selection = {
 
 function Check({ items, label, selection }: { items: RuleHeading[]; label: string; selection: Selection }) {
   const count = items.filter((r) => !selection.excluded.has(r.id)).length;
-  return <input type="checkbox" aria-label={label} checked={count === items.length}
-    ref={(el) => { if (el) el.indeterminate = count > 0 && count < items.length; }}
-    onChange={(e) => selection.toggle(items, e.target.checked)} />;
+  const checked = count === items.length;
+  return <button type="button" className="chapter-check" role="checkbox" aria-label={label}
+    aria-checked={count && !checked ? "mixed" : checked} onClick={() => selection.toggle(items, !checked)}>
+    {checked ? <Tick size={14} /> : count > 0 && <Minus size={14} />}
+  </button>;
 }
 
 // В черновике могут быть тысячи глав или одна глава с тысячами фрагментов.
@@ -48,9 +51,9 @@ function useDraftPage<T>(items: T[], selection: Selection | undefined, contains:
   return {
     page: items.slice(offset, offset + size),
     controls: <div className="book-actions">
-      <button type="button" className="btn-ghost" disabled={!offset} onClick={() => setOffset(offset - size)}>Назад</button>
+      <Button variant="link" disabled={!offset} onClick={() => setOffset(offset - size)}>Назад</Button>
       <span>{offset + 1}–{Math.min(items.length, offset + size)} из {items.length}</span>
-      <button type="button" className="btn-ghost" disabled={offset + size >= items.length} onClick={() => setOffset(offset + size)}>Дальше</button>
+      <Button variant="link" disabled={offset + size >= items.length} onClick={() => setOffset(offset + size)}>Дальше</Button>
     </div>,
   };
 }

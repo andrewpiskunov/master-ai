@@ -2,14 +2,18 @@ import { useState } from "react";
 import { SystemTemplateSchema, type GameSystemDetails, type SystemTemplate } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import { Modal } from "../../ui/Modal.js";
+import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import { Button, ErrorMessage } from "../../ui/Controls.js";
+import { Menu } from "../../ui/Popover.js";
+import { Select } from "../../ui/Select.js";
 
 const templates: Record<SystemTemplate, string> = {
   empty: "Пустая", d20: "d20 против сложности", bands: "2d6 с диапазонами",
   pool: "Пул кубов с успехами", under: "d100 не выше значения", best: "Пул d6, смотрим лучший",
 };
 
-export function SystemActions({ system, onChange, onEdit, onCopy }: {
-  system?: GameSystemDetails; onChange: (id: string) => void; onEdit?: () => void; onCopy?: (id: string) => void;
+export function SystemActions({ system, onChange, onEdit, onCopy, books }: {
+  books?: boolean; system?: GameSystemDetails; onChange: (id: string) => void; onEdit?: () => void; onCopy?: (id: string) => void;
 }) {
   const [dialog, setDialog] = useState<"create" | "delete">();
   const [name, setName] = useState("");
@@ -55,27 +59,30 @@ export function SystemActions({ system, onChange, onEdit, onCopy }: {
     } finally { setBusy(false); }
   }
   return <div className="book-actions">
-    {!system && <button onClick={() => open("create")}>Создать систему</button>}
+    {!system && <Button variant="link" onClick={() => open("create")}><Plus size={16} />Создать систему</Button>}
+    {system?.builtin && <Button variant="primary" disabled={busy} onClick={copy}><Copy size={16} />Создать копию</Button>}
     {system && !system.builtin && <>
-      <button className="btn-ghost" onClick={onEdit}>Изменить систему</button>
-      <button className="btn-ghost" onClick={() => open("delete")}>Удалить систему</button>
+      {!books && <Button variant="primary" onClick={onEdit} aria-label="Изменить систему"><Pencil size={16} />Изменить</Button>}
+      <Menu label="Действия с системой" disabled={busy} items={[
+        ...(books && onEdit ? [{ label: "Изменить систему", icon: <Pencil size={16} />, onClick: onEdit }] : []),
+        { label: "Создать копию", icon: <Copy size={16} />, onClick: copy },
+        { label: "Удалить систему", icon: <Trash2 size={16} />, danger: true, onClick: () => open("delete") },
+      ]} />
     </>}
-    {system && <button className="btn-ghost" disabled={busy} onClick={copy}>Создать копию</button>}
-    {!dialog && error && <p role="alert">{error}</p>}
+    {!dialog && error && <ErrorMessage>{error}</ErrorMessage>}
     {dialog && <Modal title={dialog === "delete" ? "Удалить систему?" : "Создать систему"} onClose={close} className="system-modal">
       <form className="system-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {dialog === "delete" ? <p>Система «{name}» будет удалена вместе со всеми книгами и черновиками.</p> : <>
           <label>Название системы<input autoFocus required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></label>
-          <label>Заготовка<select value={template} onChange={(e) => setTemplate(SystemTemplateSchema.parse(e.target.value))}>
-            {SystemTemplateSchema.options.map((key) => <option key={key} value={key}>{templates[key]}</option>)}
-          </select></label>
+          <label>Заготовка<Select ariaLabel="Заготовка" value={template} onChange={(v) => setTemplate(SystemTemplateSchema.parse(v))}
+            options={SystemTemplateSchema.options.map((value) => ({ value, label: templates[value] }))} /></label>
           <label>Редакция<input maxLength={120} value={edition} onChange={(e) => setEdition(e.target.value)} /></label>
         </>}
-        {error && <p role="alert">{error}</p>}
+        {error && <ErrorMessage>{error}</ErrorMessage>}
         <div className="modal-actions">
-          <button autoFocus={dialog === "delete"} type="button" className="btn-ghost" onClick={close}>Отмена</button>
-          {dialog === "delete" ? <button className="btn-danger" disabled={busy}>Удалить</button>
-            : <button disabled={busy || !name.trim()}>Создать</button>}
+          <Button autoFocus={dialog === "delete"} type="button" variant="link" onClick={close}>Отмена</Button>
+          {dialog === "delete" ? <Button type="submit" className="ui-danger" disabled={busy}>Удалить</Button>
+            : <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Создать</Button>}
         </div>
       </form>
     </Modal>}

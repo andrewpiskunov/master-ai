@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { isLocalSpeechServer, speechServer, SpeechUpdateSchema, type SpeechSettingsView } from "@master-ai/shared";
 import { speechApi } from "../../api/speech.js";
+import { Button, ErrorMessage, Row, Switch } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
 import type { SpeechForm } from "./useSpeechSettings.js";
 
 export const providers = { openai: "OpenAI", compatible: "Совместимый сервис" };
@@ -50,35 +52,39 @@ export function CloudSpeech({ provider, form, close }: { provider: Provider; for
   }
 
   return <form className="speech-cloud" onSubmit={(e) => { e.preventDefault(); void save(); }} onChange={() => setError("")}>
-    <fieldset disabled={busy}>
+    <div className="ui-stack">
       {!official && <>
         <label>Адрес сервера
-          <input type="url" required maxLength={500} placeholder="https://…" value={settings.baseUrl}
+          <input disabled={busy} type="url" required maxLength={500} placeholder="https://…" value={settings.baseUrl}
             onChange={(e) => { update({ ...settings, baseUrl: e.target.value }); setKey(""); setRemove(false); }} />
         </label>
         <label>Путь к API
-          <input required maxLength={200} value={settings.path} onChange={(e) => update({ ...settings, path: e.target.value })} />
+          <input disabled={busy} required maxLength={200} value={settings.path} onChange={(e) => update({ ...settings, path: e.target.value })} />
         </label>
       </>}
-      <label>Модель
-        {official ? <select value={settings.model} onChange={(e) => update({ ...settings, model: e.target.value })}>
-          {models.map((name) => <option key={name}>{name}</option>)}
-        </select> : <input maxLength={200} value={settings.model} placeholder="Выбирает сервис"
-          onChange={(e) => update({ ...settings, model: e.target.value })} />}
-      </label>
+      {!official && <label>Модель
+        <input disabled={busy} maxLength={200} value={settings.model} placeholder="Выбирает сервис"
+          onChange={(e) => update({ ...settings, model: e.target.value })} />
+      </label>}
       <label>Ключ API
-        <input type="password" autoComplete="new-password" value={key} maxLength={4096} disabled={remove} required={official && !saved}
+        <input type="password" autoComplete="new-password" value={key} maxLength={4096} disabled={busy || remove} required={official && !saved}
           placeholder={saved ? "Сохранён" : official ? "" : "Если требуется сервисом"} onChange={(e) => setKey(e.target.value)} />
       </label>
-      {view?.hasApiKey && !saved && <small>При смене сервера сохранённый ключ удалится.</small>}
-      {saved && !official && <label>
-        <input type="checkbox" checked={remove} onChange={(e) => { setRemove(e.target.checked); setKey(""); }} />
-        Удалить сохранённый ключ
+      {official && <label>Модель
+        <Select ariaLabel="Модель" disabled={busy} value={settings.model} onChange={(model) => update({ ...settings, model })}
+          options={models.map((value) => ({ value, label: value }))} />
       </label>}
+      {view?.hasApiKey && !saved && <small>При смене сервера сохранённый ключ удалится.</small>}
+      {saved && !official && <Row>Удалить сохранённый ключ
+        <Switch label="Удалить сохранённый ключ" checked={remove} disabled={busy} onChange={(checked) => { setRemove(checked); setKey(""); }} />
+      </Row>}
       <p className="muted">{url && isLocalSpeechServer(url) && "Звук остаётся на компьютере. "}
         Для проверки отправим секунду тишины{url ? " на " + url.host : ""}.</p>
-      {error && <p role="alert">{error}</p>}
-      <button type="submit">{busy ? "Проверяем…" : "Сохранить"}</button>
-    </fieldset>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+    </div>
+    <div className="modal-actions">
+      <Button variant="link" onClick={close}>Отмена</Button>
+      <Button type="submit" variant="primary" disabled={busy}>{busy ? "Проверяем…" : "Сохранить"}</Button>
+    </div>
   </form>;
 }

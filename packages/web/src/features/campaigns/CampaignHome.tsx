@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, Clock, Plus, FileText, Play, ArrowRight, ExternalLink, PartyPopper } from "lucide-react";
-import { DOCUMENT_TYPES, getDocumentType, statusLabel, type Document } from "@master-ai/shared";
+import { AudioLines, BookOpen, CalendarDays, ChevronRight, Play, Plus } from "lucide-react";
+import { Badge, Button, EmptyState, Row } from "../../ui/Controls.js";
+import { getDocumentType, statusLabel, type Document, type GameSystemSummary } from "@master-ai/shared";
 import { useBookmarks } from "../../hooks/useBookmarks.js";
 import { prepareMentions, matchMentions } from "../../lib/mentions.js";
-import { DocCard, TypeBadge, TypeTag, useCampaign } from "./shared.js";
+import { DocCard, docSnippet, docSummary, typeColor, useCampaign } from "./shared.js";
 import { docText } from "../documents/docText.js";
 import { relTime } from "../../lib/format.js";
 import { CampaignOnboarding, foundationDoneCount } from "./CampaignOnboarding.js";
 import { ConsistencyCheck } from "./ConsistencyCheck.js";
 import { GameReadiness } from "../play/GameReadiness.js";
+import "./CampaignHome.css";
 
-// Порядок разделов на «Обзоре». «session» выведен отдельной вкладкой сверху.
+// Сначала показываем героев, персонажей и места, затем материалы игры.
 const SECTION_ORDER = ["pc", "npc", "location", "faction", "arc", "scene", "encounter", "secret", "item", "lore", "reference", "note"];
 // Порядок в «Быстром создании» (сессия — первой).
 const CREATE_ORDER = ["session", ...SECTION_ORDER];
@@ -23,25 +25,42 @@ function sessionNum(d: Document): number {
 function fmtSessionDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", year: "numeric" }).format(d);
+  return new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }).format(d);
 }
 
-function SessionStatus({ doc }: { doc: Document }) {
-  const num = sessionNum(doc);
+function sessionTitle(doc: Document) {
+  return sessionNum(doc) && !/^сессия\s/i.test(doc.title) ? "Сессия " + sessionNum(doc) + " · " + doc.title : doc.title;
+}
+
+function sessionInfo(doc: Document) {
   const date = typeof doc.fields?.sessionDate === "string" ? fmtSessionDate(doc.fields.sessionDate) : "";
-  const bits: string[] = [];
-  if (num) bits.push(`Сессия ${num}`);
-  if (date) bits.push(date);
-  if (doc.status) bits.push(statusLabel(doc.status));
-  return <span className="session-status">{bits.length ? bits.join(" • ") : "Без даты"}</span>;
+  const status = doc.status === "played" ? "Сыграна" : doc.status === "planned" ? "Запланирована" : doc.status && statusLabel(doc.status);
+  return [date, status].filter(Boolean).join(" · ") || "Без даты";
 }
 
-// Панель сессий (как в Arks): предыдущая + текущая, кнопка запуска и список всех.
-function SessionsBoard({ campaignId, sessions, documents, onNew }: { campaignId: string; sessions: Document[]; documents: Document[]; onNew: () => void }) {
-  // По порядковому номеру (свежие сверху); при отсутствии номера — по дате изменения.
-  const sorted = [...sessions].sort((a, b) => (sessionNum(b) - sessionNum(a)) || b.updatedAt.localeCompare(a.updatedAt));
+function cardLabel(doc: Document, recent: boolean) {
+  if (!recent && (doc.type === "pc" || doc.type === "npc")) {
+    const text = docSnippet(doc.contentJson);
+    if (text && text.length <= 40) return text;
+  }
+  return getDocumentType(doc.type)?.label ?? doc.type;
+}
+
+function Cards({ documents, recent = false }: { documents: Document[]; recent?: boolean }) {
+  return <div className="ui-panel campaign-cards">
+    {documents.map((doc) => <Link key={doc.id} to={"documents/" + doc.id} className="ui-row">
+      <span className="ui-dot" style={{ color: typeColor(doc.type) }} />
+      <span className="ui-col">{doc.title}{recent && <small>Обновлено {relTime(doc.updatedAt)}</small>}</span>
+      <small>{cardLabel(doc, recent)}</small>
+      <ChevronRight size={14} />
+    </Link>)}
+  </div>;
+}
+
+function SessionsBoard({ campaignId, sessions: sorted, documents, onNew }: {
+  campaignId: string; sessions: Document[]; documents: Document[]; onNew: () => void;
+}) {
   const current = sorted[0];
-  const previous = sorted[1];
   const docHref = (id: string) => `/campaigns/${campaignId}/documents/${id}`;
   const playHref = (id: string) => `/campaigns/${campaignId}/sessions/${id}/play`;
   const [selectedId, setSelectedId] = useState(current?.id);
@@ -56,212 +75,120 @@ function SessionsBoard({ campaignId, sessions, documents, onNew }: { campaignId:
     return documents.filter((d) => ids.has(d.id));
   })();
 
-  return (
-    <div className="sessions-board">
-      <div className="sessions-top">
-        {previous && (
-          <Link to={docHref(previous.id)} className="session-card session-prev">
-            <span className="session-label">Предыдущая</span>
-            <span className="session-title">{previous.title}</span>
-            <SessionStatus doc={previous} />
-          </Link>
-        )}
-        <div className={`session-card session-current${previous ? "" : " session-solo"}`}>
-          <div className="session-current-head">
-            <span className="session-label">Текущая сессия</span>
-            <Link to={docHref(current.id)} className="session-continue">Продолжить <ArrowRight size={14} /></Link>
-          </div>
-          <span className="session-title">{current.title}</span>
-          <SessionStatus doc={current} />
-          <span className="session-edited">Изменено: {relTime(current.updatedAt)}</span>
-          <Link to={playHref(current.id)} className="btn session-run"><Play size={15} /> Запустить сессию</Link>
-        </div>
-      </div>
-
-      <div className="sessions-all panel">
-        <div className="sessions-all-head">
-          <h3>Все сессии</h3>
-          <button type="button" className="sessions-new" onClick={onNew}><Plus size={14} strokeWidth={2} /> Новая</button>
-        </div>
-        <ul className="sessions-list">
-          {sorted.map((s) => (
-            <li key={s.id} className={`sessions-row${s.id === selectedId ? " selected" : ""}`} onClick={() => { setSelectedId(s.id); setShowAllLinked(false); }}>
-              <FileText size={16} strokeWidth={1.7} className="sessions-row-icon" />
-              <span className="sessions-row-title">{s.title}</span>
-              <SessionStatus doc={s} />
-              <Link to={`/campaigns/${campaignId}/sessions/${s.id}/review`} className="sessions-row-open sessions-review" onClick={(e) => e.stopPropagation()}>Разобрать запись</Link>
-              <Link to={playHref(s.id)} className="sessions-row-run" onClick={(e) => e.stopPropagation()}><Play size={13} /> Запустить</Link>
-              <Link to={docHref(s.id)} className="sessions-row-open" onClick={(e) => e.stopPropagation()}>Открыть</Link>
-            </li>
-          ))}
-        </ul>
-
-        {selected && (
-          <div className="sessions-preview">
-            <div className="sessions-preview-head">
-              <span className="sessions-preview-label">Связанные документы — {selected.title}</span>
-              <Link to={docHref(selected.id)} className="sessions-preview-open"><ExternalLink size={13} /> Открыть сессию</Link>
-            </div>
-            {linked.length === 0 ? (
-              <p className="muted sessions-preview-empty">Свяжите документы через «@»-упоминания в тексте сессии — и они появятся здесь.</p>
-            ) : (
-              <>
-                <ul className="sessions-linked">
-                  {(showAllLinked ? linked : linked.slice(0, 6)).map((d) => (
-                    <li key={d.id}>
-                      <Link to={docHref(d.id)} className="sessions-linked-item">
-                        <TypeBadge type={d.type} size={20} />
-                        <span className="sessions-linked-title">{d.title}</span>
-                        <TypeTag type={d.type} />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-                {linked.length > 6 && (
-                  <button type="button" className="sessions-linked-more" onClick={() => setShowAllLinked((v) => !v)}>
-                    {showAllLinked ? "Свернуть" : `Показать все (${linked.length})`}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
+  return <section className="ui-stack">
+    <div className="ui-between">
+      <h2>Все сессии · {sorted.length}</h2>
+      <Button variant="link" onClick={onNew}><Plus size={16} />Новая</Button>
     </div>
-  );
+    <div className="ui-panel campaign-sessions">
+      {sorted.map((s) => <Row key={s.id} className={s.id === selected.id ? "current" : ""}>
+        <button type="button" className="session-choice ui-col" aria-pressed={s.id === selected.id}
+          onClick={() => { setSelectedId(s.id); setShowAllLinked(false); }}>
+          <strong>{sessionTitle(s)}</strong><small>{sessionInfo(s)} · Изменено {relTime(s.updatedAt)}</small>
+        </button>
+        <Link className="ui-button ui-link" to={docHref(s.id)}>Открыть</Link>
+        <Link className="ui-button ui-link" to={playHref(s.id)}>Запустить</Link>
+        <Link className="ui-button ui-link" to={"sessions/" + s.id + "/review"}>Разобрать запись</Link>
+      </Row>)}
+    </div>
+    <div className="ui-between">
+      <h3>Связанные документы · {selected.title}</h3>
+      <Link to={docHref(selected.id)} className="ui-button ui-link">Открыть сессию</Link>
+    </div>
+    {linked.length ? <>
+      <Cards documents={showAllLinked ? linked : linked.slice(0, 6)} />
+      {linked.length > 6 && <Button variant="link" aria-expanded={showAllLinked} onClick={() => setShowAllLinked(!showAllLinked)}>
+        {showAllLinked ? "Свернуть" : "Показать все (" + linked.length + ")"}
+      </Button>}
+    </> : <small>Упомяните документы через @ в тексте сессии, и они появятся здесь.</small>}
+  </section>;
 }
 
 export function CampaignHome() {
   const { campaignId, campaign, documents, createDocument } = useCampaign();
+  const [system, setSystem] = useState<GameSystemSummary>();
+  const systemName = system && system.id === campaign?.systemId
+    ? [system.name, system.edition?.split(" · ")[0]].filter(Boolean).join(" · ") : "";
   const bookmarks = useBookmarks(campaignId);
   const bookmarked = bookmarks
     .map((b) => documents.find((d) => d.id === b.id))
     .filter((d): d is Document => Boolean(d));
   const recent = [...documents].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
-  const sessions = documents.filter((d) => d.type === "session");
-  const present = SECTION_ORDER.filter((t) => documents.some((d) => d.type === t));
+  const sessions = documents.filter((d) => d.type === "session")
+    .sort((a, b) => (sessionNum(b) - sessionNum(a)) || b.updatedAt.localeCompare(a.updatedAt));
+  const next = sessions.find((d) => d.status !== "played");
+  const summary = next && docSummary(next.contentJson);
+  const previous = sessions.find((d) => d.status === "played") ?? sessions.find((d) => d !== next && !d.status);
+  const cards = SECTION_ORDER.flatMap((type) => documents.filter((d) => d.type === type));
+  const onboard = foundationDoneCount(campaign, documents) < 3 && !sessions.length;
+  const createSession = () => createDocument("session");
 
-  return (
-    <div className="view view-wide">
-      <header className="view-head">
-        <div>
-          <h1 className="page-title">{campaign?.name ?? "…"}</h1>
-          <p className="view-sub">Рабочее пространство кампании</p>
+  return <main className="ui-page campaign-home">
+    <header className="ui-between">
+      <h1 className="page-title">{campaign?.name ?? "…"}</h1>
+      {campaign && <Link className="ui-button campaign-system" to={campaign.systemId
+        ? "/systems?system=" + encodeURIComponent(campaign.systemId) : "manage"}
+        state={{ campaign: { id: campaign.id, name: campaign.name, systemId: campaign.systemId } }}>
+        <BookOpen size={16} />{systemName || (campaign.systemId ? "Правила системы" : "Выбрать систему")}
+      </Link>}
+    </header>
+    {!onboard && <section className="ui-panel campaign-next">
+      <div className="ui-line"><CalendarDays size={16} />Следующая сессия</div>
+      {next ? <>
+        <div className="ui-between">
+          <div className="ui-col">
+            <h2 className="page-title"><Link to={"documents/" + next.id}>{sessionTitle(next)}</Link></h2>
+            <span className="muted">{sessionInfo(next)}</span>
+          </div>
+          <Link to={"sessions/" + next.id + "/play"} className="ui-button ui-primary"><Play size={16} />Начать игру</Link>
         </div>
-      </header>
-
-      {campaign && <GameReadiness key={campaign.id} campaign={campaign} documents={documents} createHero={() => createDocument("pc")} />}
-      {foundationDoneCount(campaign, documents) < 3 && sessions.length === 0 ? (
-        <CampaignOnboarding campaignId={campaignId} campaign={campaign} documents={documents} createDocument={createDocument} />
-      ) : (
-      <div className="home2">
-        <div className="home2-main">
-          <section className="type-section">
-            <div className="type-section-head">
-              <TypeBadge type="session" size={24} />
-              <h2>Сессии</h2>
-              {sessions.length > 0 && <span className="count-badge">{sessions.length}</span>}
-            </div>
-            {sessions.length > 0 ? (
-              <SessionsBoard campaignId={campaignId} sessions={sessions} documents={documents} onNew={() => createDocument("session")} />
-            ) : (
-              <div className="session-empty grad">
-                <PartyPopper size={34} strokeWidth={1.6} />
-                <h3>Основа кампании готова</h3>
-                <p className="muted">Вы наполнили Базу знаний — теперь превратите основу в подготовку к столу и создайте первую сессию.</p>
-                {(() => {
-                  const built = ["pc", "npc", "location", "faction", "arc", "lore"]
-                    .map((t) => ({ t, n: documents.filter((d) => d.type === t).length }))
-                    .filter((x) => x.n > 0);
-                  return built.length ? (
-                    <div className="grad-counts">
-                      {built.map((b) => (
-                        <span key={b.t} className="grad-count"><TypeBadge type={b.t} size={16} /> {getDocumentType(b.t)?.label ?? b.t} {b.n}</span>
-                      ))}
-                    </div>
-                  ) : null;
-                })()}
-                <button type="button" className="btn" onClick={() => createDocument("session")}>
-                  <Plus size={16} strokeWidth={2} /> Создать первую сессию
-                </button>
-              </div>
-            )}
-          </section>
-
-          {bookmarked.length > 0 && (
-            <section className="type-section">
-              <div className="type-section-head">
-                <Bookmark size={18} strokeWidth={1.9} className="home2-sec-icon" />
-                <h2>Закладки</h2>
-                <span className="count-badge">{bookmarked.length}</span>
-              </div>
-              <ul className="doc-cards grid">
-                {bookmarked.map((d) => <li key={d.id}><DocCard doc={d} variant="tile" /></li>)}
-              </ul>
-            </section>
-          )}
-
-          {present.length === 0 && bookmarked.length === 0 && (
-            <section className="panel home2-empty">
-              <h2>С чего начать</h2>
-              <p className="muted">
-                Опишите идею в Мастерской — ИИ ответит, задаст вопросы и предложит NPC, локации,
-                секреты и сцены. Принятые предложения попадают в Базу знаний и Игровые материалы.
-              </p>
-              <div className="home-actions">
-                <Link className="btn" to="workshop">Открыть Мастерскую</Link>
-                <Link className="btn btn-ghost" to="knowledge">База знаний</Link>
-              </div>
-            </section>
-          )}
-        </div>
-
-        <aside className="home2-aside">
-          {documents.length >= 2 && (
-            <section className="panel consistency-panel">
-              <ConsistencyCheck campaignId={campaignId} documents={documents} />
-            </section>
-          )}
-          <section className="panel">
-            <div className="panel-head"><Clock size={16} strokeWidth={1.9} /><h3>Недавно изменённые</h3></div>
-            {recent.length === 0 ? (
-              <p className="muted">Пока нет документов.</p>
-            ) : (
-              <ul className="recent-list">
-                {recent.map((d) => (
-                  <li key={d.id}>
-                    <Link to={`/campaigns/${campaignId}/documents/${d.id}`} className="recent-item">
-                      <TypeBadge type={d.type} size={32} />
-                      <span className="recent-body">
-                        <span className="recent-title">{d.title}</span>
-                        <span className="recent-meta">Обновлено {relTime(d.updatedAt)}</span>
-                      </span>
-                      <TypeTag type={d.type} />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="panel">
-            <div className="panel-head"><Plus size={16} strokeWidth={2} /><h3>Быстрое создание</h3></div>
-            <div className="quick-create">
-              {CREATE_ORDER.map((key) => {
-                const t = getDocumentType(key);
-                if (!t) return null;
-                return (
-                  <button key={key} type="button" className="quick-create-item" onClick={() => createDocument(key)}>
-                    <TypeBadge type={key} size={22} />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </aside>
-      </div>
-      )}
-    </div>
-  );
+        {summary && <p>{summary}</p>}
+      </> : <>
+        {!sessions.length && <>
+          <h2>Основа кампании готова</h2>
+          <div className="campaign-buttons">{["pc", "npc", "location", "faction", "arc", "lore"].map((type) => {
+            const count = documents.filter((d) => d.type === type).length;
+            return count ? <Badge key={type}>{getDocumentType(type)?.label} · {count}</Badge> : null;
+          })}</div>
+        </>}
+        <Button variant="primary" onClick={createSession}><Plus size={16} />{sessions.length ? "Создать сессию" : "Создать первую сессию"}</Button>
+      </>}
+    </section>}
+    {campaign && <GameReadiness key={campaign.id} onSystem={setSystem} campaign={campaign} documents={documents} createHero={() => createDocument("pc")} />}
+    {onboard ? <CampaignOnboarding campaignId={campaignId} campaign={campaign} documents={documents} createDocument={createDocument} /> : <>
+      {previous && <section className="ui-stack">
+        <h2>В прошлый раз</h2>
+        <div className="ui-panel"><Row className="campaign-previous">
+          <Link to={"documents/" + previous.id} className="ui-col">
+            <strong>{sessionTitle(previous)}</strong><small>{sessionInfo(previous)}</small>
+          </Link>
+          <Link to={"sessions/" + previous.id + "/review"} className="ui-button ui-link"><AudioLines size={16} />Разобрать запись</Link>
+        </Row></div>
+      </section>}
+      {cards.length > 0 ? <section className="ui-stack">
+        <h2>Карточки кампании</h2><Cards documents={cards} />
+      </section> : <EmptyState action={<div className="campaign-buttons">
+        <Link className="ui-button ui-outline" to="workshop">Открыть Мастерскую</Link>
+        <Link className="ui-button ui-link" to="knowledge">База знаний</Link>
+      </div>}>Опишите идею в Мастерской, чтобы создать первые карточки.</EmptyState>}
+      {!!sessions.length && <SessionsBoard campaignId={campaignId} sessions={sessions} documents={documents} onNew={createSession} />}
+      {!!bookmarked.length && <section className="ui-stack">
+        <h2>Закладки · {bookmarked.length}</h2>
+        <ul className="doc-cards grid">
+          {bookmarked.map((d) => <li key={d.id}><DocCard doc={d} variant="tile" /></li>)}
+        </ul>
+      </section>}
+      {documents.length >= 2 && <ConsistencyCheck campaignId={campaignId} documents={documents} />}
+      <section className="ui-stack">
+        <h2>Недавно изменённые</h2>
+        {recent.length ? <Cards documents={recent} recent /> : <small>Пока нет документов.</small>}
+      </section>
+      <section className="ui-stack">
+        <h2>Быстрое создание</h2>
+        <div className="campaign-buttons">{CREATE_ORDER.map((key) => (
+          <Button key={key} variant="link" onClick={() => createDocument(key)}><Plus size={14} />{getDocumentType(key)?.label}</Button>
+        ))}</div>
+      </section>
+    </>}
+  </main>;
 }

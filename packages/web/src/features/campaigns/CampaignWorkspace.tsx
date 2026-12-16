@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Home, Lightbulb, BookOpen, Layers, Plus, PanelLeftClose, PanelLeftOpen, Bookmark, Settings, Wand2, Waypoints, Lightbulb as TipIcon } from "lucide-react";
 import { DOCUMENT_TYPES, getDocumentType, getTemplate, getTips, type Campaign, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { markdownToDoc } from "../documents/editor/DocumentEditor.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
+import { Button, Loading } from "../../ui/Controls.js";
 import { Modal } from "../../ui/Modal.js";
 import { Select } from "../../ui/Select.js";
 import { SearchBox } from "./SearchBox.js";
@@ -25,6 +26,16 @@ export function CampaignWorkspace() {
   const [documents, setDocuments] = useState<Document[]>([]);
   const bookmarks = useBookmarks(campaignId);
 
+  const { pathname } = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMobileOpen(false), [pathname]);
+  function closeMenu(e: React.KeyboardEvent) {
+    if (mobileOpen && e.key === "Escape" && !e.defaultPrevented) {
+      setMobileOpen(false);
+      mobileButton.current?.focus();
+    }
+  }
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem("ws-collapsed") === "1"; } catch { return false; }
   });
@@ -145,14 +156,19 @@ export function CampaignWorkspace() {
     );
   }
   // Рабочее пространство (включая беседу мастерской) монтируем только с загруженной кампанией.
-  if (!campaign) return <div className="view"><p className="muted">…</p></div>;
+  if (!campaign) return <main className="ui-page"><Loading>Загружаем кампанию…</Loading></main>;
 
   return (
     <div className="workspace">
-      <aside className={`sidebar${collapsed ? " collapsed" : ""}`}>
+      <button ref={mobileButton} type="button" className="ui-button ui-icon ws-mobile" aria-expanded={mobileOpen}
+        aria-controls="campaign-sidebar" onKeyDown={closeMenu}
+        aria-label={mobileOpen ? "Закрыть меню кампании" : "Меню кампании"} onClick={() => setMobileOpen(!mobileOpen)}>
+        {mobileOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+      </button>
+      <aside id="campaign-sidebar" onKeyDown={closeMenu} className={`sidebar${collapsed ? " collapsed" : ""}${mobileOpen ? " mobile-open" : ""}`}>
         <button
           type="button"
-          className="ws-toggle"
+          className="ws-toggle" aria-expanded={!collapsed}
           onClick={() => setCollapsed((v) => !v)}
           aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
         >
@@ -164,7 +180,7 @@ export function CampaignWorkspace() {
           <span className="ws-campaign-sub">Кампания</span>
         </Link>
 
-        <nav className="ws-nav">
+        <nav className="ws-nav" aria-label="Меню кампании">
           <NavLink end to={`/campaigns/${campaignId}`} title="Обзор"><Home size={18} strokeWidth={1.8} /><span className="ws-label">Обзор</span></NavLink>
           <NavLink to={`/campaigns/${campaignId}/workshop`} title="Мастерская"><Lightbulb size={18} strokeWidth={1.8} /><span className="ws-label">Мастерская</span></NavLink>
           <NavLink to={`/campaigns/${campaignId}/knowledge`} title="База знаний"><BookOpen size={18} strokeWidth={1.8} /><span className="ws-label">База знаний</span></NavLink>
@@ -241,8 +257,8 @@ export function CampaignWorkspace() {
               </div>
             )}
             <div className="modal-actions">
-              <button type="submit" disabled={!newTitle.trim() || submitting}>{submitting ? "Создаём…" : "Создать и открыть"}</button>
-              <button type="button" className="btn-ghost" onClick={() => setCreateType(null)} disabled={submitting}>Отмена</button>
+              <Button variant="link" onClick={() => setCreateType(null)} disabled={submitting}>Отмена</Button>
+              <Button variant="primary" type="submit" disabled={!newTitle.trim() || submitting}>{submitting ? "Создаём…" : "Создать и открыть"}</Button>
             </div>
           </form>
         </Modal>

@@ -7,6 +7,8 @@ import { api } from "../../api/client.js";
 import { fmtDuration, fmtTokens, plural } from "../../lib/format.js";
 import { useToast } from "../../ui/toast.js";
 import { Modal } from "../../ui/Modal.js";
+import { Button, IconButton, Row, Segments, Switch } from "../../ui/Controls.js";
+import "./ManageCampaign.css";
 import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
 import { useCampaign } from "./shared.js";
@@ -310,30 +312,34 @@ export function ManageCampaign() {
   // Подключение к API одно на кампанию: им пользуются и основная, и быстрая модель.
   const apiConnection = (
     <>
-      <label htmlFor="mc-llm-key">API-ключ</label>
-      <input
-        id="mc-llm-key"
-        type="password"
-        placeholder={keySaved ? "Ключ сохранён. Введите новый, чтобы заменить" : "sk-…"}
-        autoComplete="off"
-        value={llmKey}
-        onChange={(e) => setLlmKey(e.target.value)}
-      />
-      {keySaved && <button type="button" className="btn-ghost manage-key-remove" onClick={removeLlmKey}><Trash2 size={14} /> Удалить ключ</button>}
-      <label htmlFor="mc-llm-base">Base URL (необязательно)</label>
-      <input
-        id="mc-llm-base"
-        placeholder="https://api.openai.com/v1 — или совместимый API (OpenRouter, локальная модель)"
-        value={llmBaseUrl}
-        onChange={(e) => {
-          const value = e.target.value;
-          if (!llmOrigin(value) || llmOrigin(llmBaseUrl) !== llmOrigin(value)) {
-            if (keySaved || llmKey.trim()) setKeyReset(true);
-            setLlmKey("");
-          }
-          setLlmBaseUrl(value);
-        }}
-      />
+      <div className="manage-field">
+        <label htmlFor="mc-llm-key">API-ключ</label>
+        <input
+          id="mc-llm-key"
+          type="password"
+          placeholder={keySaved ? "Ключ сохранён. Введите новый, чтобы заменить" : "sk-…"}
+          autoComplete="off"
+          value={llmKey}
+          onChange={(e) => setLlmKey(e.target.value)}
+        />
+      </div>
+      {keySaved && <Button variant="link" className="ui-danger" onClick={removeLlmKey}><Trash2 size={14} /> Удалить ключ</Button>}
+      <div className="manage-field">
+        <label htmlFor="mc-llm-base">Base URL (необязательно)</label>
+        <input
+          id="mc-llm-base"
+          placeholder="https://api.openai.com/v1 — или совместимый API (OpenRouter, локальная модель)"
+          value={llmBaseUrl}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (!llmOrigin(value) || llmOrigin(llmBaseUrl) !== llmOrigin(value)) {
+              if (keySaved || llmKey.trim()) setKeyReset(true);
+              setLlmKey("");
+            }
+            setLlmBaseUrl(value);
+          }}
+        />
+      </div>
       {keyReset && !keySaved && !llmKey.trim() && <p role="status">Адрес сервиса изменился. Введите новый API-ключ.</p>}
       <p className="muted manage-hint">
         Ключ хранится локально в базе этого приложения и никуда, кроме выбранного API, не отправляется.
@@ -343,17 +349,14 @@ export function ManageCampaign() {
   );
 
   return (
-    <div className="view manage">
-      <header className="view-head">
-        <button type="button" className="doc-back" onClick={goBack} title="Назад"><ArrowLeft size={16} /></button>
-        <div>
-          <h1 className="page-title">Управление кампанией</h1>
-          <p className="view-sub">Настройки кампании, тон и удаление.</p>
-        </div>
+    <main className="ui-page manage">
+      <header className="ui-line">
+        <IconButton label="Назад" onClick={goBack}><ArrowLeft size={16} /></IconButton>
+        <h1 className="page-title">Управление кампанией</h1>
       </header>
 
-      <section className="panel manage-section">
-        <div className="manage-section-head">
+      <section className="ui-panel manage-section">
+        <div className="ui-between">
           <h2>Основное</h2>
           {saveState !== "idle" && (
             <span className={`save-status save-${saveState}`}>
@@ -363,59 +366,54 @@ export function ManageCampaign() {
             </span>
           )}
         </div>
-        <label htmlFor="mc-name">Название</label>
-        <input id="mc-name" value={name} onChange={(e) => setName(e.target.value)} />
+        <div className="manage-field">
+          <label htmlFor="mc-name">Название</label>
+          <input id="mc-name" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
         <SystemSelect value={systemId} onChange={pickSystem} disabled={savingSystem || !!preview || !campaign} />
         {preview && <SheetTransferDialog preview={preview} busy={savingSystem} onCancel={() => setPreview(undefined)}
           onChoose={(ids) => void pickSystem(preview.targetId, ids)} />}
-        <label htmlFor="mc-system">Подпись системы в каталоге</label>
-        <input
-          id="mc-system"
-          disabled={savingSystem}
-          placeholder="Напр.: D&D 5e, Pathfinder 2e, Vampire: the Masquerade…"
-          value={system}
-          onChange={(e) => setSystem(e.target.value)}
-        />
-        <label htmlFor="mc-desc">Описание (бриф для ИИ)</label>
-        <p className="muted manage-hint">
-          Постоянный бриф, которому следуют ИИ-помощники во всей кампании — тон, жанр, темы, мир, домашние правила.
-          Каждое предложение и правка пишутся под него, поэтому чем точнее, тем лучше результат.
-        </p>
-        <textarea
-          id="mc-desc"
-          className="manage-desc"
-          rows={5}
-          maxLength={5000}
-          placeholder="Напр.: мрачный low-magic фронтир, игроки — наёмники в долгах. Тон жёсткий и морально-серый. Домашнее правило: смерть необратима."
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
+        <div className="manage-field">
+          <label htmlFor="mc-system">Подпись системы в каталоге</label>
+          <input
+            id="mc-system"
+            disabled={savingSystem}
+            placeholder="Напр.: D&D 5e, Pathfinder 2e, Vampire: the Masquerade…"
+            value={system}
+            onChange={(e) => setSystem(e.target.value)}
+          />
+        </div>
+        <div className="ui-col">
+          <label htmlFor="mc-desc">Описание (бриф для ИИ)</label>
+          <p className="muted manage-hint">
+            Постоянный бриф, которому следуют ИИ-помощники во всей кампании — тон, жанр, темы, мир, домашние правила.
+            Каждое предложение и правка пишутся под него, поэтому чем точнее, тем лучше результат.
+          </p>
+          <textarea
+            id="mc-desc"
+            className="manage-desc"
+            rows={5}
+            maxLength={5000}
+            placeholder="Напр.: мрачный low-magic фронтир, игроки — наёмники в долгах. Тон жёсткий и морально-серый. Домашнее правило: смерть необратима."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
       </section>
 
-      <section className="panel manage-section">
+      <section className="ui-panel manage-section">
         <h2>Тон материалов</h2>
         <p className="muted manage-hint">Насколько «реалистичным» должен быть тон того, что предлагает и пишет ИИ.</p>
-        <div className="realism-seg" role="group" aria-label="Реализм">
-          {REALISM.map((r) => (
-            <button key={r.key} type="button" className={`realism-opt${realism === r.key ? " active" : ""}`} onClick={() => pickRealism(r.key)}>
-              {r.label}
-            </button>
-          ))}
-        </div>
+        <Segments label="Реализм" options={Object.fromEntries(REALISM.map((r) => [r.key, r.label])) as Record<Realism, string>}
+          value={realism} onChange={pickRealism} />
         <p className="muted manage-hint">{REALISM.find((r) => r.key === realism)?.hint}</p>
       </section>
 
-      <section className="panel manage-section">
+      <section className="ui-panel manage-section">
         <h2>Нейросеть</h2>
         <p className="muted manage-hint">Какая модель отвечает во всех ИИ-функциях кампании — мастерская, помощник документов, проверки, режим игры.</p>
-        <div className="realism-seg" role="group" aria-label="Нейросеть">
-          <button type="button" className={`realism-opt${llmProvider === "cli" ? " active" : ""}`} onClick={() => pickLlmProvider("cli")}>
-            {cliLabel}
-          </button>
-          <button type="button" className={`realism-opt${llmProvider === "openai" ? " active" : ""}`} onClick={() => pickLlmProvider("openai")}>
-            OpenAI API
-          </button>
-        </div>
+        <Segments label="Нейросеть" options={{ cli: cliLabel, openai: "OpenAI API" }}
+          value={llmProvider} onChange={pickLlmProvider} />
         {llmProvider === "cli" ? (
           <>
             {cliProvider?.supportsModel && <ModelSelect id="mc-cli-model" label="Основная модель"
@@ -438,13 +436,8 @@ export function ManageCampaign() {
 
         <h3 className="manage-subhead">Модель для быстрых задач</h3>
         <p className="muted manage-hint">Продолжение текста в редакторе и подбор названий. Можно взять модель быстрее и дешевле основной.</p>
-        <div className="realism-seg" role="group" aria-label="Модель для быстрых задач">
-          {([["same", "Как у кампании"], ["cli", cliLabel], ["openai", "OpenAI API"]] as const).map(([key, label]) => (
-            <button key={key} type="button" aria-pressed={fastProvider === key} className={`realism-opt${fastProvider === key ? " active" : ""}`} onClick={() => pickFastProvider(key)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segments label="Модель для быстрых задач" options={{ same: "Как у кампании", cli: cliLabel, openai: "OpenAI API" }}
+          value={fastProvider} onChange={pickFastProvider} />
         {fastProvider === "cli" && cliProvider && !cliProvider.supportsModel ? (
           <p className="muted manage-hint">Приложение не умеет выбирать модель для команды «{cliProvider.command}», поэтому используется её обычная модель.</p>
         ) : fastProvider !== "same" && (
@@ -458,18 +451,17 @@ export function ManageCampaign() {
         )}
         {fastProvider === "cli" && cliProvider?.supportsFastMode && (
           <>
-            <label className="checkbox manage-fast-mode">
-              <input type="checkbox" checked={fastMode} onChange={(e) => toggleFastMode(e.target.checked)} />
-              Режим Fast в {cliProvider.name}
-            </label>
-            <p className="muted manage-hint">Ответы приходят быстрее, но лимиты могут расходоваться быстрее.</p>
+            <Row>
+              <span className="ui-col">Режим Fast в {cliProvider.name}<small>Ответы приходят быстрее, но лимиты могут расходоваться быстрее.</small></span>
+              <Switch label={"Режим Fast в " + cliProvider.name} checked={fastMode} onChange={toggleFastMode} />
+            </Row>
           </>
         )}
         {fastProvider === "openai" && llmProvider !== "openai" && apiConnection}
       </section>
 
       {usage && usage.total.requests > 0 && (
-        <section className="panel manage-section">
+        <section className="ui-panel manage-section">
           <h2>Расход нейросети</h2>
           <p className="muted manage-hint">
             Токены и время ответа по запросам этой кампании.
@@ -484,7 +476,7 @@ export function ManageCampaign() {
           </div>
           <table className="usage-table">
             <thead>
-              <tr><th>Фича</th><th>Запросы</th><th>Промпт</th><th>Ответ</th><th>Ср. время</th></tr>
+              <tr><th>Задача</th><th>Запросы</th><th>Промпт</th><th>Ответ</th><th>Ср. время</th></tr>
             </thead>
             <tbody>
               {usage.byFeature.map((f) => (
@@ -519,12 +511,12 @@ export function ManageCampaign() {
         </section>
       )}
 
-      <section className="panel manage-section">
+      <section className="ui-panel manage-section">
         <h2>Экспорт и импорт</h2>
         <p className="muted manage-hint">Собрать всю кампанию в один документ — для печати, сохранения в PDF или выгрузки в Markdown.</p>
         <div className="manage-export-row">
-          <Link to={`/campaigns/${campaignId}/export`} className="btn manage-export"><Download size={16} strokeWidth={1.8} /> Экспорт кампании</Link>
-          <a href="/api/backup" download className="btn-ghost manage-backup" title="Полная копия базы (все кампании) — для восстановления">
+          <Link to={`/campaigns/${campaignId}/export`} className="ui-button ui-outline"><Download size={16} strokeWidth={1.8} /> Экспорт кампании</Link>
+          <a href="/api/backup" download className="ui-button ui-link" title="Полная копия базы (все кампании) — для восстановления">
             <Download size={15} strokeWidth={1.8} /> Скачать резервную копию
           </a>
         </div>
@@ -536,53 +528,50 @@ export function ManageCampaign() {
           В JSON входят документы, беседы, игровые чаты, предложения ИИ, связи и статистика расхода.
           Импорт создаёт новую кампанию. Ключи API в файл не выгружаются.
         </p>
-        <label className="checkbox">
-          <input type="checkbox" checked={transcriptCampaign === campaignId}
-            onChange={(e) => setTranscriptCampaign(e.target.checked ? campaignId : null)} />
-          Добавить в JSON расшифровку и события голосового режима
-        </label>
-        <p className="muted manage-hint">Если включить, получатели файла смогут прочитать реплики участников всех сессий.</p>
+        <Row>
+          <span className="ui-col">Добавить в JSON расшифровку и события голосового режима<small>Если включить, получатели файла смогут прочитать реплики участников всех сессий.</small></span>
+          <Switch label="Добавить в JSON расшифровку и события голосового режима" checked={transcriptCampaign === campaignId}
+            onChange={(checked) => setTranscriptCampaign(checked ? campaignId : null)} />
+        </Row>
         <div className="manage-export-row">
-          <a href={`/api/campaigns/${campaignId}/export-json${transcriptCampaign === campaignId ? "?transcript=1" : ""}`} download className="btn-ghost manage-backup" title="Скачать кампанию одним JSON-файлом">
+          <a href={`/api/campaigns/${campaignId}/export-json${transcriptCampaign === campaignId ? "?transcript=1" : ""}`} download className="ui-button ui-link" title="Скачать кампанию одним JSON-файлом">
             <Download size={15} strokeWidth={1.8} /> Экспорт в JSON
           </a>
-          <button type="button" className="btn-ghost manage-backup" onClick={() => importFileRef.current?.click()} disabled={importing}>
+          <Button variant="link" onClick={() => importFileRef.current?.click()} disabled={importing}>
             <Upload size={15} strokeWidth={1.8} /> {importing ? "Импортируем…" : "Импорт из JSON"}
-          </button>
+          </Button>
           <input
             ref={importFileRef}
             type="file"
             accept="application/json,.json"
-            className="sr-only"
+            hidden
             aria-label="Файл экспорта кампании"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFromFile(f); e.target.value = ""; }}
           />
         </div>
       </section>
 
-      <section className="panel manage-danger">
+      <section className="ui-panel manage-section manage-danger">
         <h2>Опасная зона</h2>
         <p className="muted">Удаление кампании уберёт её из списка вместе со всем контентом — документами, связями и беседой.</p>
-        <button type="button" className="btn-danger manage-delete" onClick={() => { setDeleting(true); setDeleteConfirmed(false); }}>
+        <Button className="ui-danger" onClick={() => { setDeleting(true); setDeleteConfirmed(false); }}>
           <Trash2 size={16} strokeWidth={1.8} /> Удалить кампанию
-        </button>
+        </Button>
       </section>
 
       {deleting && (
-        <Modal title="Удалить кампанию" onClose={() => setDeleting(false)}>
+        <Modal title="Удалить кампанию" onClose={() => setDeleting(false)} footer={<>
+          <Button variant="link" onClick={() => setDeleting(false)}>Отмена</Button>
+          <Button className="ui-danger" disabled={!deleteConfirmed} onClick={confirmDelete}>Удалить навсегда</Button>
+        </>}>
           <p className="muted">
             Кампания «{campaign?.name ?? ""}» и весь её контент будут удалены безвозвратно.
           </p>
-          <label className="checkbox">
-            <input type="checkbox" checked={deleteConfirmed} onChange={(e) => setDeleteConfirmed(e.target.checked)} />
-            Я понимаю, что это нельзя отменить
-          </label>
-          <div className="modal-actions">
-            <button type="button" className="btn-danger" disabled={!deleteConfirmed} onClick={confirmDelete}>Удалить навсегда</button>
-            <button type="button" className="btn-ghost" onClick={() => setDeleting(false)}>Отмена</button>
-          </div>
+          <Row>Я понимаю, что это нельзя отменить
+            <Switch label="Я понимаю, что это нельзя отменить" checked={deleteConfirmed} onChange={setDeleteConfirmed} />
+          </Row>
         </Modal>
       )}
-    </div>
+    </main>
   );
 }

@@ -1,0 +1,23 @@
+.ui-page.campaign-home { max-width: 920px; }
+.campaign-home .campaign-system { color: var(--muted); font-size: var(--small); }
+.campaign-home .campaign-next { display: grid; gap: var(--s4); padding: var(--s6); border-color: #314261; }
+.campaign-next > p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.campaign-next > .ui-line { color: var(--link); }
+.campaign-next .ui-col { gap: var(--s2); flex: 1 1 280px; }
+.campaign-next .page-title a { color: inherit; }
+.campaign-next > .ui-primary { justify-self: start; }
+.campaign-buttons, .campaign-sessions .ui-row { flex-wrap: wrap; }
+.campaign-previous > .ui-col { flex: 1; }
+.campaign-previous .ui-link { max-width: 53%; }
+.campaign-buttons { display: flex; gap: var(--s2); }
+.campaign-cards, .campaign-sessions { overflow: auto; max-height: 60vh; }
+.campaign-cards .ui-col { flex: 1; }
+.campaign-cards .ui-row > small { max-width: 42%; text-align: right; }
+.campaign-sessions .session-choice { flex: 1 1 220px; text-align: left; background: none; border: 0; padding: 0; }
+.campaign-sessions .session-choice:hover strong { color: var(--link); }
+@media (max-width: 799px) {
+  .campaign-home .campaign-next { padding: var(--s4); }
+  .campaign-sessions .session-choice { flex-basis: 100%; }
+  .campaign-sessions .ui-row { gap: var(--s1); }
+  .campaign-sessions .ui-link { font-size: var(--small); padding-inline: var(--s1); }
+}

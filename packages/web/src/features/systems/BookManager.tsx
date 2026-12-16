@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import type { BookDetails, SystemBook } from "@master-ai/shared";
+import type { BookDetails, RuleHeading, SystemBook } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import { plural } from "../../lib/format.js";
 import { Modal } from "../../ui/Modal.js";
+import { BookOpen, Pencil, Plus, Trash2 } from "lucide-react";
+import { Badge, Button, EmptyState, ErrorMessage, Loading, Row } from "../../ui/Controls.js";
+import { Menu } from "../../ui/Popover.js";
+import { Chapters } from "./RuleTree.js";
 import { Review } from "./BookReview.js";
 
-export function BookManager({ id, books, refresh }: { id: string; books: SystemBook[]; refresh: () => void }) {
+export function BookManager({ id, books, toc, refresh }: {
+  id: string; books: SystemBook[]; toc: RuleHeading[]; refresh: () => void;
+}) {
   const picker = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController>();
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [paste, setPaste] = useState(false);
   const [text, setText] = useState("");
-  const [pasteTitle, setPasteTitle] = useState("");
+  const [file, setFile] = useState<File>();
+  const [title, setTitle] = useState("");
+  const [checking, setChecking] = useState<SystemBook>();
   const [newTitle, setNewTitle] = useState("");
   const [draft, setDraft] = useState<BookDetails>();
   const [editing, setEditing] = useState<SystemBook>();
@@ -30,18 +39,20 @@ export function BookManager({ id, books, refresh }: { id: string; books: SystemB
     } finally { setBusy(false); }
   }
 
-  function upload(file: File) {
+  function upload(source: File) {
     const abort = new AbortController();
     controller.current = abort;
     setUploading(true);
     void perform(async () => {
       try {
-        const result = await systemsApi.upload(id, file, abort.signal);
+        const result = await systemsApi.upload(id, source, abort.signal);
         if (!abort.signal.aborted) {
-          setDraft(result);
+          setAdding(false);
+          setDraft({ ...result, title: title.trim() });
           setPaste(false);
           setText("");
-          setPasteTitle("");
+          setFile(undefined);
+          setTitle("");
           refresh();
         }
       } catch (e) {
@@ -78,68 +89,111 @@ export function BookManager({ id, books, refresh }: { id: string; books: SystemB
     setDeleting(undefined);
   }
 
-  return <section className="system-books">
-    <h3>Книги</h3>
+  function cancelUpload() {
+    if (uploading) controller.current?.abort();
+    setAdding(false);
+    setPaste(false);
+    setFile(undefined);
+    setTitle("");
+    setError("");
+  }
+
+  const chapters = checking && toc.filter((r) => r.bookId === checking.id);
+  return <section className="ui-stack">
     {!draft && <>
-      {books.map((book) => <div key={book.id} className="book-row">
-        <div><strong>{book.title}</strong>
-          <small className="muted">{book.pageCount !== null && `${book.pageCount} стр. · `}
-            {book.ruleCount} {plural(book.ruleCount, ["раздел", "раздела", "разделов"])}
-          </small>
-        </div>
-        {book.status === "draft"
-          ? <button className="btn-ghost" disabled={busy} onClick={() => perform(async () => setDraft(await systemsApi.book(id, book.id)))}>
-            Проверьте разделы
-          </button>
-          : <button className="btn-ghost" disabled={busy} onClick={() => { setEditing(book); setNewTitle(book.title); setError(""); }}>Переименовать</button>}
-        <button className="btn-ghost" aria-label={`Удалить книгу «${book.title}»`} disabled={busy}
-          onClick={() => { setDeleting(book); setError(""); }}>Удалить</button>
-      </div>)}
-      <p className="muted book-privacy">Текст остаётся в базе на этом компьютере и не попадает в экспорт кампании. ИИ получает до пяти подходящих разделов на вопрос.</p>
-      {uploading ? <div className="book-actions">
-        <span role="status">Читаем книгу и ищем разделы…</span>
-        <button className="btn-ghost" onClick={() => controller.current?.abort()}>Отменить загрузку</button>
-      </div> : <div className="book-actions">
-        <input hidden ref={picker} type="file" accept=".pdf,.md,.txt" aria-label="Файл книги" onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) upload(file);
-        }} />
-        <button disabled={busy} onClick={() => picker.current?.click()}>Добавить книгу</button>
-        <button disabled={busy} className="btn-ghost" aria-expanded={paste}
-          onClick={() => { setPaste(!paste); setError(""); }}>Вставить текст</button>
-        <small className="muted">PDF до 200 МБ · Markdown и TXT до 20 МБ</small>
-      </div>}
-      {paste && !uploading && <form className="system-form" onSubmit={(e) => {
-        e.preventDefault();
-        upload(new File([text], pasteTitle.trim() + ".md"));
-      }}>
-        <label>Название книги<input required maxLength={300} value={pasteTitle} onChange={(e) => setPasteTitle(e.target.value)} /></label>
-        <label>Текст книги<textarea required rows={7} value={text} onChange={(e) => setText(e.target.value)} /></label>
-        <button disabled={busy || !pasteTitle.trim() || !text.trim()}>Найти разделы</button>
-      </form>}
+      <div className="ui-between">
+        <h2>Книги правил</h2>
+        <Button variant="primary" disabled={busy} onClick={() => setAdding(true)}><Plus size={16} />Добавить книгу</Button>
+      </div>
+      {books.length ? <div className="ui-panel">
+        {books.map((book) => <Row key={book.id} className="book-row">
+          <div className="ui-col">
+            <div className="book-actions">
+              <strong>{book.title}</strong>
+              {book.status === "ready" && <Badge tone="success">Проверена</Badge>}
+            </div>
+            <small>{book.pageCount !== null && book.pageCount + " стр. · "}
+              {book.ruleCount} {plural(book.ruleCount, ["раздел", "раздела", "разделов"])}
+            </small>
+          </div>
+          {book.status === "draft"
+            ? <Button disabled={busy} onClick={() => perform(async () => setDraft(await systemsApi.book(id, book.id)))}>
+              Проверить
+            </Button>
+            : <Button disabled={busy} onClick={() => setChecking(book)}>Оглавление</Button>}
+          <Menu label={"Действия с книгой «" + book.title + "»"} disabled={busy}
+            items={[
+              ...(book.status === "ready" ? [{ label: "Переименовать", icon: <Pencil size={16} />,
+                onClick: () => { setEditing(book); setNewTitle(book.title); setError(""); } }] : []),
+              { label: "Удалить книгу", danger: true, icon: <Trash2 size={16} />, onClick: () => { setDeleting(book); setError(""); } }]} />
+        </Row>)}
+      </div> : <EmptyState icon={<BookOpen size={24} />}>Добавьте книгу для поиска по правилам.</EmptyState>}
+      <small>Текст остаётся в базе на этом компьютере и не попадает в экспорт кампании. ИИ получает до пяти подходящих разделов на вопрос.</small>
+      {adding && <Modal title={uploading ? "Проверка книги" : "Добавить книгу"} onClose={cancelUpload}>
+        {uploading ? <>
+          <Loading>Читаем книгу и ищем разделы…</Loading>
+          <div className="modal-actions"><Button onClick={cancelUpload}>Отменить загрузку</Button></div>
+        </> : <form className="system-form" onSubmit={(e) => {
+          e.preventDefault();
+          if (!title.trim() || busy) return;
+          if (paste && text.trim()) upload(new File([text], title.trim() + ".md"));
+          else if (!paste && file) upload(file);
+        }}>
+          <label>Название книги<input autoFocus required maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+          <div className="book-actions">
+            <input hidden ref={picker} type="file" accept=".pdf,.md,.txt" aria-label="Файл книги" onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              setFile(file);
+              setPaste(false);
+              setError("");
+              if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, "").slice(0, 300));
+            }} />
+            <Button disabled={busy} onClick={() => picker.current?.click()}>Выбрать файл</Button>
+            <Button variant="link" disabled={busy} aria-expanded={paste}
+              onClick={() => { setPaste(!paste); setError(""); }}>Вставить текст</Button>
+          </div>
+          {paste ? <label>Текст книги<textarea required rows={7} value={text} onChange={(e) => setText(e.target.value)} /></label>
+            : <small>{file?.name ?? "PDF до 200 МБ · Markdown и TXT до 20 МБ"}</small>}
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          <div className="modal-actions">
+            <Button variant="link" onClick={cancelUpload}>Отмена</Button>
+            <Button variant="primary" type="submit" disabled={busy || !title.trim() || (paste ? !text.trim() : !file)}>
+              Проверить книгу
+            </Button>
+          </div>
+        </form>}
+      </Modal>}
     </>}
     {draft && <Review key={draft.review?.revision ?? 0} draft={draft} busy={busy} onReload={setDraft}
       onSave={(value, excluded, revision) => save(draft, value, excluded, revision)}
       onDelete={() => { setDeleting(draft); setError(""); }} onClose={() => { setDraft(undefined); setError(""); refresh(); }} />}
     {busy && !uploading && <p role="status">Обрабатываем книгу…</p>}
-    {error && !editing && !deleting && <p role="alert">{error}</p>}
+    {error && !adding && !editing && !deleting && <ErrorMessage>{error}</ErrorMessage>}
+    {checking && <Modal title="Оглавление" className="system-modal" onClose={() => setChecking(undefined)}
+      footer={<Button variant="primary" onClick={() => setChecking(undefined)}>Готово</Button>}>
+      <div className="ui-stack">
+        <strong>{checking.title}</strong>
+        {chapters?.length ? <Chapters items={chapters} /> : <EmptyState>В книге нет доступных разделов.</EmptyState>}
+      </div>
+    </Modal>}
     {editing && <Modal title="Переименовать книгу" onClose={closeModal}>
       <form className="system-form" onSubmit={(e) => { e.preventDefault(); save(editing, newTitle.trim(), []); }}>
         <label>Название книги<input autoFocus required maxLength={300} value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /></label>
-        {error && <p role="alert">{error}</p>}
+        {error && <ErrorMessage>{error}</ErrorMessage>}
         <div className="modal-actions">
-          <button type="button" className="btn-ghost" onClick={closeModal}>Отмена</button>
-          <button disabled={busy || !newTitle.trim()}>Сохранить</button>
+          <Button variant="link" onClick={closeModal}>Отмена</Button>
+          <Button type="submit" variant="primary" disabled={busy || !newTitle.trim()}>Сохранить</Button>
         </div>
       </form>
     </Modal>}
     {deleting && <Modal title={deleting.status === "draft" ? "Удалить черновик?" : "Удалить книгу?"} onClose={closeModal}>
       <p>«{deleting.title}» и все разделы этой книги будут удалены из системы.</p>
-      {error && <p role="alert">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
       <div className="modal-actions">
-        <button autoFocus className="btn-ghost" onClick={closeModal}>Отмена</button>
-        <button className="btn-danger" disabled={busy} onClick={() => remove(deleting)}>Удалить</button>
+        <Button autoFocus variant="link" onClick={closeModal}>Отмена</Button>
+        <Button className="ui-danger" disabled={busy} onClick={() => remove(deleting)}>Удалить</Button>
       </div>
     </Modal>}
   </section>;

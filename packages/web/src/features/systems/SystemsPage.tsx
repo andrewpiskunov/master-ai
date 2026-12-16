@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { systemsApi } from "../../api/systems.js";
-import { BookOpen } from "lucide-react";
+import { Check } from "lucide-react";
 import { useSystems } from "./SystemSelect.js";
 import { SystemView } from "./SystemView.js";
 import type { GameSystemDetails } from "@master-ai/shared";
 import { SystemActions } from "./SystemEditor.js";
 import { DefinitionEditor } from "./DefinitionEditor.js";
-import { plural } from "../../lib/format.js";
+import { EmptyState, ErrorMessage, Loading } from "../../ui/Controls.js";
 import "./systems.css";
 
 export function SystemsPage() {
@@ -33,27 +33,31 @@ export function SystemsPage() {
     setEditing(undefined);
     if (saved) changed(editing.id);
   }} />;
+  const current = selected || systems?.[0]?.id;
   return (
-    <main className="home systems-page">
+    <main className="ui-page systems-page">
       <h1 className="page-title">Игровые системы</h1>
-      <p className="muted">Выберите систему при создании кампании или в её настройках.</p>
-      <SystemActions onChange={changed} />
-      {systems === undefined && <p role="status">Загружаем системы…</p>}
-      {systems === null && <p role="alert">Не удалось загрузить системы. Обновите страницу.</p>}
-      {systems?.length === 0 && <p className="muted">Нет доступных систем.</p>}
-      <div className="systems-list">
-        {systems?.map((system) => (
-          <button type="button" className="btn-ghost" key={system.id} aria-pressed={system.id === selected} onClick={() => setSelected(system.id)}>
-            <BookOpen size={18} aria-hidden="true" />
-            <span>{system.name} {system.edition}<small className="muted">
-              {system.ruleCount} {plural(system.ruleCount, ["раздел", "раздела", "разделов"])}
-            </small></span>
-          </button>
-        ))}
+      {systems === undefined && <Loading>Загружаем системы…</Loading>}
+      {systems === null && <ErrorMessage>Не удалось загрузить системы. Обновите страницу.</ErrorMessage>}
+      <div className="systems-layout">
+        <div className="ui-stack systems-nav">
+          {systems?.length === 0 && <EmptyState>Нет доступных систем.</EmptyState>}
+          {!!systems?.length && <div className="ui-panel">
+            {systems.map((system) => (
+              <button type="button" className="ui-row" key={system.id} title={[system.edition, "Разделов " + system.ruleCount].filter(Boolean).join(" · ")} aria-pressed={system.id === current}
+                onClick={() => setSelected(system.id)}>
+                <span className="ui-col"><strong>{system.name}</strong>
+                  <small>{system.builtin ? "Встроенная" : "Своя система"}{!system.builtin && system.edition && " · " + system.edition}</small>
+                </span>
+                {system.id === current && <Check size={16} />}
+              </button>
+            ))}
+          </div>}
+          <SystemActions onChange={changed} />
+        </div>
+        {current && <SystemView key={current} id={current} revision={revision} onChange={changed}
+          copied={current === copy} onEdit={setEditing} onCopy={(id) => { setCopy(id); changed(id); }} />}
       </div>
-      {selected && selected === copy && <p role="status">Копия создана. Чтобы играть по ней, выберите её в настройках кампании.</p>}
-      {selected && <div className="panel"><SystemView key={selected} id={selected} revision={revision} onChange={changed}
-        onEdit={setEditing} onCopy={(id) => { setCopy(id); changed(id); }} /></div>}
     </main>
   );
 }

@@ -1,3 +1,5 @@
+import { Button, ErrorMessage } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BookDetails, BookReview, RuleHeading, SystemRule } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
@@ -129,8 +131,8 @@ export function Review({ draft, busy, onReload, onSave, onDelete, onClose }: {
   const index = useMemo(() => draft.toc.findIndex((r) => r.id === opened), [draft.toc, opened]);
   const previous = draft.toc[index - 1];
   const levels = Math.max(draft.toc[index]?.path.length ?? 1, (previous?.path.length ?? 0) + 1);
-  return <fieldset className="book-review" disabled={saving || busy}>
-    <h4>Проверьте разделы</h4>
+  return <section className="book-review ui-stack ui-panel" {...{ inert: saving || busy ? "" : undefined }}>
+    <h2>Проверьте разделы</h2>
     <label>Название книги<input value={title} maxLength={300} onChange={(e) => change({ title: e.target.value })} /></label>
     {edit ? <div className="system-form">
       <label>Заголовок раздела<input autoFocus maxLength={500} value={edit.heading}
@@ -138,16 +140,15 @@ export function Review({ draft, busy, onReload, onSave, onDelete, onClose }: {
       <div className="book-actions">
         <label>Страница<input type="number" min={1} placeholder="Неизвестна" value={edit.page ?? ""}
           onChange={(e) => change({ edit: { ...edit, page: e.target.value ? e.target.valueAsNumber : null } })} /></label>
-        <label>Уровень<select value={edit.level} onChange={(e) => change({ edit: { ...edit, level: Number(e.target.value) } })}>
-          {Array.from({ length: Math.min(100, levels) }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
-        </select></label>
+        <label>Уровень<Select ariaLabel="Уровень" value={String(edit.level)} onChange={(v) => change({ edit: { ...edit, level: Number(v) } })}
+          options={Array.from({ length: Math.min(100, levels) }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))} /></label>
       </div>
       <label>Текст раздела<textarea ref={text} rows={10} value={edit.text} maxLength={2_000_000}
         onChange={(e) => change({ edit: { ...edit, text: e.target.value } })} /></label>
       <div className="book-actions">
-        <button disabled={!valid(data)} onClick={() => finish("done")}>Готово</button>
-        <button className="btn-ghost" disabled={!valid(data)} onClick={() => finish("split")}>Разделить у курсора</button>
-        <button className="btn-ghost" disabled={!valid(data) || !previous} onClick={() => finish("merge")}>Объединить с предыдущим</button>
+        <Button disabled={!valid(data)} onClick={() => finish("done")}>Готово</Button>
+        <Button variant="link" disabled={!valid(data)} onClick={() => finish("split")}>Разделить у курсора</Button>
+        <Button variant="link" disabled={!valid(data) || !previous} onClick={() => finish("merge")}>Объединить с предыдущим</Button>
       </div>
       {previous && <small className="muted">При объединении останутся заголовок «{previous.path.at(-1)}» и страница предыдущего раздела.</small>}
     </div> : <>
@@ -157,15 +158,15 @@ export function Review({ draft, busy, onReload, onSave, onDelete, onClose }: {
           excluded: new Set(data.excluded), toggle, opened, chapter, open: (opened, chapter = null) => change({ opened, chapter }), edit: start,
         }} />
       </div>
-      <button className="btn-ghost" onClick={() => change({ excluded: recommended() })}>Вернуть рекомендации</button>
+      <Button variant="link" onClick={() => change({ excluded: recommended() })}>Вернуть рекомендации</Button>
     </>}
-    <button className="btn-ghost" disabled={!title.trim()} onClick={() => finish("reset")}>Вернуть исходную разметку</button>
+    <Button variant="link" disabled={!title.trim()} onClick={() => finish("reset")}>Вернуть исходную разметку</Button>
     <p aria-live="polite">Выбрано разделов {count} из {draft.toc.length}</p>
-    {error ? <p role="alert">{error}</p> : <small className="muted" role="status">{status}</small>}
+    {error ? <ErrorMessage>{error}</ErrorMessage> : <small className="muted" role="status">{status}</small>}
     <div className="book-actions">
-      <button disabled={!valid(data) || !count} onClick={() => finish("publish")}>Добавить в систему</button>
-      <button className="btn-ghost" disabled={!valid(data)} onClick={() => finish("later")}>Проверить позже</button>
-      <button className="btn-ghost" onClick={onDelete}>Удалить черновик</button>
+      <Button variant="primary" disabled={!valid(data) || !count} onClick={() => finish("publish")}>Добавить в систему</Button>
+      <Button variant="link" disabled={!valid(data)} onClick={() => finish("later")}>Проверить позже</Button>
+      <Button variant="link" className="ui-danger" onClick={onDelete}>Удалить черновик</Button>
     </div>
-  </fieldset>;
+  </section>;
 }

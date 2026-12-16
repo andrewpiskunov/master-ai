@@ -1,3 +1,5 @@
+import { Button } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
 import type { ReactNode } from "react";
 import type { GameSystem, SheetSection, SystemCheck, SystemTrack } from "@master-ai/shared";
 
@@ -16,30 +18,29 @@ export function Entries<T>({ items, change, add, create, children, max, warn, na
   return <div className="definition-list">
     {items.map((item, index) => {
       const title = name(item) || "Запись " + (index + 1);
-      return <fieldset key={index} className="definition-row">
-        <legend>{title}</legend>
+      return <div role="group" aria-label={title} key={index} className="definition-row">
+        <strong>{title}</strong>
         {children(item, (value) => change(items.map((old, i) => index === i ? value : old)))}
         <div className="book-actions">
-          <button type="button" className="btn-ghost" aria-label={"Выше — " + title} disabled={!index}
-            onClick={() => move(index, index - 1)}>↑ Выше</button>
-          <button type="button" className="btn-ghost" aria-label={"Ниже — " + title} disabled={index === items.length - 1}
-            onClick={() => move(index, index + 1)}>↓ Ниже</button>
-          <button type="button" className="btn-ghost" aria-label={"Удалить — " + title} onClick={() => {
+          <Button variant="link" aria-label={"Выше — " + title} disabled={!index}
+            onClick={() => move(index, index - 1)}>↑ Выше</Button>
+          <Button variant="link" aria-label={"Ниже — " + title} disabled={index === items.length - 1}
+            onClick={() => move(index, index + 1)}>↓ Ниже</Button>
+          <Button variant="link" aria-label={"Удалить — " + title} onClick={() => {
             if (!warn || window.confirm(removal)) change(items.filter((_, i) => index !== i));
-          }}>Удалить</button>
+          }}>Удалить</Button>
         </div>
-      </fieldset>;
+      </div>;
     })}
-    <button type="button" className="btn-ghost" disabled={items.length >= max} onClick={() => change([...items, create()])}>{add}</button>
+    <Button variant="link" disabled={items.length >= max} onClick={() => change([...items, create()])}>{add}</Button>
   </div>;
 }
 
 export function Choice<T extends string>({ label, options, value, change }: {
   label: string; options: Record<T, string>; value: T; change: (value: T) => void;
 }) {
-  return <label>{label}<select value={value} onChange={(e) => change(e.target.value as T)}>
-    {Object.keys(options).map((key) => <option key={key} value={key}>{options[key as T]}</option>)}
-  </select></label>;
+  return <label>{label}<Select ariaLabel={label} value={value} onChange={(v) => change(v as T)}
+    options={Object.keys(options).map((key) => ({ value: key, label: options[key as T] }))} /></label>;
 }
 
 export function TextField({ label, value, change, max = 80, rows }: {
@@ -106,10 +107,10 @@ export function CheckFields({ check, edit }: { check: SystemCheck; edit: (check:
             <input type="number" value={item[key] ?? ""}
               onChange={(e) => set({ ...item, [key]: e.target.value === "" ? null : Number(e.target.value) })} />
           </label>)}
-          <label>Исход<select value={item.outcome} onChange={(e) => set({ ...item, outcome: e.target.value })}>
-            <option value="">Выберите исход</option>
-            {check.outcomes.map((o, i) => <option key={o.id} value={o.id}>{o.name || "Исход " + (i + 1)}</option>)}
-          </select></label>
+          <label>Исход<Select ariaLabel="Исход" value={item.outcome} onChange={(outcome) => set({ ...item, outcome })}
+            options={[{ value: "", label: "Выберите исход" }, ...check.outcomes.map((o, i) => ({
+              value: o.id, label: o.name || "Исход " + (i + 1),
+            }))]} /></label>
         </div>}
       </Entries>
     </>}

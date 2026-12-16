@@ -1,28 +1,11 @@
-.definition-editor { overflow-wrap: anywhere; }
-.definition-controls {
-  position: sticky;
-  top: var(--header-h);
-  background: var(--bg);
-  z-index: 2;
-  padding-block: 4px;
-  margin-bottom: 12px;
-}
-.definition-body, .definition-row, .definition-list { display: grid; gap: 12px; min-width: 0; }
-.definition-body { border: 0; margin: 0; padding: 0; }
-.definition-body summary { cursor: pointer; color: var(--accent-hover); font-weight: 600; }
-.definition-body details[open] > summary { margin-bottom: 14px; }
-.definition-row { border: 1px solid var(--border-soft); border-radius: 10px; padding: 12px; margin: 0; }
-.definition-row legend { padding-inline: 8px; max-width: 100%; color: var(--text-strong); }
-.definition-row h3, .definition-row .book-actions, .system-draft h2 { margin: 0; }
-.definition-body label { display: block; min-width: 0; }
-.definition-body input:not([type="checkbox"]), .definition-body textarea, .definition-body select {
-  display: block;
-  width: 100%;
-  margin-top: 5px;
-  resize: vertical;
-}
-.definition-body input[type="checkbox"] { accent-color: var(--accent); }
+.ui-page.definition-editor { max-width: 920px; padding-bottom: 0; }
+.definition-controls { position: sticky; bottom: 0; background: var(--bg); z-index: 2; border-top: 1px solid var(--border); padding-block: var(--s4); }
+.definition-controls .book-actions { margin-left: auto; }
+.definition-body :focus { scroll-margin-block: 72px 136px; }
+.definition-body, .definition-row, .definition-list { display: grid; gap: var(--s3); min-width: 0; }
+.definition-body > section { padding: var(--s4); }
+.definition-row { border-top: 1px solid var(--border); padding-top: var(--s3); }
 .definition-list > button { justify-self: start; }
-.definition-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.definition-grid { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .system-draft .book-actions { align-items: end; }
 .system-draft ul { max-height: 14rem; overflow: auto; }
