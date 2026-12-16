@@ -6,6 +6,7 @@ import { musicScene } from "../audio/music-scene.js";
 import { Analysis } from "./analysis.js";
 import { microphoneError, Microphones, type Devices } from "./capture/microphones.js";
 import { SpeechQueue, type QueueStatus } from "./capture/queue.js";
+import { prepareLocalSpeech } from "./LocalSpeech.js";
 
 export type UpdateEvents = Dispatch<SetStateAction<LiveEvent[]>>;
 type Phase = "off" | "checking" | "preview" | "starting" | "live" | "paused";
@@ -109,12 +110,14 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
     const queues = { gm: queue("gm"), table: queue("table") };
     capture.current = { mic, queues };
     try {
+      if (!preview) await prepareLocalSpeech();
+      if (capture.current?.mic !== mic) return;
       await mic.start((fragment) => queues[fragment.source].enqueue(fragment));
       if (capture.current?.mic === mic) setPhase(preview ? "preview" : "live");
     } catch (reason) {
       if (capture.current?.mic !== mic) return;
       stop();
-      setError(microphoneError(reason));
+      setError(reason instanceof ApiError ? reason.message : microphoneError(reason));
     }
   }
 

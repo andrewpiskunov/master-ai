@@ -5,6 +5,7 @@ import {
 import { ApiError } from "../../api/client.js";
 import { speechApi } from "../../api/speech.js";
 import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
+import { LocalSpeech } from "./LocalSpeech.js";
 import "./speech.css";
 
 // whisper.cpp берёт модель из файла при запуске, другие локальные серверы — из этого поля.
@@ -19,6 +20,7 @@ const cloudModels: ModelOption[] = [
 const defaults = SpeechSettingsSchema.parse({ baseUrl: "http://127.0.0.1:8080", model: "large-v3-turbo" });
 
 export function SpeechSettingsForm() {
+  const [revision, reload] = useState(0);
   const [view, setView] = useState<SpeechSettingsView | null>(null);
   const [settings, setSettings] = useState(defaults);
   const [configured, setConfigured] = useState(false);
@@ -39,7 +41,7 @@ export function SpeechSettingsForm() {
       if (active) setError("Не удалось загрузить настройки речи. Обновите страницу.");
     });
     return () => { active = false; };
-  }, []);
+  }, [revision]);
 
   if (!view) return error ? <p role="alert">{error}</p> : <p className="muted">Загрузка настроек речи…</p>;
 
@@ -78,6 +80,7 @@ export function SpeechSettingsForm() {
   }
 
   return (
+    <LocalSpeech view={view} onSwitch={() => { setView(null); setKey(""); setRemove(false); setMessage(""); setError(""); reload(revision + 1); }}>
     <form className="speech-settings" aria-label="Распознавание речи"
       onChange={() => { setError(""); setMessage(""); }}
       onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
@@ -125,5 +128,6 @@ export function SpeechSettingsForm() {
       {error && <p role="alert">{error}</p>}
       <div role="status" className="muted">{busy ? "Подождите…" : message || (dirty && "Сохраните настройки перед проверкой.")}</div>
     </form>
+    </LocalSpeech>
   );
 }

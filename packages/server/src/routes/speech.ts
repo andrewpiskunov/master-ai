@@ -51,6 +51,7 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
 
   app.get("/api/speech", () => speechStore.view());
   app.put("/api/speech", (req, reply) => {
+    if (speechStore.localSpeech?.managed) return reply.code(409).send({ error: "Для изменения адреса выберите «Другой сервер»." });
     const result = SpeechUpdateSchema.safeParse(req.body);
     if (!result.success) return reply.code(400).send({ error: "Проверьте адрес HTTP или HTTPS, путь с /, модель, язык и ключ API." });
     return speechStore.save(result.data);
@@ -58,12 +59,14 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
 
   app.post("/api/speech/test", async (req, reply) => {
     if (!z.object({}).strict().optional().safeParse(req.body).success) return reply.code(400).send({ error: "Для проверки не нужны данные." });
-    const config = speechStore.config();
-    if (!config) return { ok: false, ms: 0, message: noSettings };
-    const start = performance.now();
+    const { signal } = connection(reply);
+    let start = performance.now();
     const ms = () => Math.round(performance.now() - start);
     try {
-      await client.transcribe(config, makeWav(Buffer.alloc(bytesPerSecond)), "", connection(reply).signal);
+      const config = await speechStore.ensureRunning(signal);
+      if (!config) return { ok: false, ms: 0, message: noSettings };
+      start = performance.now();
+      await client.transcribe(config, makeWav(Buffer.alloc(bytesPerSecond)), "", signal);
       return { ok: true, ms: ms(), message: "Сервер распознавания ответил." };
     } catch (error) {
       return { ok: false, ms: ms(), message: errorMessage(error) };
@@ -81,14 +84,14 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     if (pcm.data.length > maxSpeechBytes) return reply.code(413).send({ error: "Сократите фрагмент до 60 секунд." });
     const session = documentsSvc.get(params.data.id);
     if (session?.type !== "session") return reply.code(404).send(missingSession);
-    const config = speechStore.config();
-    if (!config) return reply.code(400).send({ error: noSettings });
 
     const prompt = speechStore.prompt(session);
     const controller = connection(reply);
     pending.set(controller, session.id);
     let text: string;
     try {
+      const config = await speechStore.ensureRunning(controller.signal);
+      if (!config) return reply.code(400).send({ error: noSettings });
       text = await client.transcribe(config, makeWav(pcm.data), prompt, controller.signal);
       controller.signal.throwIfAborted();
     } catch (error) {

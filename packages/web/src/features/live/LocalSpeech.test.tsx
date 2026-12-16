@@ -1,0 +1,142 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { LocalSpeech, prepareLocalSpeech } from "./LocalSpeech.js";
+import { SpeechSettingsForm } from "./SpeechSettingsForm.js";
+
+const path = "/api/local-speech";
+const view = { settings: null, hasApiKey: false, local: true, managed: true };
+const selection = { server: "cuda", model: "turbo" };
+const status = {
+  supported: true, managed: true, gpu: "NVIDIA Test", state: "stopped",
+  sizes: { cpu: 9_200_000, cuda: 735_600_000, turbo: 574_000_000, small: 190_000_000 },
+  installed: null, progress: null, error: null, hasFiles: false,
+};
+const installed = { ...status, installed: selection, hasFiles: true };
+const progress = { ...selection, phase: "download", bytes: 42_000_000, total: 1_309_600_000 };
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const renderPanel = () => render(<LocalSpeech view={view} onSwitch={vi.fn()}>Другие настройки</LocalSpeech>);
+
+function responses(...values: (object | Response)[]) {
+  const fetch = vi.fn();
+  for (const data of values) fetch.mockResolvedValueOnce(data instanceof Response ? data : Response.json(data));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("предлагает CUDA, показывает размеры и источники до загрузки, отправляет только два ключа, даёт отменить", async () => {
+  const fetch = responses(status, { ...status, progress: { ...progress, model: "small" } }, { ...status, hasFiles: true });
+  renderPanel();
+  expect(await screen.findByText(/Установить распознавание на этот компьютер \(1,3 ГБ\)/)).toBeVisible();
+  expect(screen.getByText(/Всего/).textContent?.replace(/\s/g, "")).toBe("Всего1309,6МБ");
+  expect(screen.getByText(/распознавание быстрее/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "whisper.cpp" })).toHaveAttribute("href", expect.stringContaining("b5907"));
+  expect(screen.getByRole("link", { name: "Модель Whisper" })).toHaveAttribute("href", expect.stringContaining("huggingface.co"));
+  expect(screen.getByText(/MIT/).textContent?.match(/MIT/g)).toHaveLength(2);
+  expect(screen.getByText(/текст реплик получает нейросеть/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText(/Модель распознавания/), { target: { value: "small" } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(button(/Установить.*925,6 МБ/));
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "42000000");
+  expect(fetch.mock.calls[1][0]).toBe(path + "/install");
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ server: "cuda", model: "small" });
+  fireEvent.click(button("Отменить"));
+  await screen.findByText("Удалить с компьютера");
+  expect(fetch.mock.calls[2][0]).toBe(path + "/cancel");
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it("выбирает процессор без NVIDIA и не предлагает установку на неподдерживаемой системе", async () => {
+  responses({ ...status, gpu: null }, { ...status, supported: false, managed: false, gpu: null });
+  const first = renderPanel();
+  expect(await screen.findByText(/Установить.*583,2 МБ/)).toBeVisible();
+  expect(screen.queryByLabelText(/Устройство/)).toBeNull();
+  first.unmount();
+  render(<LocalSpeech view={{ ...view, managed: false }} onSwitch={vi.fn()}>Ввести адрес</LocalSpeech>);
+  expect(await screen.findByText("Ввести адрес")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Настройка вручную" })).toHaveAttribute("href", expect.stringContaining("speech-setup.md"));
+  expect(screen.queryByRole("button", { name: /Установить/ })).toBeNull();
+});
+
+it("опрашивает ход только до окончания установки или закрытия панели", async () => {
+  vi.useFakeTimers();
+  const fetch = responses({ ...status, progress }, installed, { ...status, progress });
+  const first = renderPanel();
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await tick(1);
+  expect(screen.getByRole("progressbar")).toBeVisible();
+  await tick(800);
+  expect(button("Запустить")).toBeEnabled();
+  await tick(5000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  first.unmount();
+  const second = renderPanel();
+  await tick(1);
+  expect(screen.getByRole("progressbar")).toBeVisible();
+  second.unmount();
+  await tick(5000);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("при сбое запуска CUDA сразу показывает причину и предлагает установить только сервер", async () => {
+  const error = "Не удалось запустить CUDA. Попробуйте вариант для процессора.";
+  const fetch = responses(installed, Response.json({ error }, { status: 409 }), { ...installed, state: "failed", error },
+    { ...installed, installed: { ...selection, server: "cpu" } });
+  renderPanel();
+  fireEvent.click(await screen.findByText("Запустить"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(error);
+  fireEvent.click(button("Выбрать процессор"));
+  fireEvent.click(button("Установить (9,2 МБ)"));
+  await screen.findByText(/Процессор · Точная/);
+  expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({ server: "cpu", model: "turbo" });
+});
+
+it("показывает время проверки, повторное использование сервера и подтверждение удаления", async () => {
+  const fetch = responses(installed, { ok: true, ms: 600 }, { ...installed, state: "running" }, installed, status);
+  renderPanel();
+  fireEvent.click(await screen.findByText("Проверить"));
+  expect(await screen.findByText(/Работает, ответ за 0,6 с/)).toBeVisible();
+  expect(fetch.mock.calls[1][0]).toBe("/api/speech/test");
+  fireEvent.click(button("Остановить"));
+  await screen.findByText("Запустить");
+  fireEvent.click(screen.getByText("Изменить установку"));
+  fireEvent.change(screen.getByLabelText(/Модель распознавания/), { target: { value: "small" } });
+  expect(button("Установить (190 МБ)")).toBeEnabled();
+  fireEvent.click(button("Удалить с компьютера"));
+  expect(fetch).toHaveBeenCalledTimes(4);
+  fireEvent.click(button("Удалить"));
+  await waitFor(() => expect(screen.queryByText("Запустить")).toBeNull());
+  expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({ method: "DELETE" }));
+});
+
+it("при смене режима подставляет сохранённые настройки другого сервера и скрывает их в локальном режиме", async () => {
+  const manual = { ...status, managed: false };
+  const saved = { managed: false, local: false, hasApiKey: true,
+    settings: { baseUrl: "https://voice.example", path: "/speech", model: "small", language: "ru" } };
+  const fetch = responses(view, installed, manual, saved, manual, installed, view, installed);
+  render(<SpeechSettingsForm />);
+  fireEvent.click(await screen.findByText("Другой сервер"));
+  expect(await screen.findByText("Звук уходит на voice.example.")).toBeVisible();
+  expect(screen.getByLabelText("Ключ API")).toHaveAttribute("placeholder", "Сохранён");
+  expect(screen.getByLabelText("Адрес сервера")).toHaveValue("https://voice.example");
+  fireEvent.click(button("На этом компьютере"));
+  expect(await screen.findByText("Запустить")).toBeVisible();
+  expect(screen.queryByLabelText("Адрес сервера")).toBeNull();
+  for (const [index, managed] of [[2, false], [5, true]] as const) {
+    expect(fetch.mock.calls[index]).toEqual([path, expect.objectContaining({ method: "PUT", body: JSON.stringify({ managed }) })]);
+  }
+});
+
+it("перед включением голоса ждёт локальный сервер, передаёт ошибку и не запускает его в другом режиме", async () => {
+  const fetch = responses(view, Response.json({ error: "Установите распознавание." }, { status: 409 }), { ...view, managed: false });
+  await expect(prepareLocalSpeech()).rejects.toThrow("Установите распознавание.");
+  expect(fetch).toHaveBeenLastCalledWith(path + "/start", expect.objectContaining({ method: "POST" }));
+  await prepareLocalSpeech();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  fetch.mockRejectedValueOnce(new Error("network"));
+  await expect(prepareLocalSpeech()).rejects.toThrow(/связь с приложением/);
+});
