@@ -10,6 +10,7 @@ interface WorkshopChat {
   campaignId: string;
   messages: ConversationMessage[];
   proposals: Proposal[];
+  addProposals: (items: Proposal[]) => void;
   busy: boolean;
   topicBusy: boolean;
   startTopic: () => void;
@@ -240,10 +241,14 @@ function WorkshopChatProviderContent({
     }
   };
 
+  const addProposals = useCallback((items: Proposal[]) => {
+    setProposals((prev) => [...items, ...prev.filter((p) => !items.some((item) => item.id === p.id))]);
+  }, []);
+
   const approve = useCallback((id: string) => {
     api.approveProposal(id)
       .then(() => { setProposals((prev) => prev.filter((p) => p.id !== id)); onApproved(); })
-      .catch(() => showToast("Не удалось принять предложение"));
+      .catch((error) => showToast(error?.status === 409 ? error.message : "Не удалось принять предложение. Повторите попытку."));
   }, [onApproved, showToast]);
 
   const reject = useCallback((id: string) => {
@@ -270,7 +275,7 @@ function WorkshopChatProviderContent({
     refreshWorld();
   }, [activeMessageCount, world, worldBusy, busy, scope, refreshWorld]);
 
-  return <Ctx.Provider value={{ campaignId, messages, proposals, busy, topicBusy, startTopic, awaitingWelcome, draft, setDraft, images, send, stop, approve, reject, world, worldBusy, refreshWorld }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ campaignId, messages, proposals, addProposals, busy, topicBusy, startTopic, awaitingWelcome, draft, setDraft, images, send, stop, approve, reject, world, worldBusy, refreshWorld }}>{children}</Ctx.Provider>;
 }
 
 export function useWorkshopChat(): WorkshopChat {

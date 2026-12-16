@@ -3,7 +3,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
 import {
-  CampaignSchema, FastLlmSettingsSchema, GameSystemSchema, ImageAttachmentSchema, ImageUploadSchema, LiveEventSchema,
+  CampaignSchema, FastLlmSettingsSchema, GameSystemSchema, ImageAttachmentSchema, ImageUploadSchema, LiveEventSchema, ProposalTargetSchema,
   LlmProviderSchema, PublicLlmSettingsSchema, RealismSchema, UtteranceSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES,
 } from "@master-ai/shared";
 import { audioLinks, campaigns, conversations, documentImages, documents, gameSystems, images, links, liveEvents, llmUsage, messages, proposals, utterances } from "../db/schema.js";
@@ -151,6 +151,7 @@ export class TransferService {
     const docId = new Map<string, string>();
     for (const d of data.documents) docId.set(d.id, randomUUID());
     const convId = new Map<string, string>();
+    const eventIds = new Map<string, string>();
     for (const c of data.conversations) convId.set(c.id, randomUUID());
     const imageRows = data.images.map((image) => ({
       id: randomUUID(), campaignId, ...validateImage(image), createdAt: image.createdAt ?? now, oldId: image.id,
@@ -244,7 +245,9 @@ export class TransferService {
         }).run();
       }
       for (const event of data.liveEvents ?? []) {
-        tx.insert(liveEvents).values({ ...event, id: randomUUID(), sessionId: sessionId(event.sessionId) }).run();
+        const id = randomUUID();
+        eventIds.set(event.id, id);
+        tx.insert(liveEvents).values({ ...event, id, sessionId: sessionId(event.sessionId) }).run();
       }
 
       for (const c of data.conversations) {
@@ -285,8 +288,10 @@ export class TransferService {
             return [{ ...result, documentId, ...(image ? { image: { id: image.id, name: image.name, mimeType: image.mimeType } } : {}) }];
           });
         }
+        const messageId = randomUUID();
+        eventIds.set(m.id, messageId);
         tx.insert(messages).values({
-          id: randomUUID(),
+          id: messageId,
           conversationId: cid,
           role: str(m.role, "user"),
           content: str(m.content),
@@ -298,6 +303,18 @@ export class TransferService {
       for (const p of data.proposals) {
         const cid = typeof p.conversationId === "string" ? convId.get(p.conversationId) : undefined;
         if (!cid) continue;
+        const binding = z.object({ proposalTarget: ProposalTargetSchema }).safeParse(p.fields);
+        if (p.action === "update" && binding.success) {
+          const target = binding.data.proposalTarget;
+          target.documentId = mapDoc(target.documentId) ?? randomUUID();
+          if (target.review) {
+            target.review.sessionId = mapDoc(target.review.sessionId) ?? randomUUID();
+            for (const change of target.review.changes) {
+              for (const event of change.events) event.id = eventIds.get(event.id) ?? event.id;
+            }
+          }
+          p.fields = binding.data;
+        }
         tx.insert(proposals).values({
           id: randomUUID(),
           campaignId,

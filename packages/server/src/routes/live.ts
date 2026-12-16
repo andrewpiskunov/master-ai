@@ -6,6 +6,18 @@ import type { RouteDependencies } from "./dependencies.js";
 
 const params = z.object({ id: z.string().min(1).max(100) });
 const eventParams = params.extend({ eventId: z.string().uuid() });
+const page = z.object({
+  q: z.string().trim().max(4000).optional(), speaker: z.string().max(120).optional(),
+  relevance: z.enum(["game", "outside"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  direction: z.enum(["before", "after"]).optional(), at: z.string().datetime().optional(),
+  cursorId: z.string().min(1).max(100).optional(), around: z.string().datetime().optional(),
+}).strict().refine((p) => p.direction ? p.at && p.cursorId && !p.around : !p.at && !p.cursorId);
+const fromLine = z.object({
+  utteranceId: z.string().min(1).max(100),
+  title: z.string().trim().min(1).max(200).transform((s) => s.replace(/\s+/g, " ")),
+  important: z.boolean(),
+}).strict();
 const patch = z.object({ title: z.string().trim().min(1).max(200).transform((s) => s.replace(/\s+/g, " ")), important: z.boolean() })
   .partial().strict().refine((value) => Object.keys(value).length > 0);
 const body = z.object({ force: z.boolean().optional() }).strict().default({});
@@ -36,6 +48,31 @@ export function registerLiveRoutes(app: FastifyInstance, deps: Pick<RouteDepende
   app.get(path + "/recap-log", (req, reply) => {
     const doc = session(req.params, reply);
     if (doc) return deps.brainstormSvc.sessionLog(doc);
+  });
+
+  app.get(path + "/utterances", (req, reply) => {
+    const doc = session(req.params, reply);
+    if (!doc) return;
+    const parsed = page.safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: "Проверьте фильтры и границу страницы расшифровки." });
+    return liveSvc.transcriptPage(doc.id, parsed.data);
+  });
+
+  app.get(path + "/journal", (req, reply) => {
+    const doc = session(req.params, reply);
+    if (!doc) return;
+    return liveSvc.journal(doc, deps.conversationsSvc.getOrCreateForDocument(doc.campaignId, doc.id).id);
+  });
+
+  app.post(path + "/events", (req, reply) => {
+    const doc = session(req.params, reply);
+    if (!doc) return;
+    const parsed = fromLine.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Выберите реплику и введите запись до 200 символов." });
+    const { utteranceId, title, important } = parsed.data;
+    const [line] = liveSvc.selectedLines(doc.id, [utteranceId]);
+    if (!line) return reply.code(404).send({ error: "Реплика удалена. Обновите расшифровку." });
+    return reply.code(201).send(liveSvc.addEvent({ sessionId: doc.id, at: line.startedAt, title, important }));
   });
 
   app.put(path + "/settings", (req, reply) => {

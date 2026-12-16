@@ -504,6 +504,11 @@ export function DocumentPage() {
                   />
                 )}
                 {doc.type === "session" && (
+                  <button type="button" className="btn-ghost" onClick={() => navigate(`/campaigns/${doc.campaignId}/sessions/${doc.id}/review`)}>
+                    Разобрать запись
+                  </button>
+                )}
+                {doc.type === "session" && (
                   <input
                     type="date"
                     className="session-date-input"

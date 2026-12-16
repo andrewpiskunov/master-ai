@@ -7,6 +7,7 @@ import { PlayerScreen } from "../features/play/PlayerScreen.js";
 import { CampaignExport } from "../features/campaigns/CampaignExport.js";
 import { CampaignWorkspace } from "../features/campaigns/CampaignWorkspace.js";
 import { CampaignHome } from "../features/campaigns/CampaignHome.js";
+import { TranscriptReview } from "../features/live/TranscriptReview.js";
 import { WorkshopView } from "../features/assistant/WorkshopView.js";
 import { KnowledgeBase } from "../features/campaigns/KnowledgeBase.js";
 import { PlayMaterials } from "../features/play/PlayMaterials.js";
@@ -34,6 +35,7 @@ export function App() {
               <Route path="manage" element={<ManageCampaign />} />
               <Route path="map" element={<LinkMap />} />
               <Route path="documents/:documentId" element={<DocumentPage />} />
+              <Route path="sessions/:documentId/review" element={<TranscriptReview />} />
             </Route>
           </Route>
           <Route path="/campaigns/:campaignId/documents/:documentId/print" element={<PrintReader />} />

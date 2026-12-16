@@ -2,10 +2,18 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { ImageIdsSchema, WorkshopImageRequestsSchema, type Document } from "@master-ai/shared";
 import { AssistantJobService } from "../services/assistant-jobs.js";
+import { ProposalConflict } from "../services/proposals.js";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
 
 const BrainstormBodySchema = z.object({ message: z.string(), imageIds: ImageIdsSchema.optional() })
   .refine((body) => body.message.trim().length > 0 || (body.imageIds?.length ?? 0) > 0, { message: "Напишите сообщение или прикрепите изображение" });
+
+const reviewId = z.string().min(1).max(100);
+const selection = z.object({
+  eventIds: z.array(reviewId).min(1).max(500),
+  utteranceIds: z.array(reviewId).max(100).default([]),
+  signature: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict();
 
 export function registerWorkshopRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "campaignsSvc" | "documentsSvc" | "brainstormSvc" | "mediaSvc" | "workshopImagesSvc" | "conversationsSvc">): void {
   const { campaignsSvc, documentsSvc, brainstormSvc, mediaSvc, workshopImagesSvc, conversationsSvc } = deps;
@@ -36,10 +44,10 @@ export function registerWorkshopRoutes(app: FastifyInstance, deps: Pick<RouteDep
     if (generating(id)) return reply.code(409).send({ error: "Генерация мастерской уже идёт" });
     const images = mediaSvc.getForCampaign(id, parsed.data.imageIds ?? []);
     const abort = new AbortController();
-    const { conversationId, stream } = brainstormSvc.prepareRespond(id, parsed.data.message, abort.signal, images);
+    const { conversationId, stream, snapshot } = brainstormSvc.prepareRespond(id, parsed.data.message, abort.signal, images);
     workshopJobs.start(id, stream, async (full) => {
       // Пока шла генерация, кампанию могли удалить — не создаём «висячие» записи.
-      if (campaignsSvc.get(id)) await brainstormSvc.finishRespond(id, conversationId, full, abort.signal);
+      if (campaignsSvc.get(id)) await brainstormSvc.finishRespond(id, conversationId, full, abort.signal, snapshot);
     }, abort);
     return reply.code(202).send({ started: true });
   });
@@ -81,6 +89,28 @@ export function registerWorkshopRoutes(app: FastifyInstance, deps: Pick<RouteDep
   app.get("/api/campaigns/:id/consistency", async (req) => {
     const { id } = req.params as { id: string };
     return brainstormSvc.checkConsistency(id);
+  });
+
+  app.post("/api/documents/:id/card-review", async (req, reply) => {
+    const params = z.object({ id: reviewId }).safeParse(req.params);
+    const body = selection.safeParse(req.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "Выберите от 1 до 500 событий и не больше 100 реплик." });
+    const session = documentsSvc.get(params.data.id);
+    if (session?.type !== "session") return reply.code(404).send({ error: "Сессия не найдена. Обновите список документов." });
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    reply.raw.once("close", cancel);
+    try {
+      const request = brainstormSvc.prepareReview(session, body.data);
+      if (!body.data.signature) return request.preview;
+      if (request.preview.signature !== body.data.signature) {
+        return reply.code(409).send({ error: "Данные изменились. Проверьте текст запроса заново." });
+      }
+      return await brainstormSvc.suggestEdits(request, controller.signal);
+    } catch (error) {
+      if (error instanceof ProposalConflict) return reply.code(409).send({ error: error.message });
+      return reply.code(502).send({ error: "Не удалось получить правки. Проверьте модель кампании и повторите разбор." });
+    } finally { reply.raw.off("close", cancel); }
   });
 
   // Завершить сессию и создать следующую: сводка ИИ → новая сессия с заполненным
