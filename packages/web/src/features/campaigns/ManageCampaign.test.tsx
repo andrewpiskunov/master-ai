@@ -59,9 +59,11 @@ it("после импорта называет число записей, кот
   vi.mocked(api.importCampaignJson).mockResolvedValueOnce({ ...campaign, missingAudio: 2 }).mockResolvedValueOnce({ ...campaign, missingAudio: 0 });
   const { container } = renderPage();
   const input = container.querySelector<HTMLInputElement>("input[type=file]")!;
-  await userEvent.upload(input, new File(["{}"], "кампания.json", { type: "application/json" }));
+  // В jsdom у файла нет метода text().
+  const file = Object.assign(new File(["{}"], "кампания.json", { type: "application/json" }), { text: async () => "{}" });
+  await userEvent.upload(input, file);
   expect(await screen.findByText(/нет в фонотеке: 2/)).toBeInTheDocument();
-  await userEvent.upload(input, new File(["{}"], "кампания.json", { type: "application/json" }));
+  await userEvent.upload(input, file);
   await waitFor(() => expect(api.importCampaignJson).toHaveBeenCalledTimes(2));
   expect(screen.getAllByText(/нет в фонотеке/)).toHaveLength(1);
 });
