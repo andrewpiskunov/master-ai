@@ -8,7 +8,7 @@ const MAX_RULES = 10_000;
 // Не поместившийся раздел пропускаем, следующий может оказаться короче.
 function fitRules(rules: SystemRule[]): string[] {
   let left = MAX_RULES;
-  const texts = rules.map((r) => `${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`);
+  const texts = rules.map((r) => `${r.bookTitle ? r.bookTitle + ": " : ""}${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`);
   const fitted = texts.filter((text) => text.length <= left && ((left -= text.length), true));
   return fitted.length || !texts.length ? fitted : [`${texts[0].slice(0, MAX_RULES)}…\n(раздел показан не полностью)`];
 }
@@ -42,7 +42,7 @@ export function buildSystemContext(systems: GameSystemService, systemId?: string
     rules = systems.search(systemId, last + " " + questions[0].content, 5);
   }
 
-  const instructions = "По вопросам механики называй раздел и страницу источника, если она указана. Если подходящего раздела нет, скажи об этом прямо и не выдумывай правило. В игре оставляй механику и ссылки в скрытой части ответа на заявку.";
+  const instructions = "По вопросам механики называй книгу, раздел и страницу, если они указаны. Если подходящего раздела нет, скажи об этом прямо и не выдумывай правило. В игре оставляй механику и ссылки в скрытой части ответа на заявку.";
   const description = [
     intro + instructions,
     core,

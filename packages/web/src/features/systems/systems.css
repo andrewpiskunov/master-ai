@@ -31,3 +31,22 @@
 .rule-snippet { font-size: 0.9rem; margin: 6px 12px 12px; }
 .system-source { margin-top: 22px; font-size: 0.8rem; }
 .system-source p { margin-top: 4px; }
+.rule-row, .book-actions, .book-row { display: flex; align-items: center; gap: 8px; }
+.book-actions, .book-row { flex-wrap: wrap; margin-block: 10px; }
+.book-row { padding-block: 8px; border-bottom: 1px solid var(--border-soft); }
+.book-row > div { flex: 1 1 200px; }
+.book-row small, .rule-book { display: block; }
+.rule-book { color: var(--accent-hover); }
+.rule-group { border-top: 1px solid var(--border-soft); padding-block: 3px; }
+.rule-children { border-left: 1px solid var(--border-soft); padding-left: 12px; }
+.rule-row input[type="checkbox"] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.rule-row .rule-heading { min-width: 0; overflow-wrap: anywhere; }
+.book-privacy { font-size: 0.88rem; }
+.system-books { padding-bottom: 12px; border-bottom: 1px solid var(--border-soft); }
+.system-form { display: grid; gap: 12px; margin-top: 12px; }
+.system-form input, .system-form textarea, .book-review input:not([type="checkbox"]) {
+  display: block; margin-top: 4px; width: 100%; resize: vertical;
+}
+.system-form > button { justify-self: start; }
+.system-modal { max-height: 90vh; overflow-y: auto; }
+.book-toc { max-height: 52vh; overflow: auto; padding: 4px; }

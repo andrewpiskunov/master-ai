@@ -3,14 +3,14 @@ import type { GameSystemSummary } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import "./systems.css";
 
-export function useSystems() {
+export function useSystems(revision = 0) {
   const [systems, setSystems] = useState<GameSystemSummary[] | null>();
   useEffect(() => {
     let active = true;
     systemsApi.list().then((items) => { if (active) setSystems(items); })
       .catch(() => { if (active) setSystems(null); });
     return () => { active = false; };
-  }, []);
+  }, [revision]);
   return systems;
 }
 

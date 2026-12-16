@@ -12,7 +12,7 @@ const campaign: Campaign = {
   id: "c1", name: "Башня", system: "Моя подпись", systemId: "demo", description: null, createdAt: "",
   realism: "balanced", llmProvider: "cli", llmSettings: {},
 };
-const heading = { id: "r1", systemId: "demo", path: ["Бой", "Защита"], page: 94 };
+const heading = { id: "r1", systemId: "demo", bookId: null, bookTitle: null, path: ["Бой", "Защита"], page: 94 };
 const definition = GameSystemSchema.parse({
   meta: { name: "Остров", license: "CC-BY-4.0", attribution: "Авторы правил" },
   core: "Проверяйте удачу.", turnOrder: { kind: "free", description: "Действуйте свободно." },
@@ -26,7 +26,7 @@ function panel(data = campaign) {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition, toc: [heading] });
+  vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition, toc: [heading], books: [], builtin: true });
 });
 
 afterEach(() => { vi.useRealTimers(); });
@@ -42,6 +42,8 @@ describe("Правила в игре", () => {
     vi.mocked(systemsApi.rule).mockRejectedValueOnce(new Error()).mockResolvedValue({ ...heading, text: "**Полный текст**" });
     panel();
     expect(screen.getByRole("status")).toHaveTextContent("Загружаем");
+    await userEvent.click(await screen.findByRole("button", { name: /Комплект системы/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Бой/ }));
     const button = await screen.findByRole("button", { name: /Бой → Защита стр. 94/ });
     expect(screen.getByText("Авторы правил")).toBeInTheDocument();
     await userEvent.click(button);
@@ -88,9 +90,10 @@ describe("Правила в игре", () => {
   });
 
   it("объясняет отсутствие глав у системы без правил", async () => {
-    vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition, toc: [] });
+    vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition, toc: [], books: [], builtin: true });
     panel();
     expect(await screen.findByText(/нет разделов правил/)).toBeInTheDocument();
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/systems");
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
   });
 });

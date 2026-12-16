@@ -27,10 +27,22 @@ export const gameSystems = sqliteTable("game_systems", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const systemBooks = sqliteTable("system_books", {
+  id: text("id").primaryKey(),
+  systemId: text("system_id").notNull(),
+  title: text("title").notNull(),
+  fileName: text("file_name").notNull(),
+  format: text("format", { enum: ["pdf", "md", "txt"] }).notNull(),
+  pageCount: integer("page_count"),
+  status: text("status", { enum: ["draft", "ready"] }).notNull().default("draft"),
+  createdAt: text("created_at").notNull(),
+});
+
 // Разделы правил; path — JSON-массив заголовков. Индекс поиска — таблица system_rules_fts.
 export const systemRules = sqliteTable("system_rules", {
   id: text("id").primaryKey(),
   systemId: text("system_id").notNull(),
+  bookId: text("book_id"),
   position: integer("position").notNull(),
   path: text("path").notNull(),
   page: integer("page"),

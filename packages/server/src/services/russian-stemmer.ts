@@ -47,7 +47,7 @@ export function ruleTokens(text: string) {
   for (const match of text.matchAll(/[\p{L}\p{N}]+/gu)) {
     const word = match[0].toLowerCase().replaceAll("ё", "е");
     if (stop.has(word)) continue;
-    const stem = stemRussian(word);
+    const stem = stemRussian(word.replace(/^(\d*)[кд](\d+)$/, "$1d$2"));
     result.push({ stem: searchForms.get(stem) ?? stem, index: match.index });
   }
   return result;
