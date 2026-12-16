@@ -2,7 +2,8 @@ import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { Button, IconButton, Segments, Switch, Tabs } from "./Controls.js";
+import { TrackRow } from "./TrackRow.js";
+import { Button, IconButton, SearchField, Segments, Switch, Tabs } from "./Controls.js";
 import { Modal } from "./Modal.js";
 import { Menu, Popover } from "./Popover.js";
 import { Select } from "./Select.js";
@@ -108,4 +109,38 @@ it("не открывает пустой список, в длинном спи�
   await userEvent.keyboard("рус{Enter}");
   expect(change).toHaveBeenCalledWith("ru");
   expect(trigger).toHaveFocus();
+});
+
+it("поле поиска передаёт подсказку и нажатие Enter, после очистки возвращает фокус", async () => {
+  const keys = vi.fn();
+  function Search() {
+    const [value, onChange] = useState("Лес");
+    return <><SearchField autoFocus label="Сцена" value={value} onChange={onChange} aria-describedby="hint"
+      onKeyDown={(e) => keys(e.key)} /><small id="hint">Уточнить</small></>;
+  }
+  render(<Search />);
+  const field = screen.getByRole("searchbox");
+  expect(field).toHaveFocus();
+  expect(field).toHaveAccessibleDescription("Уточнить");
+  await userEvent.keyboard("{Enter}");
+  expect(keys).toHaveBeenCalledWith("Enter");
+  await userEvent.click(screen.getByLabelText("Очистить поиск"));
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("");
+});
+
+it("строка трека разделяет прослушивание и выбор с клавиатуры", async () => {
+  const play = vi.fn(), choose = vi.fn();
+  const props = { title: "Тишина", onPlay: play, onChoose: choose, actions: null };
+  const view = render(<TrackRow {...props} />);
+  await userEvent.tab();
+  expect(screen.getByLabelText("Слушать Тишина")).toHaveFocus();
+  await userEvent.keyboard(" ");
+  expect(play).toHaveBeenCalledOnce();
+  expect(choose).not.toHaveBeenCalled();
+  view.rerender(<TrackRow {...props} playing />);
+  expect(screen.getByLabelText("Пауза · Тишина")).toHaveFocus();
+  await userEvent.tab();
+  await userEvent.keyboard("{Enter}");
+  expect(choose).toHaveBeenCalledOnce();
 });

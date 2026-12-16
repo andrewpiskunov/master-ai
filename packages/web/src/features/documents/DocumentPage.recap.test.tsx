@@ -10,7 +10,7 @@ vi.mock("../../api/client.js");
 vi.mock("../../api/stream.js");
 beforeEach(() => vi.resetAllMocks());
 
-async function fill() {
+async function fill(keyboard = false) {
   const first = {
     id: "s1", campaignId: "c1", type: "session", title: "Завязка", status: "played",
     contentJson: null, fields: { sessionNumber: 1, sessionLog: "Только старый журнал" }, createdAt: "x", updatedAt: "x",
@@ -38,7 +38,10 @@ async function fill() {
     </ToastProvider>,
   );
   const fillButton = await screen.findByRole("button", { name: /Заполнить раздел «Что было/ });
-  await act(async () => { fireEvent.mouseDown(fillButton); });
+  await act(async () => {
+    if (keyboard) fireEvent.click(fillButton, { detail: 0 });
+    else fireEvent.mouseDown(fillButton);
+  });
 }
 
 it("повторный пересказ берёт общий журнал по явной связи и передаёт его в сообщении", async () => {
@@ -49,7 +52,7 @@ it("повторный пересказ берёт общий журнал по 
     chunk("Герои нашли ключ.");
     return "Герои нашли ключ.";
   });
-  await fill();
+  await fill(true);
   await waitFor(() => expect(streamComplete).toHaveBeenCalledOnce());
   expect(request).toHaveBeenCalledWith("/api/documents/s1/live/recap-log");
   const [input] = vi.mocked(streamComplete).mock.calls[0];

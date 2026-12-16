@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { entityBlocksPrompt, type MessageMeta } from "@master-ai/shared";
+import { entityBlocksPrompt, stripLogFence, type MessageMeta } from "@master-ai/shared";
 import { ImageAttachments } from "../images/ImageAttachments.js";
 import { AssistantMessageMedia } from "./AssistantMessageMedia.js";
 import { useImageDraft, imageError } from "../images/useImageDraft.js";
-import { Send, Sparkles, Square, Trash2 } from "lucide-react";
+import { ArrowUp, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../../api/client.js";
+import { Button } from "../../ui/Controls.js";
 import { Markdown } from "../../ui/Markdown.js";
 import { MentionTextarea } from "../../ui/MentionTextarea.js";
 import { useToast } from "../../ui/toast.js";
 import { parseAssistant, type EditEntity, type NewEntity } from "./assistant-blocks.js";
 import { AssistantAnswer } from "./AssistantAnswer.js";
+import "./DocumentAssistant.css";
 
 interface Msg { role: "user" | "assistant"; content: string; createdAt?: string; meta?: MessageMeta }
 
 export function DocumentAssistant({
+  active = true,
   docId,
   campaignId,
   title,
@@ -33,6 +36,7 @@ export function DocumentAssistant({
   clearConfirmText,
   onImagesChange,
 }: {
+  active?: boolean;
   docId: string;
   campaignId?: string;
   title: string;
@@ -146,17 +150,20 @@ export function DocumentAssistant({
   function autoGrow() {
     const el = textareaRef.current;
     if (!el) return;
-    const max = 160;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
-    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+    el.style.height = `${el.scrollHeight}px`;
   }
-  useEffect(autoGrow, [input]);
+  useEffect(() => { if (active) autoGrow(); }, [input, active]);
 
+  // У скрытой вкладки нет высоты. Дожидаемся открытия, не сбрасывая прокрутку прочитанной беседы.
+  const shownMessages = useRef<Msg[]>();
   useEffect(() => {
     const el = chatRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, busy]);
+    if (active && el && shownMessages.current !== messages) {
+      el.scrollTop = el.scrollHeight;
+      shownMessages.current = messages;
+    }
+  }, [messages, active]);
 
   async function send(e: { preventDefault: () => void }, override?: string) {
     e.preventDefault();
@@ -245,13 +252,16 @@ export function DocumentAssistant({
               </div>
             );
           }
+          const content = stripLogFence(m.content);
+          const typing = busy && i === messages.length - 1;
+          if (!content && !typing && !m.meta?.images?.length && !m.meta?.imageAttachments?.length) return null;
           return (
             <div key={i} className="msg msg-assistant">
               <div className="msg-role">ИИ</div>
               <AssistantMessageMedia campaignId={campaignId} documentId={docId} meta={m.meta} onImagesChange={onImagesChange} />
-              {m.content ? (
+              {content ? (
                 <AssistantAnswer
-                  content={m.content}
+                  content={content}
                   stale={isStale(m)}
                   currentText={currentText}
                   appliedBlocks={appliedBlocks ?? []}
@@ -260,7 +270,7 @@ export function DocumentAssistant({
                   onCreateEntity={onCreateEntity}
                   onEditEntity={onEditEntity}
                 />
-              ) : busy && i === messages.length - 1 ? (
+              ) : typing ? (
                 <div className="typing" aria-label="ИИ печатает"><span></span><span></span><span></span></div>
               ) : null}
             </div>
@@ -295,14 +305,13 @@ export function DocumentAssistant({
           </button>
         )}
       </div>
-      <ImageAttachments draft={images} disabled={busy} />
-      <form className="chat-form" onSubmit={send}>
+      <form className="assistant-compose ui-panel" onSubmit={send}>
         <label htmlFor="doc-assistant-input" className="sr-only">Сообщение помощнику</label>
         <MentionTextarea
           id="doc-assistant-input"
           ref={textareaRef}
           rows={2}
-          placeholder="Спросите про документ… (@ — вставить сущность)"
+          placeholder="Спросите про документ… (@ — карточка)"
           value={input}
           onChange={setInput}
           onEnter={() => send({ preventDefault() {} })}
@@ -310,15 +319,18 @@ export function DocumentAssistant({
           disabled={busy}
           onPaste={images.onPaste}
         />
-        {busy ? (
-          <button type="button" className="chat-send chat-stop" onClick={() => { void stop(); }} title="Остановить генерацию — набранный текст останется">
-            <Square size={13} strokeWidth={2.2} /> <span>Стоп</span>
-          </button>
-        ) : (
-          <button type="submit" className="chat-send" title="Отправить" disabled={images.reading}>
-            <Send size={15} strokeWidth={1.9} /> <span>Отправить</span>
-          </button>
-        )}
+        <div className="ui-between">
+          <ImageAttachments draft={images} disabled={busy} compact />
+          {busy ? (
+            <Button className="assistant-submit" onClick={() => void stop()} aria-label="Стоп" title="Остановить генерацию">
+              <Square size={16} />
+            </Button>
+          ) : (
+            <Button className="assistant-submit" type="submit" variant="primary" aria-label="Отправить" title="Отправить" disabled={images.reading}>
+              <ArrowUp size={18} />
+            </Button>
+          )}
+        </div>
       </form>
     </div>
   );

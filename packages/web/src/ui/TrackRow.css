@@ -1,0 +1,29 @@
+.ui-row.tune {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 40px auto;
+  gap: var(--s4);
+  padding: 12px 20px;
+  min-height: 64px;
+}
+.ui-row.tune-library { grid-template-columns: 32px 1fr 1.15fr 48px 32px; min-height: 76px; }
+.ui-row.tune-select { grid-template-columns: 36px 32px 1fr 1.15fr 48px 32px; }
+.tune time { text-align: right; font-variant-numeric: tabular-nums; }
+.tune:has(.playing) { background: #16233a; }
+.tune:hover, .tune:focus-within { background: #18202e; }
+.tune .ui-button.tune-play { background: var(--surface-3); color: var(--text); border-radius: 50%; }
+.tune .tune-play:hover:not(:disabled), .tune .tune-play.playing { background: var(--accent-soft); color: var(--link); }
+button.tune-name { color: var(--text); padding: 0; border: 0; background: none; text-align: left; font: inherit; }
+button.tune-name:hover { filter: none; }
+.tune-name > :is(strong, small) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tune-name .tune-reason { color: var(--link); }
+.tune-reason::first-letter { text-transform: uppercase; }
+.tune-actions { justify-self: end; gap: var(--s1); }
+@media (max-width: 799px) {
+  .ui-row.tune { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 0 var(--s2); padding: var(--s3); }
+  .ui-row.tune-library { grid-template-columns: 32px 1fr 36px 32px; row-gap: var(--s2); }
+  .ui-row.tune-select { grid-template-columns: 36px 32px 1fr 36px 32px; }
+  .tune-meta { grid-row: 2; grid-column: 2 / -1; }
+  .tune-select .tune-meta { grid-column-start: 3; }
+  .tune-picker time { grid-area: 2 / 2; text-align: left; }
+  .tune-picker .tune-actions { grid-area: 1 / 3 / 3 / 4; }
+}

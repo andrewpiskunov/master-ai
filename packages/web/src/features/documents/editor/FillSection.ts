@@ -46,6 +46,9 @@ export const FillSection = Extension.create<{ onFill: (heading: string) => void 
                 e.preventDefault();
                 if (!isFilling) options.onFill(heading);
               });
+              btn.addEventListener("click", (e) => {
+                if (e.detail === 0 && !isFilling) options.onFill(heading);
+              });
               decos.push(Decoration.widget(offset + node.nodeSize - 1, btn, { side: 1, key: `fill-${offset}-${isFilling}` }));
 
               if (isFilling) {

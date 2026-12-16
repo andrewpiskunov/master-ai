@@ -5,6 +5,7 @@ import { audioApi } from "../../api/audio.js";
 import { api } from "../../api/client.js";
 import { AudioPlayer } from "./AudioPlayer.js";
 import { CardMusic } from "./CardMusic.js";
+import { TrackPicker } from "./TrackPicker.js";
 import { MusicPage } from "./MusicPage.js";
 import { musicScene } from "./music-scene.js";
 import { TestBroadcastChannel } from "../play/player-screen.test-utils.js";
@@ -351,25 +352,28 @@ it("предлагает тему карточки при пустом поле,
   const app = (shownCard?: string) => <><AudioPlayer {...props} shownCard={shownCard} /><CardMusic card={card} /></>;
   const view = render(app());
   await tick();
-  fireEvent.click(screen.getByText("Выбрать музыку"));
+  fireEvent.click(screen.getByText("Добавить тему"));
   const modal = within(screen.getByRole("dialog"));
   expect(modal.getByLabelText("Поиск трека")).toHaveValue("");
   expect(modal.queryByText(/точнее с ИИ/)).toBeNull();
+  expect(modal.getByText("Подходит к карточке «Кабак»")).toBeVisible();
+  expect(modal.getByText("Остальные треки")).toBeVisible();
   expect(modal.getAllByLabelText(/Слушать/)[0]).toHaveAccessibleName("Слушать Кружка");
   fireEvent.click(modal.getByLabelText("Слушать Кружка"));
   expect(modal.getByLabelText("Прослушивание")).toHaveAttribute("src", audioApi.file(tavern.id));
-  fireEvent.click(modal.getByLabelText("Добавить Кружка"));
+  fireEvent.click(modal.getByLabelText("Выбрать Кружка"));
   await tick();
   expect(link).toHaveBeenCalledWith("c", tavern.id, "pinned", card.id);
-  fireEvent.click(screen.getByText("Готово"));
+  expect(screen.queryByRole("dialog")).toBeNull();
   view.rerender(app(card.id));
   expect(current()).toHaveTextContent("Кружка");
   expect(screen.getByText("Тема «Кабак» → Кружка")).toBeVisible();
   expect(audioApi.suggest).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByLabelText("Убрать Кружка"));
+  fireEvent.click(screen.getByLabelText("Действия с темой · Кружка"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Снять тему" }));
   await tick();
   expect(unlink).toHaveBeenCalledWith("c", pin.id);
-  expect(screen.getByText(/Добавьте тему/)).toBeVisible();
+  expect(screen.getByText(/Тема заиграет/)).toBeVisible();
 });
 
 it("закрепляет за карточкой и снимает связь в правке трека", async () => {
@@ -380,11 +384,14 @@ it("закрепляет за карточкой и снимает связь в
   const unlink = vi.spyOn(audioApi, "unlink").mockResolvedValue({ deleted: true });
   render(<MusicPage />);
   await tick();
-  fireEvent.click(screen.getByLabelText("Изменить Кружка"));
+  fireEvent.click(screen.getByLabelText("Действия · Кружка"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Изменить" }));
   await tick();
-  fireEvent.change(screen.getByLabelText("Кампания для музыки"), { target: { value: "c" } });
+  fireEvent.click(screen.getByLabelText("Кампания для музыки"));
+  fireEvent.click(screen.getByRole("option", { name: "Порт" }));
   await tick();
-  fireEvent.change(screen.getByLabelText("Карточка для музыки"), { target: { value: card.id } });
+  fireEvent.click(screen.getByLabelText("Карточка для музыки"));
+  fireEvent.click(screen.getByRole("option", { name: "Кабак · Локация" }));
   fireEvent.click(screen.getByText("Закрепить"));
   await tick();
   expect(link).toHaveBeenCalledWith("c", tavern.id, "pinned", card.id);
@@ -430,4 +437,47 @@ it("передаёт для уточнения только разрешённы
   await tick();
   expect(search).toHaveBeenLastCalledWith("шумная схватка", "c", [effect.id, road.id]);
   expect(audioApi.suggest).not.toHaveBeenCalled();
+});
+
+it("в игре показывает причины подбора, остальные треки и закрепление через меню", async () => {
+  const onPlay = vi.fn();
+  const link = vi.spyOn(audioApi, "link").mockResolvedValue(pin);
+  render(<TrackPicker tracks={[road, tavern, battle]} documents={[card]} campaignId="c"
+    links={[]} history={[]} playerView={false} onPlay={onPlay} onClose={vi.fn()}
+    suggestion={{ ...result("tavern"), tracks: [{ track: tavern, score: 8, reason: "Весёлая музыка" }] }} />);
+  expect(screen.getByRole("heading", { name: "Подходит к сцене «Таверна»" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Остальные треки" })).toBeVisible();
+  const [first, ...others] = screen.getAllByRole("listitem");
+  expect(first).toHaveTextContent("Весёлая музыка");
+  expect(others).toHaveLength(2);
+  expect(screen.getAllByText(tavern.title)).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Связи · Кружка" }));
+  fireEvent.click(screen.getByRole("button", { name: "Закрепить за карточкой" }));
+  fireEvent.click(screen.getByRole("option", { name: card.title }));
+  await tick();
+  expect(link).toHaveBeenCalledWith("c", tavern.id, "pinned", card.id);
+  expect(onPlay).not.toHaveBeenCalled();
+});
+
+it("не снимает прежнюю тему при ошибке добавления и объясняет частичную замену", async () => {
+  vi.mocked(audioApi.links).mockResolvedValue([pin]);
+  const link = vi.spyOn(audioApi, "link").mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ ...pin, trackId: road.id, id: "new" });
+  const unlink = vi.spyOn(audioApi, "unlink").mockRejectedValueOnce(Error("offline"));
+  render(<CardMusic card={card} />);
+  await tick();
+  fireEvent.click(screen.getByLabelText("Действия с темой · Кружка"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Сменить тему" }));
+  expect(screen.getByLabelText("Выбрано Кружка")).toBeDisabled();
+  fireEvent.click(screen.getByLabelText("Выбрать Странствие"));
+  await tick();
+  expect(unlink).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toHaveTextContent("Нет связи с фонотекой");
+  fireEvent.click(screen.getByLabelText("Выбрать Странствие"));
+  await tick();
+  expect(link).toHaveBeenLastCalledWith("c", road.id, "pinned", card.id);
+  expect(unlink).toHaveBeenCalledWith("c", pin.id);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(/Новая тема добавлена.*Снять тему/);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
 });

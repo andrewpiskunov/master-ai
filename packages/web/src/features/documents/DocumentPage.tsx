@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Trash2, Bookmark as BookmarkIcon, Printer, EyeOff, MessageCircle, Layers, Link2, Plus, Check, Loader, Image as ImageIcon } from "lucide-react";
-import { getDocumentType, getTemplate, previousSession, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, readSheet, sheetPrompt, withSheet, type Document, type RecapLog, type Sheet } from "@master-ai/shared";
+import { ArrowLeft, Trash2, Bookmark as BookmarkIcon, Printer, Pencil, Replace, Plus, Check, Loader, Image as ImageIcon, X } from "lucide-react";
+import { DOCUMENT_TYPES, getDocumentType, getTemplate, previousSession, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, readSheet, sheetPrompt, sheetSections, withSheet, type Document, type RecapLog, type Sheet } from "@master-ai/shared";
 import { api, request } from "../../api/client.js";
 import { DocumentEditor, markdownToDoc, type DocumentEditorHandle } from "./editor/DocumentEditor.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
 import { useToast } from "../../ui/toast.js";
+import { Badge, Button, ErrorMessage, IconButton, Loading, Tabs } from "../../ui/Controls.js";
+import { Menu } from "../../ui/Popover.js";
 import { Select } from "../../ui/Select.js";
 import { Modal } from "../../ui/Modal.js";
 import { DocumentImages } from "../images/DocumentImages.js";
@@ -17,13 +19,18 @@ import { PlayPanel } from "../play/PlayPanel.js";
 import { SessionSounds } from "../audio/SessionSounds.js";
 import { CardMusic } from "../audio/CardMusic.js";
 import { MentionedInPanel } from "./MentionedInPanel.js";
-import { ChangeTypeMenu, typeColor, typeColors, useCampaign } from "../campaigns/shared.js";
+import { TypeBadge, typeColor, useCampaign } from "../campaigns/shared.js";
 import { isBookmarked, toggleBookmark } from "../../hooks/useBookmarks.js";
 import { pmText } from "../../lib/prosemirror-text.js";
 import { streamComplete } from "../../api/stream.js";
 import { useDefinition } from "../systems/useDefinition.js";
 import { CharacterSheet } from "./CharacterSheet.js";
 import { loadAfterSave, saveFields } from "./field-saves.js";
+import "./document.css";
+
+const tools = { assistant: "Помощник", play: "Материалы", mentions: "Связи", images: "Изображения" };
+const toolsWithSheet = { sheet: "Лист", ...tools };
+type Panel = keyof typeof toolsWithSheet;
 
 // Извлекает блок полей раздела из markdown-шаблона (строки под «## Заголовок» до следующего «## »).
 function sectionFieldBlock(template: string, heading: string): string {
@@ -52,10 +59,13 @@ export function DocumentPage() {
   const [status, setStatus] = useState<string>("");
   const [contentJson, setContentJson] = useState<unknown>(null);
   const [fields, setFields] = useState<Record<string, unknown>>({});
+  const [choosingType, setChoosingType] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [loadError, setLoadError] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // Предложение ИИ создать сущность, совпавшую по имени и типу с существующей.
   const [dupEntity, setDupEntity] = useState<NewEntity | null>(null);
-  const [panel, setPanel] = useState<"assistant" | "play" | "mentions" | "images">("assistant");
+  const [selectedPanel, setPanel] = useState<Panel>();
   // Одноразовая подсказка о назначении вкладок правой панели.
   const [tabsHint, setTabsHint] = useState(() => {
     try { return localStorage.getItem("master-ai:doc-tabs-hint-seen") !== "1"; } catch { return true; }
@@ -160,6 +170,11 @@ export function DocumentPage() {
     // Прячем редактор на время загрузки: TipTap инициализирует контент только
     // при монтировании, поэтому редактор должен монтироваться уже с новым документом.
     setDoc(null);
+    setPanel(undefined);
+    setLoadError(false);
+    setAddingTag(false);
+    setTagInput("");
+    setSaveState("idle");
     let active = true;
     loadAfterSave(documentId).then((d) => {
       if (!active) return;
@@ -172,7 +187,7 @@ export function DocumentPage() {
       sheetDirty.current = false;
       setFields(fieldsRef.current);
       savedRef.current = { title: d.title, content: JSON.stringify(d.contentJson) };
-    }).catch(() => { if (active) showToast("Не удалось загрузить документ"); });
+    }).catch(() => { if (active) setLoadError(true); });
     return () => { active = false; };
   }, [documentId, showToast]);
 
@@ -426,7 +441,11 @@ export function DocumentPage() {
     }
   }
 
-  if (!doc || doc.id !== documentId) return <div className="view"><p className="muted">…</p></div>;
+  if (loadError) return <div className="ui-page">
+    <ErrorMessage>Не удалось загрузить карточку. Проверьте соединение и обновите страницу.</ErrorMessage>
+    <Button onClick={goBack}>Назад</Button>
+  </div>;
+  if (!doc || doc.id !== documentId) return <div className="ui-page"><Loading>Загружаем карточку…</Loading></div>;
 
   const t = getDocumentType(doc.type);
   const statuses = t?.statuses ?? [];
@@ -434,137 +453,100 @@ export function DocumentPage() {
   const dispDef = getDisposition(disposition);
   const gmOnly = fields.gmOnly === true;
   const tags = Array.isArray(fields.tags) ? (fields.tags as string[]) : [];
-  const railColors = typeColors(doc.type);
+  const typeLabel = t?.label ?? doc.type;
+  const hasSheet = !!system && sheetSections(doc.type, system.definition).length > 0;
+  const panel = !selectedPanel || selectedPanel === "sheet" ? (hasSheet ? "sheet" : "assistant") : selectedPanel;
+  const addTagButton = !addingTag && <IconButton label="Добавить тег" onClick={() => setAddingTag(true)}><Plus size={14} /></IconButton>;
+  const cards = allDocuments.some((d) => d.id === doc.id) ? allDocuments : [doc, ...allDocuments];
+  function showImages() {
+    setPanel("images");
+    panelRef.current?.scrollIntoView?.({ block: "nearest" });
+    panelRef.current?.querySelector<HTMLButtonElement>('[role="tab"]:last-child')?.focus({ preventScroll: true });
+  }
 
   return (
-    <div className="view doc-view" style={{ "--doc-accent": typeColor(doc.type) } as CSSProperties}>
-      <div className="doc-grid">
-        <div className="doc-main">
-          <header className="doc-head">
-            <span className="doc-rail" style={{ color: railColors.fg, background: railColors.bg }}>
-              {t?.label ?? doc.type}
-            </span>
-            <div className="doc-avatar-block">
-              {doc.avatar
-                ? <ImagePreview key={`${doc.id}:${doc.avatar.id}`} images={[doc.avatar]} thumbnailSize={128} className="doc-avatar" label={`Открыть аватар ${title}`} />
-                : <button type="button" className="doc-avatar doc-avatar-placeholder" aria-label="Добавить аватар" onClick={() => setPanel("images")}><ImageIcon size={24} strokeWidth={1.4} /><span>Аватар</span></button>}
-              {doc.avatar && <button type="button" className="doc-avatar-change" onClick={() => setPanel("images")}>Изменить аватар</button>}
+    <div className="ui-page doc-page" style={{ "--doc-accent": typeColor(doc.type) } as CSSProperties}>
+      <div className="ui-between doc-navigation">
+        <Button className="doc-back" variant="link" onClick={goBack} title="Назад">
+          <ArrowLeft size={14} />{campaignCtx?.campaign?.name ?? "Назад"}
+        </Button>
+        <Select ariaLabel="Карточка" value={doc.id} onChange={(id) => {
+          if (id === doc.id) return;
+          const saved = savedRef.current;
+          if (saved && (saved.title.trim() !== title.trim() || saved.content !== JSON.stringify(contentJson))) {
+            showToast("Дождитесь сохранения изменений и выберите карточку ещё раз.");
+            return;
+          }
+          navigate(`/campaigns/${doc.campaignId}/documents/${id}`);
+        }} options={cards.map((d) => ({
+          value: d.id, label: d.id === doc.id ? typeLabel + " · " + title : (getDocumentType(d.type)?.label ?? d.type) + " · " + d.title,
+        }))} />
+      </div>
+      <header className="ui-stack doc-head">
+        <div className="ui-line doc-head-row">
+          {doc.avatar
+            ? <ImagePreview key={`${doc.id}:${doc.avatar.id}`} images={[doc.avatar]} thumbnailSize={128} className="doc-avatar" label={`Открыть аватар ${title}`} />
+            : <button type="button" className="doc-avatar doc-placeholder" aria-label="Добавить аватар" onClick={showImages}>
+              <TypeBadge type={doc.type} size={48} />
+            </button>}
+          <div className="ui-col doc-heading">
+            <h1 className="page-title" aria-label={title}>
+              <input id="doc-title" aria-label="Заголовок" title={title} placeholder="Заголовок"
+                value={title} onChange={(e) => setTitle(e.target.value)} />
+            </h1>
+            <div className="ui-line doc-meta">
+              <span className="ui-line muted"><i className="ui-dot" aria-hidden="true" />{typeLabel}</span>
+              {statuses.length > 0 && <Select ariaLabel="Статус" value={status} tag
+                onChange={(v) => patchDoc({ status: v === "" ? null : v })}
+                options={[{ value: "", label: "Без статуса" }, ...statuses.map((s) => ({ value: s, label: statusLabel(s) }))]} />}
+              {hasDisposition(doc.type) && <>
+                <Select ariaLabel="Отношение к партии" value={disposition} tag dotColor={dispDef?.color}
+                  onChange={(v) => patchDoc({ fields: { disposition: v } })}
+                  options={[{ value: "", label: "Отношение" }, ...DISPOSITIONS.map((d) => ({ value: d.key, label: d.label }))]} />
+                <Select ariaLabel="Видимость" tag value={gmOnly ? "gm" : "all"}
+                  onChange={(v) => patchDoc({ fields: { gmOnly: v === "gm" } })}
+                  options={[{ value: "all", label: "Для всех" }, { value: "gm", label: "Только мастер" }]} />
+              </>}
+              {!tags.length && doc.type !== "session" && addTagButton}
+              {marked && <BookmarkIcon size={14} aria-label="В закладках" fill="currentColor" />}
+              {saveState !== "idle" && <span className={`save-status save-${saveState}`} role="status">
+                {saveState === "saving" ? <><Loader size={13} className="spin" /> Сохранение…</> : <><Check size={13} /> Сохранено</>}
+              </span>}
             </div>
-            <div className="doc-head-body">
-              <div className="doc-head-row">
-                <button type="button" className="doc-back" onClick={goBack} title="Назад">
-                  <ArrowLeft size={16} />
-                </button>
-                <input
-                  id="doc-title"
-                  aria-label="Заголовок"
-                  className="doc-title-input"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-                <div className="doc-actions">
-                  {saveState !== "idle" && (
-                    <span className={`save-status save-${saveState}`}>
-                      {saveState === "saving"
-                        ? <><Loader size={13} className="spin" /> Сохранение…</>
-                        : <><Check size={13} strokeWidth={2.4} /> Сохранено</>}
-                    </span>
-                  )}
-                  <button type="button" className={`icon-btn doc-bookmark${marked ? " active" : ""}`} onClick={toggleMark} title={marked ? "Убрать из закладок" : "В закладки"} aria-pressed={marked}>
-                    <BookmarkIcon size={15} strokeWidth={1.8} fill={marked ? "currentColor" : "none"} />
-                  </button>
-                  <button type="button" className="icon-btn" onClick={() => navigate(`/campaigns/${doc.campaignId}/documents/${doc.id}/print`)} title="Печать">
-                    <Printer size={15} strokeWidth={1.8} />
-                  </button>
-                  <ChangeTypeMenu current={doc.type} onChange={changeType} />
-                  <button type="button" className="icon-btn doc-delete" onClick={() => setDeleting(true)} title="Удалить документ">
-                    <Trash2 size={15} strokeWidth={1.8} />
-                  </button>
-                </div>
-              </div>
-              <div className="doc-tags">
-                {hasDisposition(doc.type) && (
-                  <Select
-                    ariaLabel="Отношение к партии"
-                    value={disposition}
-                    onChange={(v) => patchDoc({ fields: { disposition: v } })}
-                    placeholder="Отношение"
-                    tag
-                    dotColor={dispDef?.color}
-                    options={[{ value: "", label: "Без отношения" }, ...DISPOSITIONS.map((d) => ({ value: d.key, label: d.label }))]}
-                  />
-                )}
-                {statuses.length > 0 && (
-                  <Select
-                    ariaLabel="Статус"
-                    value={status}
-                    onChange={(v) => patchDoc({ status: v === "" ? null : v })}
-                    placeholder="Статус"
-                    tag
-                    options={[{ value: "", label: "Без статуса" }, ...statuses.map((s) => ({ value: s, label: statusLabel(s) }))]}
-                  />
-                )}
-                {doc.type === "session" && (
-                  <button type="button" className="btn-ghost" onClick={() => navigate(`/campaigns/${doc.campaignId}/sessions/${doc.id}/review`)}>
-                    Разобрать запись
-                  </button>
-                )}
-                {doc.type === "session" && (
-                  <input
-                    type="date"
-                    className="session-date-input"
-                    value={typeof fields.sessionDate === "string" ? fields.sessionDate : ""}
-                    onChange={(e) => patchDoc({ fields: { sessionDate: e.target.value || null } })}
-                    aria-label="Дата сессии"
-                    title="Дата сессии"
-                  />
-                )}
-                {hasDisposition(doc.type) && (
-                  <button
-                    type="button"
-                    className={`tag-toggle${gmOnly ? " active" : ""}`}
-                    onClick={() => patchDoc({ fields: { gmOnly: !gmOnly } })}
-                    title="Скрыто от игроков — пометка для мастера"
-                    aria-pressed={gmOnly}
-                  >
-                    <EyeOff size={13} strokeWidth={1.8} /> Только мастер
-                  </button>
-                )}
-                <div className="doc-tags-right">
-                  {tags.map((t) => (
-                    <span key={t} className="doc-tag">
-                      {t}
-                      <button type="button" className="doc-tag-x" onClick={() => removeTag(t)} aria-label={`Удалить тег ${t}`}>×</button>
-                    </span>
-                  ))}
-                  {addingTag ? (
-                    <input
-                      className="doc-tag-input"
-                      autoFocus
-                      value={tagInput}
-                      placeholder="Тег…"
-                      onChange={(e) => setTagInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") { e.preventDefault(); addTag(); }
-                        else if (e.key === "Escape") { setAddingTag(false); setTagInput(""); }
-                      }}
-                      onBlur={addTag}
-                    />
-                  ) : (
-                    <button type="button" className="doc-tag-add" onClick={() => setAddingTag(true)} title="Добавить тег">
-                      <Plus size={14} strokeWidth={2} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </header>
-
-          {systemError && (doc.type === "pc" || doc.type === "npc") && <p role="alert">{systemError}</p>}
-          {system && <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
-            system={system} onChange={changeSheet} status={sheetStatus} />}
-          {doc.type === "session" && <SessionSounds key={"sounds-" + doc.id} session={doc} documents={allDocuments} content={contentJson} />}
-          <CardMusic card={{ ...doc, title, contentJson }} />
+          </div>
+          <div className="ui-line doc-actions">
+            <Button onClick={() => editorRef.current?.focus()}><Pencil size={16} />Изменить</Button>
+            <Menu label="Действия с карточкой" items={[
+              { label: marked ? "Убрать из закладок" : "В закладки", icon: <BookmarkIcon size={16} />, onClick: toggleMark },
+              { label: "Добавить тег", icon: <Plus size={16} />, onClick: () => setAddingTag(true) },
+              { label: doc.avatar ? "Изменить аватар" : "Добавить аватар", icon: <ImageIcon size={16} />, onClick: showImages },
+              { label: "Изменить тип", icon: <Replace size={16} />, onClick: () => setChoosingType(true) },
+              { label: "Печать", icon: <Printer size={16} />, onClick: () => navigate(`/campaigns/${doc.campaignId}/documents/${doc.id}/print`) },
+              { label: "Удалить документ", icon: <Trash2 size={16} />, danger: true, onClick: () => setDeleting(true) },
+            ]} />
+          </div>
+        </div>
+        {(tags.length > 0 || addingTag || doc.type === "session") && <div className="ui-line doc-tags">
+          {doc.type === "session" && <>
+            <input type="date" value={typeof fields.sessionDate === "string" ? fields.sessionDate : ""}
+              onChange={(e) => patchDoc({ fields: { sessionDate: e.target.value || null } })} aria-label="Дата сессии" title="Дата сессии" />
+            <Button variant="link" onClick={() => navigate(`/campaigns/${doc.campaignId}/sessions/${doc.id}/review`)}>Разобрать запись</Button>
+          </>}
+          {tags.map((tag) => <Badge key={tag}>
+            <span title={tag}>{tag}</span><IconButton label={`Удалить тег ${tag}`} onClick={() => removeTag(tag)}><X size={14} /></IconButton>
+          </Badge>)}
+          {addTagButton}
+          {addingTag && <input autoFocus aria-label="Новый тег" value={tagInput} placeholder="Тег…"
+            onChange={(e) => setTagInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); addTag(); }
+              else if (e.key === "Escape") { setAddingTag(false); setTagInput(""); }
+            }}
+            onBlur={addTag} />}
+        </div>}
+      </header>
+      <div className="doc-body">
+        <div className="ui-stack doc-main">
           <DocumentEditor
             ref={editorRef}
             key={documentId}
@@ -581,64 +563,71 @@ export function DocumentPage() {
             onFillSection={fillSection}
             fillingHeading={fillingHeading}
           />
+          {doc.type === "session" && <SessionSounds key={"sounds-" + doc.id} session={doc} documents={allDocuments} content={contentJson} />}
+          <CardMusic card={{ ...doc, title, contentJson }} />
         </div>
-
         <aside className="doc-side">
-          <div className="side-panel">
-            <div className="panel-tabs">
-              <button type="button" className={panel === "assistant" ? "active" : ""} onClick={() => setPanel("assistant")} title="ИИ дописывает, переписывает и создаёт сущности по этому документу">
-                <MessageCircle size={15} strokeWidth={1.8} /> Помощник
-              </button>
-              <button type="button" className={panel === "play" ? "active" : ""} onClick={() => setPanel("play")} title="Быстрые ссылки на игровые материалы для вставки в текст">
-                <Layers size={15} strokeWidth={1.8} /> Материалы
-              </button>
-              <button type="button" className={panel === "mentions" ? "active" : ""} onClick={() => setPanel("mentions")} title="Где ещё упоминается этот документ">
-                <Link2 size={15} strokeWidth={1.8} /> Связи
-              </button>
-              <button type="button" className={panel === "images" ? "active" : ""} onClick={() => setPanel("images")} title="Изображения и иллюстрации сущности">
-                <ImageIcon size={15} strokeWidth={1.8} /> Изображения
-              </button>
-            </div>
-            {tabsHint && (
-              <div className="panel-tabs-hint">
+          {systemError && (doc.type === "pc" || doc.type === "npc") && <ErrorMessage>{systemError}</ErrorMessage>}
+          <div className="doc-tools" ref={panelRef}>
+            {hasSheet
+              ? <Tabs label="Инструменты карточки" options={toolsWithSheet} value={panel} onChange={setPanel} panelId="doc-panel" />
+              : <Tabs label="Инструменты карточки" options={tools} value={panel === "sheet" ? "assistant" : panel} onChange={setPanel} panelId="doc-panel" />}
+            {tabsHint && panel !== "sheet" && (
+              <div className="ui-line doc-hint">
                 <span>
-                  {panel === "assistant" ? "Помощник ИИ: дописывает, переписывает и создаёт сущности по этому документу."
-                    : panel === "play" ? "Материалы: ссылки на сцены, столкновения, секреты и предметы для вставки в текст."
-                    : panel === "images" ? "Изображения: прикрепите референсы или создайте иллюстрацию через Codex."
-                    : "Связи: документы кампании, где упоминается этот."}
+                  {panel === "assistant" ? "Помощник дописывает текст, предлагает правки и создаёт карточки."
+                    : panel === "play" ? "Вставьте в текст сцену, столкновение, секрет или предмет."
+                    : panel === "images" ? "Прикрепите референсы или создайте иллюстрацию."
+                    : "Здесь собраны упоминания карточки в других документах."}
                 </span>
-                <button type="button" className="panel-tabs-hint-x" aria-label="Скрыть подсказку" onClick={() => { setTabsHint(false); try { localStorage.setItem("master-ai:doc-tabs-hint-seen", "1"); } catch { /* приватный режим */ } }}>×</button>
+                <IconButton label="Скрыть подсказку" onClick={() => { setTabsHint(false); try { localStorage.setItem("master-ai:doc-tabs-hint-seen", "1"); } catch { /* приватный режим */ } }}><X size={14} /></IconButton>
               </div>
             )}
-            {/* Помощник не размонтируется при смене вкладки (прячется через display:none) —
-                иначе переключение на «Материалы»/«Связи» обрывало бы идущую генерацию ИИ. */}
-            <div className="panel-keepalive" style={{ display: panel === "assistant" ? undefined : "none" }}>
-              <DocumentAssistant
-                docId={doc.id}
-                campaignId={doc.campaignId}
-                title={title}
-                typeLabel={t?.label ?? doc.type}
-                template={getTemplate(doc.type)}
-                documents={allDocuments.map((d) => ({ title: d.title, type: d.type }))}
-                campaignBrief={campaignCtx?.campaign?.description ?? undefined}
-                getText={() => pmText(contentJson).trim()}
-                sheetContext={sheetPrompt({ type: doc.type, fields }, system)}
-                appliedBlocks={(fields.appliedDocBlocks as string[] | undefined) ?? []}
-                docUpdatedAt={(fields.contentUpdatedAt as string | undefined) ?? doc.updatedAt}
-                onApply={applyDocBlock}
-                onCreateEntity={createEntity}
-                onEditEntity={editEntity}
-                onImagesChange={() => { void refreshImageDocument(true); }}
-                // У сессий беседа общая с режимом игры, в мета-полях — лог событий: предупреждаем.
-                clearConfirmText={doc.type === "session" ? "Удалится и игровой чат с логом событий — точно?" : undefined}
-              />
+            <div className="doc-tab-panel" id="doc-panel" role="tabpanel" aria-label={toolsWithSheet[panel]}>
+              {/* При смене вкладки сохраняем состояние полей и не обрываем генерацию помощника. */}
+              {hasSheet && <div className="doc-sheet" hidden={panel !== "sheet"}>
+                <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
+                  system={system} onChange={changeSheet} status={sheetStatus} />
+              </div>}
+              <div className="panel-keepalive" style={{ display: panel === "assistant" ? undefined : "none" }}>
+                <DocumentAssistant
+                  active={panel === "assistant"}
+                  docId={doc.id}
+                  campaignId={doc.campaignId}
+                  title={title}
+                  typeLabel={t?.label ?? doc.type}
+                  template={getTemplate(doc.type)}
+                  documents={allDocuments.map((d) => ({ title: d.title, type: d.type }))}
+                  campaignBrief={campaignCtx?.campaign?.description ?? undefined}
+                  getText={() => pmText(contentJson).trim()}
+                  sheetContext={sheetPrompt({ type: doc.type, fields }, system)}
+                  appliedBlocks={(fields.appliedDocBlocks as string[] | undefined) ?? []}
+                  docUpdatedAt={(fields.contentUpdatedAt as string | undefined) ?? doc.updatedAt}
+                  onApply={applyDocBlock}
+                  onCreateEntity={createEntity}
+                  onEditEntity={editEntity}
+                  onImagesChange={() => { void refreshImageDocument(true); }}
+                  // У сессий беседа общая с режимом игры, в мета-полях — лог событий: предупреждаем.
+                  clearConfirmText={doc.type === "session" ? "Удалится и игровой чат с логом событий — точно?" : undefined}
+                />
+              </div>
+              {panel === "images" && <DocumentImages docId={doc.id} campaignId={doc.campaignId} title={title} typeLabel={t?.label ?? doc.type} description={pmText(contentJson).trim()} avatar={doc.avatar} selectedAvatarId={typeof fields.avatarImageId === "string" ? fields.avatarImageId : null} refreshKey={imagesRevision} onDocumentChange={applyImageDocument} onImagesChange={() => { void refreshImageDocument(); }} />}
+              {panel === "play" && <PlayPanel documents={allDocuments} currentId={doc.id} onInsert={insertReference} />}
+              {panel === "mentions" && <MentionedInPanel campaignId={doc.campaignId} documentId={doc.id} title={title} documents={allDocuments} />}
             </div>
-            {panel === "images" && <DocumentImages docId={doc.id} campaignId={doc.campaignId} title={title} typeLabel={t?.label ?? doc.type} description={pmText(contentJson).trim()} avatar={doc.avatar} selectedAvatarId={typeof fields.avatarImageId === "string" ? fields.avatarImageId : null} refreshKey={imagesRevision} onDocumentChange={applyImageDocument} onImagesChange={() => { void refreshImageDocument(); }} />}
-            {panel === "play" && <PlayPanel documents={allDocuments} currentId={doc.id} onInsert={insertReference} />}
-            {panel === "mentions" && <MentionedInPanel campaignId={doc.campaignId} documentId={doc.id} title={title} documents={allDocuments} />}
           </div>
         </aside>
       </div>
+
+      {choosingType && <Modal title="Изменить тип" onClose={() => setChoosingType(false)}>
+        <div className="ui-panel">
+          {DOCUMENT_TYPES.map((type) => <button key={type.key} type="button" className="ui-row"
+            disabled={type.key === doc.type} onClick={() => { setChoosingType(false); void changeType(type.key); }}>
+            <span className="ui-line"><i className="ui-dot" style={{ color: typeColor(type.key) }} />{type.label}</span>
+            {type.key === doc.type && <Check size={16} />}
+          </button>)}
+        </div>
+      </Modal>}
 
       {dupEntity && (
         <Modal title="Такая сущность уже есть" onClose={() => setDupEntity(null)}>

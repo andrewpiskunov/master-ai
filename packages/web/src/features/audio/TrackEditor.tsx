@@ -2,10 +2,12 @@ import { useState } from "react";
 import {
   AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, AudioBatchSchema, AudioTagsSchema, type AudioTrack, type Campaign,
 } from "@master-ai/shared";
+import { Button, ErrorMessage, Segments } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
 import { Modal } from "../../ui/Modal.js";
 import { audioApi } from "../../api/audio.js";
 import { audioError, kindNames } from "./track-info.js";
-import { TrackLinks } from "./TrackLinks.js";
+import { TrackLinks, TrackSource } from "./TrackLinks.js";
 
 const groups = [
   ["scenes", "Сцены", AUDIO_SCENES],
@@ -56,7 +58,7 @@ export function TrackEditor({ tracks, campaigns, onSave, onClose }: {
           track.tags[key].some((tag) => !changes[tag])) || values.energy !== track.tags.energy || values.vocals !== track.tags.vocals;
         onSave([await audioApi.patch(track.id, {
           title: title.trim(), artist: artist.trim() || null, album: album.trim() || null, kind,
-          ...(changed ? { tags: parsed.data } : {}),
+          ...(changed ? { tags: parsed.data } : {}), tagsConfirmed: true,
         })]);
       } else {
         const parsed = AudioBatchSchema.safeParse({
@@ -73,42 +75,48 @@ export function TrackEditor({ tracks, campaigns, onSave, onClose }: {
   }
 
   return <Modal title={track ? "Изменить трек" : `Разметить треки (${tracks.length})`} onClose={onClose} className="audio-modal">
-    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <form className="ui-stack track-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       {track && <div className="audio-fields">
         <label>Название<input autoFocus required maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-        <label>Вид<select disabled={track.source === "youtube"} value={kind} onChange={(e) => setKind(e.target.value as AudioTrack["kind"])}>
-          {Object.entries(kindNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select></label>
         <label>Исполнитель<input maxLength={300} value={artist} onChange={(e) => setArtist(e.target.value)} /></label>
         <label>Альбом<input maxLength={300} value={album} onChange={(e) => setAlbum(e.target.value)} /></label>
+        <div className="ui-col">Вид
+          <Select ariaLabel="Вид" disabled={track.source === "youtube"} value={kind}
+            onChange={(v) => setKind(v as AudioTrack["kind"])}
+            options={Object.entries(kindNames).map(([value, label]) => ({ value, label }))} />
+        </div>
       </div>}
-      {!track && <small className="muted">Одно нажатие добавит метку (+), второе уберёт (−), третье оставит без изменений.</small>}
-      {groups.map(([key, label, dict]) => <fieldset key={key}>
-        <legend>{label}</legend>
-        <div className="audio-tools">
-          {Object.entries(dict).map(([tag, name]) => <button type="button" className="btn-ghost" key={tag}
+      {!track && <small>Нажмите один раз, чтобы добавить метку (+), второй — убрать (−), третий — оставить без изменений.</small>}
+      {groups.map(([key, label, dict]) => <div key={key} role="group" aria-label={label} className="ui-col">
+        <h3>{label}</h3>
+        <div className="audio-chips">
+          {Object.entries(dict).map(([tag, name]) => <Button variant="link" key={tag}
             aria-pressed={!!changes[tag]} data-change={changes[tag]} onClick={() => toggle(tag)}>
             {!track && (changes[tag] === "add" ? "+ " : changes[tag] === "remove" ? "− " : "")}{name}
-          </button>)}
+          </Button>)}
         </div>
-      </fieldset>)}
+      </div>)}
       <div className="audio-fields">
-        <label>Энергия<select value={energy} onChange={(e) => setEnergy(e.target.value)}>
-          {!track && <option value="keep">Не менять</option>}
-          <option value="">Не указана</option>
-          {[1, 2, 3, 4, 5].map((n) => <option key={n}>{n}</option>)}
-        </select></label>
-        <label>Вокал<select value={vocals} onChange={(e) => setVocals(e.target.value)}>
-          {!track && <option value="keep">Не менять</option>}
-          <option value="">Не указан</option><option value="true">Есть</option><option value="false">Нет</option>
-        </select></label>
+        <div className="ui-col">Энергия
+          <Segments label="Энергия" value={energy} onChange={setEnergy}
+            options={{ 1: "1", 2: "2", 3: "3", 4: "4", 5: "5", "": "Нет оценки", ...(!track && { keep: "Не менять" }) }} />
+        </div>
+        <div className="ui-col">Вокал
+          <Select ariaLabel="Вокал" value={vocals} onChange={setVocals} options={[
+            ...(!track ? [{ value: "keep", label: "Не менять" }] : []),
+            { value: "", label: "Не указан" }, { value: "true", label: "Есть" }, { value: "false", label: "Нет" },
+          ]} />
+        </div>
       </div>
-      <small className="muted">Изменённые метки будут подтверждены.</small>
-      {track && <TrackLinks track={track} campaigns={campaigns} />}
-      {error && <span role="alert">{error}</span>}
+      {track && <>
+        <TrackLinks track={track} campaigns={campaigns} />
+        <TrackSource track={track} />
+      </>}
+      {!track?.tagsConfirmed && <small>При сохранении метки будут подтверждены.</small>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
       <div className="modal-actions">
-        <button disabled={saving || (!!track && !title.trim())}>Сохранить</button>
-        <button type="button" className="btn-ghost" onClick={onClose}>Отмена</button>
+        <Button variant="link" onClick={onClose}>Отмена</Button>
+        <Button variant="primary" type="submit" disabled={saving || (!!track && !title.trim())}>{saving ? "Сохраняем…" : "Сохранить"}</Button>
       </div>
     </form>
   </Modal>;

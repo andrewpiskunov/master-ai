@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, CircleAlert, Search, X } from "lucide-react";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
@@ -77,13 +77,13 @@ export function Loading({ children }: { children: ReactNode }) {
   return <div className="ui-loading ui-panel" role="status">{children}<div /><div /></div>;
 }
 
-export function SearchField({ label, placeholder, value, onChange, maxLength }: {
+export function SearchField({ label, placeholder, value, onChange, maxLength, ...input }: Pick<InputHTMLAttributes<HTMLInputElement>, "autoFocus" | "aria-describedby" | "onKeyDown"> & {
   label: string; placeholder?: string; value: string; onChange: (value: string) => void; maxLength?: number;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   return <div className="ui-search">
     <Search size={18} />
-    <input ref={ref} type="search" aria-label={label} value={value} maxLength={maxLength}
+    <input {...input} ref={ref} type="search" aria-label={label} value={value} maxLength={maxLength}
       placeholder={placeholder ?? label} onChange={(e) => onChange(e.target.value)} />
     {value && <IconButton label="Очистить поиск" onClick={() => { onChange(""); ref.current?.focus(); }}><X size={16} /></IconButton>}
   </div>;

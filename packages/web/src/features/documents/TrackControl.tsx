@@ -20,10 +20,10 @@ export function TrackControl({ track, value, max, onChange, combat = false, edit
   const limit = value !== null && atLimit(track, { value, max });
   return (
     <div className="track-control" role="group" aria-label={track.name}>
-      <div className="track-line">
+      <div className="track-line" data-empty={!combat && value === null && max === null || undefined}>
         <span className="track-name">{track.name}</span>
         {!segmented ? (
-          <input type="number" className="track-input" aria-label={track.name} min={0} max={max ?? undefined}
+          <input type="number" className="track-input" placeholder={combat ? undefined : "—"} aria-label={track.name} min={0} max={max ?? undefined}
             value={empty && !value ? "" : value ?? ""}
             onBlur={() => setEmpty(false)}
             onChange={(e) => {
@@ -32,7 +32,7 @@ export function TrackControl({ track, value, max, onChange, combat = false, edit
             }} />
         ) : <span>{value ?? "—"}</span>}
         {editableMax ? <>
-          /
+          <span className="track-divider">/</span>
           <input type="number" className="track-input" aria-label={`Максимум · ${track.name}`} min={1} placeholder="—"
             value={max ?? ""} onFocus={() => { beforeMaxEdit.current = value; }}
             onChange={(e) => {
