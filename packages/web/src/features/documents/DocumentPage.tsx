@@ -5,6 +5,7 @@ import { DOCUMENT_TYPES, getDocumentType, getTemplate, previousSession, statusLa
 import { api, request } from "../../api/client.js";
 import { DocumentEditor, markdownToDoc, type DocumentEditorHandle } from "./editor/DocumentEditor.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
+import { useMediaQuery } from "../../hooks/useMediaQuery.js";
 import { useToast } from "../../ui/toast.js";
 import { Badge, Button, ErrorMessage, IconButton, Loading, Tabs } from "../../ui/Controls.js";
 import { Menu } from "../../ui/Popover.js";
@@ -28,9 +29,9 @@ import { CharacterSheet } from "./CharacterSheet.js";
 import { loadAfterSave, saveFields } from "./field-saves.js";
 import "./document.css";
 
-const tools = { assistant: "Помощник", play: "Материалы", mentions: "Связи", images: "Изображения" };
-const toolsWithSheet = { sheet: "Лист", ...tools };
-type Panel = keyof typeof toolsWithSheet;
+const tools = { play: "Материалы", mentions: "Связи", images: "Изображения" };
+const panels = { sheet: "Лист", assistant: "Помощник", ...tools };
+type Panel = keyof typeof panels;
 
 // Извлекает блок полей раздела из markdown-шаблона (строки под «## Заголовок» до следующего «## »).
 function sectionFieldBlock(template: string, heading: string): string {
@@ -66,6 +67,7 @@ export function DocumentPage() {
   // Предложение ИИ создать сущность, совпавшую по имени и типу с существующей.
   const [dupEntity, setDupEntity] = useState<NewEntity | null>(null);
   const [selectedPanel, setPanel] = useState<Panel>();
+  const wide = useMediaQuery("(min-width: 1800px)");
   // Одноразовая подсказка о назначении вкладок правой панели.
   const [tabsHint, setTabsHint] = useState(() => {
     try { return localStorage.getItem("master-ai:doc-tabs-hint-seen") !== "1"; } catch { return true; }
@@ -455,7 +457,10 @@ export function DocumentPage() {
   const tags = Array.isArray(fields.tags) ? (fields.tags as string[]) : [];
   const typeLabel = t?.label ?? doc.type;
   const hasSheet = !!system && sheetSections(doc.type, system.definition).length > 0;
-  const panel = !selectedPanel || selectedPanel === "sheet" ? (hasSheet ? "sheet" : "assistant") : selectedPanel;
+  const options = Object.fromEntries(Object.entries(panels).filter(([key]) =>
+    (key !== "sheet" || hasSheet) && (key !== "assistant" || !wide)));
+  const panel = selectedPanel && selectedPanel in options ? selectedPanel : hasSheet ? "sheet" : wide ? "play" : "assistant";
+  const showAssistant = wide || panel === "assistant";
   const addTagButton = !addingTag && <IconButton label="Добавить тег" onClick={() => setAddingTag(true)}><Plus size={14} /></IconButton>;
   const cards = allDocuments.some((d) => d.id === doc.id) ? allDocuments : [doc, ...allDocuments];
   function showImages() {
@@ -567,11 +572,9 @@ export function DocumentPage() {
           <CardMusic card={{ ...doc, title, contentJson }} />
         </div>
         <aside className="doc-side">
-          {systemError && (doc.type === "pc" || doc.type === "npc") && <ErrorMessage>{systemError}</ErrorMessage>}
           <div className="doc-tools" ref={panelRef}>
-            {hasSheet
-              ? <Tabs label="Инструменты карточки" options={toolsWithSheet} value={panel} onChange={setPanel} panelId="doc-panel" />
-              : <Tabs label="Инструменты карточки" options={tools} value={panel === "sheet" ? "assistant" : panel} onChange={setPanel} panelId="doc-panel" />}
+            {systemError && (doc.type === "pc" || doc.type === "npc") && <ErrorMessage>{systemError}</ErrorMessage>}
+            <Tabs<string> label="Инструменты карточки" options={options} value={panel} onChange={(key) => setPanel(key as Panel)} panelId="doc-panel" />
             {tabsHint && panel !== "sheet" && (
               <div className="ui-line doc-hint">
                 <span>
@@ -583,15 +586,24 @@ export function DocumentPage() {
                 <IconButton label="Скрыть подсказку" onClick={() => { setTabsHint(false); try { localStorage.setItem("master-ai:doc-tabs-hint-seen", "1"); } catch { /* приватный режим */ } }}><X size={14} /></IconButton>
               </div>
             )}
-            <div className="doc-tab-panel" id="doc-panel" role="tabpanel" aria-label={toolsWithSheet[panel]}>
+            <div className="doc-tab-panel" hidden={panel === "assistant"} id={panel === "assistant" ? undefined : "doc-panel"} role="tabpanel" aria-label={panels[panel]}>
               {/* При смене вкладки сохраняем состояние полей и не обрываем генерацию помощника. */}
               {hasSheet && <div className="doc-sheet" hidden={panel !== "sheet"}>
                 <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
                   system={system} onChange={changeSheet} status={sheetStatus} />
               </div>}
-              <div className="panel-keepalive" style={{ display: panel === "assistant" ? undefined : "none" }}>
+              {panel === "images" && <DocumentImages docId={doc.id} campaignId={doc.campaignId} title={title} typeLabel={t?.label ?? doc.type} description={pmText(contentJson).trim()} avatar={doc.avatar} selectedAvatarId={typeof fields.avatarImageId === "string" ? fields.avatarImageId : null} refreshKey={imagesRevision} onDocumentChange={applyImageDocument} onImagesChange={() => { void refreshImageDocument(); }} />}
+              {panel === "play" && <PlayPanel documents={allDocuments} currentId={doc.id} onInsert={insertReference} />}
+              {panel === "mentions" && <MentionedInPanel campaignId={doc.campaignId} documentId={doc.id} title={title} documents={allDocuments} />}
+            </div>
+          </div>
+          <div className="doc-assistant-panel" hidden={!showAssistant} id={panel === "assistant" ? "doc-panel" : undefined}
+            role={wide ? "region" : "tabpanel"} aria-label="Помощник">
+            {wide && <h2>Помощник</h2>}
+            <div className="doc-tab-panel">
+              <div className="panel-keepalive">
                 <DocumentAssistant
-                  active={panel === "assistant"}
+                  active={showAssistant}
                   docId={doc.id}
                   campaignId={doc.campaignId}
                   title={title}
@@ -611,9 +623,6 @@ export function DocumentPage() {
                   clearConfirmText={doc.type === "session" ? "Удалится и игровой чат с логом событий — точно?" : undefined}
                 />
               </div>
-              {panel === "images" && <DocumentImages docId={doc.id} campaignId={doc.campaignId} title={title} typeLabel={t?.label ?? doc.type} description={pmText(contentJson).trim()} avatar={doc.avatar} selectedAvatarId={typeof fields.avatarImageId === "string" ? fields.avatarImageId : null} refreshKey={imagesRevision} onDocumentChange={applyImageDocument} onImagesChange={() => { void refreshImageDocument(); }} />}
-              {panel === "play" && <PlayPanel documents={allDocuments} currentId={doc.id} onInsert={insertReference} />}
-              {panel === "mentions" && <MentionedInPanel campaignId={doc.campaignId} documentId={doc.id} title={title} documents={allDocuments} />}
             </div>
           </div>
         </aside>

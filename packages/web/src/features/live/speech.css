@@ -1,4 +1,9 @@
-.ui-page.speech-page { max-width: 864px; gap: var(--s8); }
+.ui-page.speech-page { --compact-width: 864px; gap: var(--s8); }
+@media (width > 1280px) {
+  .speech-page .speech-frame tr { grid-template-columns: 2.4fr 1fr .75fr 1fr; }
+  .speech-page .speech-frame .is-cloud tr { grid-template-columns: 2.4fr 1fr 1fr; }
+  .speech-page .speech-actions { justify-content: flex-start; }
+}
 .modal.speech-dialog { max-width: 850px; }
 .speech-models { container-type: inline-size; display: grid; gap: var(--s3); overflow-wrap: anywhere; }
 .speech-actions, .speech-licenses { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }

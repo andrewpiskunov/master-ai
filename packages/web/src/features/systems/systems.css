@@ -43,6 +43,18 @@
 .book-review .book-actions label { flex: 1 1 120px; }
 .book-toc { max-height: 52vh; overflow: auto; padding: var(--s1); }
 .book-review > button { align-self: flex-start; }
+@media (width > 1280px) {
+  .system-tab.system-overview, .system-tab.system-sheet {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+  }
+  .system-overview .system-source { grid-column: 1 / -1; }
+  .system-tab .book-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: var(--s4); background: none; border: 0; }
+  .book-list .book-row { border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+  .system-tab .md, .system-tab .system-source, .system-tab .rule-matches .ui-stack { max-width: 115ch; }
+}
+@media (min-width: 1920px) {
+  .system-tab.system-sheet { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 799px) {
   .systems-layout { grid-template-columns: minmax(0, 1fr); gap: var(--s6); }
   .systems-layout .systems-nav { gap: var(--s1); }

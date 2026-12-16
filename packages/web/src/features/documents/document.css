@@ -32,8 +32,11 @@
 .doc-actions { flex: none; }
 .doc-body { display: grid; grid-template-columns: minmax(0, 1fr) min(44%, 428px); gap: 48px; align-items: start; }
 .ui-stack.doc-main { gap: var(--s8); }
-.doc-side, .doc-tools, .doc-tab-panel { display: flex; flex-direction: column; min-height: 0; }
+.doc-side, .doc-tools, .doc-tab-panel:not([hidden]), .doc-assistant-panel:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
 .doc-tools { scroll-margin-block: calc(var(--header-h) + 12px); flex: 1; }
+.doc-tools:has(> [hidden]) { flex: none; }
+.doc-assistant-panel { flex: 1; }
+.doc-assistant-panel > h2 { display: flex; align-items: center; min-height: 45px; border-bottom: 1px solid var(--border); }
 .doc-tools .ui-tabs { flex: none; gap: var(--s2); justify-content: space-between; flex-wrap: nowrap; overflow-x: auto; }
 .doc-tools .ui-tabs button { font-size: var(--small); flex: none; white-space: nowrap; }
 .doc-tools .ui-tabs button:focus-visible { outline-offset: -2px; }
@@ -51,6 +54,18 @@
   .doc-assistant .doc-chat { overscroll-behavior-y: contain; }
   .doc-page:has(.doc-main .audio-preview) { padding-bottom: 76px; }
   .doc-page:has(.doc-main .audio-video) { padding-bottom: 244px; }
+}
+@media (width > 1280px) {
+  .doc-body { grid-template-columns: minmax(0, 1fr) clamp(428px, 34%, 620px); }
+  .doc-main .ProseMirror { max-width: 120ch; }
+}
+@media (min-width: 1800px) {
+  .doc-body { grid-template-columns: minmax(0, 1.15fr) minmax(400px, .55fr) minmax(460px, .7fr); }
+  .doc-side { display: grid; grid-column: span 2; grid-template-columns: subgrid; grid-template-rows: minmax(0, 1fr); }
+}
+@media (min-width: 2160px) {
+  .doc-body { grid-template-columns: 960px minmax(400px, .55fr) minmax(460px, .7fr); }
+  .doc-assistant .msg { max-width: 115ch; }
 }
 @media (max-width: 999px) {
   .doc-tools .ui-tabs { gap: var(--s1); }

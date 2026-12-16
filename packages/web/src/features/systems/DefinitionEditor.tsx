@@ -105,7 +105,7 @@ export function DefinitionEditor({ system, onClose }: { system: GameSystemDetail
     <div {...{ inert: busy ? "" : undefined }} className="definition-body">
       {system.books.some((book) => book.status === "ready") &&
         <DraftPanel id={system.id} value={value} change={setValue} onBusy={setGenerating} />}
-      <div {...{ inert: generating ? "" : undefined }} className="definition-body">
+      <div {...{ inert: generating ? "" : undefined }} className="definition-body definition-sections">
         <section className="ui-panel system-form">
           <div className="definition-grid">
             <TextField label="Название системы" max={120} value={meta.name} change={(name) => setValue({ ...value, meta: { ...meta, name } })} />

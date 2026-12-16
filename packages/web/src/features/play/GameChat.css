@@ -53,6 +53,13 @@
 }
 .game-log-edit { display: flex; flex-direction: row; flex: 1; gap: 4px; }
 .game-log-edit input { flex: 1; }
+@media (width > 1280px) {
+  .game-conversation, .game-composer { max-width: 960px; }
+}
+@media (min-width: 1800px) {
+  .game-log { max-height: none; min-height: 0; border-left: 1px solid var(--border); border-bottom: none; }
+  .game-log-list { max-height: none; }
+}
 @media (max-width: 1100px) {
   .game-chat { padding: 0 20px 20px; gap: 12px; }
   .game-log { padding: 16px; }

@@ -4,6 +4,7 @@ import { AudioLines, BookOpen, CalendarDays, ChevronRight, Play, Plus } from "lu
 import { Badge, Button, EmptyState, Row } from "../../ui/Controls.js";
 import { getDocumentType, statusLabel, type Document, type GameSystemSummary } from "@master-ai/shared";
 import { useBookmarks } from "../../hooks/useBookmarks.js";
+import { useMediaQuery } from "../../hooks/useMediaQuery.js";
 import { prepareMentions, matchMentions } from "../../lib/mentions.js";
 import { DocCard, docSnippet, docSummary, typeColor, useCampaign } from "./shared.js";
 import { docText } from "../documents/docText.js";
@@ -122,16 +123,15 @@ export function CampaignHome() {
   const cards = SECTION_ORDER.flatMap((type) => documents.filter((d) => d.type === type));
   const onboard = foundationDoneCount(campaign, documents) < 3 && !sessions.length;
   const createSession = () => createDocument("session");
+  const compact = useMediaQuery("(max-width: 1280px)");
+  const campaignCards = cards.length > 0 ? <section className="ui-stack">
+    <h2>Карточки кампании</h2><Cards documents={cards} />
+  </section> : <EmptyState action={<div className="campaign-buttons">
+    <Link className="ui-button ui-outline" to="workshop">Открыть Мастерскую</Link>
+    <Link className="ui-button ui-link" to="knowledge">База знаний</Link>
+  </div>}>Опишите идею в Мастерской, чтобы создать первые карточки.</EmptyState>;
 
-  return <main className="ui-page campaign-home">
-    <header className="ui-between">
-      <h1 className="page-title">{campaign?.name ?? "…"}</h1>
-      {campaign && <Link className="ui-button campaign-system" to={campaign.systemId
-        ? "/systems?system=" + encodeURIComponent(campaign.systemId) : "manage"}
-        state={{ campaign: { id: campaign.id, name: campaign.name, systemId: campaign.systemId } }}>
-        <BookOpen size={16} />{systemName || (campaign.systemId ? "Правила системы" : "Выбрать систему")}
-      </Link>}
-    </header>
+  const sessionColumn = <div className="campaign-column">
     {!onboard && <section className="ui-panel campaign-next">
       <div className="ui-line"><CalendarDays size={16} />Следующая сессия</div>
       {next ? <>
@@ -165,13 +165,14 @@ export function CampaignHome() {
           <Link to={"sessions/" + previous.id + "/review"} className="ui-button ui-link"><AudioLines size={16} />Разобрать запись</Link>
         </Row></div>
       </section>}
-      {cards.length > 0 ? <section className="ui-stack">
-        <h2>Карточки кампании</h2><Cards documents={cards} />
-      </section> : <EmptyState action={<div className="campaign-buttons">
-        <Link className="ui-button ui-outline" to="workshop">Открыть Мастерскую</Link>
-        <Link className="ui-button ui-link" to="knowledge">База знаний</Link>
-      </div>}>Опишите идею в Мастерской, чтобы создать первые карточки.</EmptyState>}
+      {compact && campaignCards}
       {!!sessions.length && <SessionsBoard campaignId={campaignId} sessions={sessions} documents={documents} onNew={createSession} />}
+    </>}
+  </div>;
+
+  const cardColumn = !onboard && (
+    <div className="campaign-column">
+      {!compact && campaignCards}
       {!!bookmarked.length && <section className="ui-stack">
         <h2>Закладки · {bookmarked.length}</h2>
         <ul className="doc-cards grid">
@@ -189,6 +190,21 @@ export function CampaignHome() {
           <Button key={key} variant="link" onClick={() => createDocument(key)}><Plus size={14} />{getDocumentType(key)?.label}</Button>
         ))}</div>
       </section>
-    </>}
+    </div>
+  );
+
+  return <main className="ui-page campaign-home">
+    <header className="ui-between">
+      <h1 className="page-title">{campaign?.name ?? "…"}</h1>
+      {campaign && <Link className="ui-button campaign-system" to={campaign.systemId
+        ? "/systems?system=" + encodeURIComponent(campaign.systemId) : "manage"}
+        state={{ campaign: { id: campaign.id, name: campaign.name, systemId: campaign.systemId } }}>
+        <BookOpen size={16} />{systemName || (campaign.systemId ? "Правила системы" : "Выбрать систему")}
+      </Link>}
+    </header>
+    <div className="campaign-board">
+      {sessionColumn}
+      {cardColumn}
+    </div>
   </main>;
 }

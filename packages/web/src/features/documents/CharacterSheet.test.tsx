@@ -5,6 +5,7 @@ import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { GameSystemSchema, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { systemsApi } from "../../api/systems.js";
+import { windowWidth } from "../../hooks/media-query.test-utils.js";
 import { ToastProvider } from "../../ui/toast.js";
 import { CharacterSheet } from "./CharacterSheet.js";
 import { DocumentPage } from "./DocumentPage.js";
@@ -54,6 +55,65 @@ beforeEach(() => {
 });
 
 describe("Лист в карточке", () => {
+  it("показывает лист рядом с помощником и сохраняет оба поля при смене ширины", async () => {
+    const resize = windowWidth(1800);
+    page();
+    expect(await screen.findByRole("tabpanel", { name: "Лист" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Помощник" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Помощник" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Все поля листа" }));
+    const story = screen.getByLabelText("История");
+    const input = screen.getByRole("textbox", { name: "Сообщение помощнику" });
+    fireEvent.change(input, { target: { value: "Продолжи" } });
+    resize(1799);
+    expect(input).not.toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Помощник" }));
+    resize(2440);
+    expect(screen.getByLabelText("История")).toBe(story);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Лист");
+    expect(input).toBeVisible();
+    resize(1024);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Помощник");
+    expect(screen.getByRole("textbox", { name: "Сообщение помощнику" })).toBe(input);
+    expect(input).toHaveValue("Продолжи");
+    expect(api.getDocumentConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("дожидается ответа помощника, даже если его колонку свернули во время генерации", async () => {
+    const resize = windowWidth(1920);
+    let finish!: (status: Awaited<ReturnType<typeof api.assistantStatus>>) => void;
+    vi.mocked(api.assistantStatus)
+      .mockResolvedValueOnce({ running: true, partial: "Продолжаю", error: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.mocked(api.getDocumentConversation).mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "reply", role: "assistant", content: "В бухте туман.", createdAt: "x" },
+    ]);
+    page();
+    expect(await screen.findByText("Продолжаю")).toBeVisible();
+    resize(1440);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Лист");
+    finish({ running: false, partial: "", error: null });
+    expect(await screen.findByText("В бухте туман.")).not.toBeVisible();
+    resize(1920);
+    expect(screen.getByText("В бухте туман.")).toBeVisible();
+    expect(api.getDocumentConversation).toHaveBeenCalledTimes(2);
+  });
+
+  it("без листа открывает материалы с их подсказкой и запоминает выбранный инструмент", async () => {
+    const resize = windowWidth(1440);
+    vi.mocked(api.getDocument).mockResolvedValue({ ...doc, type: "npc" });
+    page();
+    fireEvent.click(await screen.findByRole("tab", { name: "Помощник" }));
+    resize(1920);
+    expect(screen.getByRole("tabpanel", { name: "Материалы" })).toBeVisible();
+    expect(screen.getByText(/Вставьте в текст сцену/)).toBeVisible();
+    expect(screen.queryByText(/Помощник дописывает/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Связи" }));
+    resize(1440);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Связи");
+    expect(screen.queryByRole("textbox", { name: "Сообщение помощнику" })).toBeNull();
+  });
+
   it("открывает лист первым и сохраняет оба черновика при переключении с клавиатуры", async () => {
     page();
     const sheet = await screen.findByRole("tab", { name: "Лист", selected: true });

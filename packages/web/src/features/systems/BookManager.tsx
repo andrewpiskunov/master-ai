@@ -105,7 +105,7 @@ export function BookManager({ id, books, toc, refresh }: {
         <h2>Книги правил</h2>
         <Button variant="primary" disabled={busy} onClick={() => setAdding(true)}><Plus size={16} />Добавить книгу</Button>
       </div>
-      {books.length ? <div className="ui-panel">
+      {books.length ? <div className="ui-panel book-list">
         {books.map((book) => <Row key={book.id} className="book-row">
           <div className="ui-col">
             <div className="book-actions">

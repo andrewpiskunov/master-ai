@@ -160,7 +160,7 @@ export function SystemView({ id, play = false, copied, revision, onChange, onEdi
       {onChange && <SystemActions system={details} onChange={onChange} books={tab === "books"} onEdit={() => onEdit?.(details)} onCopy={onCopy} />}
     </div>
     <Tabs label="Разделы системы" options={tabs} value={tab} onChange={setTab} panelId={panelId} />
-    <div role="tabpanel" aria-label={tabs[tab]} id={panelId} className="ui-stack system-tab" tabIndex={0}>
+    <div role="tabpanel" aria-label={tabs[tab]} id={panelId} className={"ui-stack system-tab system-" + tab} tabIndex={0}>
       {tab === "overview" && <>
         <div className="ui-stack">
           <h2>О системе</h2>

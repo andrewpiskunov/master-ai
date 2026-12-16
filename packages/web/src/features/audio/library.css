@@ -1,5 +1,5 @@
-.ui-page.music-page { max-width: 1040px; min-height: calc(100dvh - var(--header-h)); }
-.ui-page.checking-tags { max-width: 864px; }
+.ui-page.music-page { --compact-width: 1040px; min-height: calc(100dvh - var(--header-h)); }
+.ui-page.checking-tags { --compact-width: 864px; }
 .music-title .ui-line, .ui-line.library-search { gap: var(--s3); }
 .music-title .ui-link { padding-inline: var(--s3); }
 .library-search .audio-search { flex: 1; position: relative; }
@@ -64,6 +64,21 @@
 .track-picker .preview-inner { padding: var(--s3) 0 0; }
 .track-picker .preview-volume { width: 72px; }
 
+@media (width > 1280px) {
+  .music-page > .audio-preview .preview-inner { max-width: none; }
+}
+@media (min-width: 1500px) {
+  .music-page > .audio-groups [role=list], .checking-tags > .ui-panel:has(> .review-tags) {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden;
+  }
+  .music-page > .audio-groups .tune-library { border-radius: 0; }
+  .music-page > .audio-groups .tune-library:nth-child(2) { border-top: 0; }
+  .music-page > .audio-groups .tune-library:nth-child(even), .checking-tags .review-actions, .checking-tags .review-tags {
+    border-left: 1px solid var(--border);
+  }
+  .checking-tags [role=list] { grid-row: span 2; align-self: center; }
+  .checking-tags .review-tags { border-top: 0; }
+}
 @media (max-width: 799px) {
   .ui-between.track-heading { gap: var(--s2); }
   .track-heading .ui-segments { order: 1; width: 100%; }

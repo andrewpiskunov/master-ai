@@ -6,6 +6,7 @@ import { PlaySession } from "./PlaySession.js";
 import { streamComplete } from "../../api/stream.js";
 import { api } from "../../api/client.js";
 import { systemsApi } from "../../api/systems.js";
+import { windowWidth } from "../../hooks/media-query.test-utils.js";
 import { GameSystemSchema } from "@master-ai/shared";
 import { ToastProvider } from "../../ui/toast.js";
 
@@ -57,6 +58,24 @@ function renderSession() {
     <Routes><Route path="/campaigns/:campaignId/sessions/:documentId/play" element={<PlaySession />} /></Routes>
   </MemoryRouter></ToastProvider>);
 }
+
+it("переносит журнал после инструментов без сброса чата, журнала и выбранной вкладки", async () => {
+  const resize = windowWidth(1440);
+  renderSession();
+  const journal = await screen.findByRole("heading", { name: "Журнал событий" });
+  const tabs = screen.getByRole("tablist", { name: "Материалы" });
+  const input = screen.getByLabelText("Сообщение ИИ-мастеру");
+  fireEvent.change(input, { target: { value: "План встречи" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Карточки" }));
+  expect(journal.compareDocumentPosition(tabs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  resize(1800);
+  expect(tabs.compareDocumentPosition(journal)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.getByRole("heading", { name: "Журнал событий" })).toBe(journal);
+  resize(1799);
+  expect(journal.compareDocumentPosition(tabs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Карточки");
+  expect(screen.getByLabelText("Сообщение ИИ-мастеру")).toHaveValue("План встречи");
+});
 
 it("показывает лист только мастеру, нумерует копии и записывает выбранную после нажатия", async () => {
   const definition = GameSystemSchema.parse({

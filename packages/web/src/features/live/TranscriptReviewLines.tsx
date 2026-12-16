@@ -140,7 +140,7 @@ export function TranscriptReviewLines(props: Props) {
                     {line.speaker && <small>· {source(line)}</small>}
                     {line.relevant === false ? "Вне игры" : line.missed ? "Не анализировалось" : ""}
                   </div>
-                  {line.text}
+                  <p>{line.text}</p>
                 </div>
                 <Menu label={"Действия с репликой " + label} items={[
                   { label: "Изменить реплику", icon: <Pencil size={16} />, onClick: () => setAction({ kind: "edit", line }) },

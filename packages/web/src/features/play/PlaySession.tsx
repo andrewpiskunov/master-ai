@@ -6,6 +6,7 @@ import { MAX_COMBAT_REPLY, combatRosterPrompt, gameLogText, getDocumentType, par
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
+import { useMediaQuery } from "../../hooks/useMediaQuery.js";
 import { Button, IconButton, Segments, Tabs, Loading, EmptyState } from "../../ui/Controls.js";
 import { Logo } from "../../ui/Logo.js";
 import { Menu } from "../../ui/Popover.js";
@@ -135,15 +136,8 @@ export function PlaySession() {
   const [playerView, setPlayerView] = useState(false);
   const [music, setMusic] = useState<MusicControl | null>(null);
   const [musicEvent, setMusicEvent] = useState<string>();
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia?.("(max-width: 799px)");
-    if (!query) return;
-    const update = () => setNarrow(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
+  const narrow = useMediaQuery("(max-width: 799px)");
+  const wide = useMediaQuery("(min-width: 1800px)");
   const [mobile, setMobile] = useState<"chat" | "journal" | "materials">("chat");
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [showCards, setShowCards] = useState(false);
@@ -533,6 +527,8 @@ export function PlaySession() {
     setTab(next);
   }
   const screenAction = { label: "Экран игроков", icon: <Monitor size={16} />, onClick: playerScreen.open };
+  const journal = !playerView && <GameLogPanel key={doc.id} messages={chat.messages} onJump={jumpToMessage}
+    onToggleImportant={(id) => void chat.toggleImportant(id)} events={liveEvents} onEvents={setLiveEvents} addNote={chat.addNote} />;
   return (
     <div className="play-mode ui-page" data-mobile={mobile}>
       <header className="play-head">
@@ -626,11 +622,7 @@ export function PlaySession() {
         </div>
 
         <aside className="play-side">
-          {!playerView && (
-            <GameLogPanel key={doc.id} messages={chat.messages} onJump={jumpToMessage} onToggleImportant={(id) => void chat.toggleImportant(id)}
-              events={liveEvents} onEvents={setLiveEvents} addNote={chat.addNote} />
-          )}
-
+          {!wide && journal}
           <div className="play-panel">
             {playerView && tab !== "combat"
               ? <Tabs label="Материалы" options={{ ...sharedTabs, rules: "Правила" }} value={tab} onChange={(v) => chooseTab(v)} />
@@ -764,6 +756,7 @@ export function PlaySession() {
               {rulesOpened && <RulesPanel campaign={campaign} />}
             </div>
           </div>
+          {wide && journal}
         </aside>
       </div>
       {conflict && !conflictHidden && !playerView && <Modal role="alertdialog" title="Бой изменился в другом окне"

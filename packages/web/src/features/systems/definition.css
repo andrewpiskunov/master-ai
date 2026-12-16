@@ -1,4 +1,14 @@
-.ui-page.definition-editor { max-width: 920px; padding-bottom: 0; }
+.ui-page.definition-editor { --compact-width: 920px; padding-bottom: 0; }
+@media (width > 1280px) {
+  .definition-body.definition-sections {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; column-gap: var(--s6);
+  }
+  .definition-sections > .system-form { grid-row: span 7; }
+}
+@media (min-width: 1900px) {
+  .definition-sections.definition-body { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .definition-sections > .system-form { grid-row: span 4; }
+}
 .definition-controls { position: sticky; bottom: 0; background: var(--bg); z-index: 2; border-top: 1px solid var(--border); padding-block: var(--s4); }
 .definition-controls .book-actions { margin-left: auto; }
 .definition-body :focus { scroll-margin-block: 72px 136px; }

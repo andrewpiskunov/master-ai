@@ -1,4 +1,17 @@
-.ui-page.manage { max-width: 920px; }
+.manage { --compact-width: 920px; }
+.manage .usage-table :is(td, th):not(:first-child) { white-space: normal; }
+@media (width > 1280px) {
+  .workspace-main:has(> .manage) { container: manage / inline-size; }
+  @container manage (min-width: 1200px) {
+    .ui-page.manage { display: block; columns: 2; column-gap: var(--s6); }
+    .manage > header { column-span: all; margin-bottom: var(--s6); }
+    .manage-section { break-inside: avoid; margin-bottom: var(--s6); }
+    .manage-section .usage-table :is(th, td) { padding-inline: var(--s1); }
+  }
+  @container manage (min-width: 1900px) {
+    .ui-page.manage { column-count: 3; }
+  }
+}
 .manage-section { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s6); }
 .manage-section .ui-row { padding-inline: 0; border-top: 1px solid var(--border); }
 .manage .manage-hint { font-size: var(--small); }
@@ -12,6 +25,7 @@
 .manage .manage-danger h2 { color: var(--error); }
 .manage-export-row { display: flex; gap: var(--s2); flex-wrap: wrap; }
 @media (max-width: 799px) {
+  .manage .usage-table th { font-size: 11px; letter-spacing: normal; }
   .manage-section { padding: var(--s4); }
   .manage-section .ui-segments { width: 100%; }
   .manage-section .ui-segments button { flex: auto; padding-inline: var(--s1); overflow-wrap: normal; }

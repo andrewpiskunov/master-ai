@@ -12,7 +12,7 @@
 .play-head-right { justify-content: flex-end; grid-column: 3; grid-row: 1; }
 .play-head-right > .ui-icon.has-image { color: var(--link); }
 .play-progress { flex-wrap: wrap; padding: 8px 16px; max-height: 22vh; overflow-y: auto; background: var(--surface); }
-.play-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(440px, 37%, 580px); }
+.play-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(440px, 37%, 640px); }
 .play-center, .play-side, .play-panel, .play-viewer { min-height: 0; display: flex; flex-direction: column; }
 .play-side { background: var(--bg-2); border-left: 1px solid var(--border); }
 .play-panel, .play-viewer { flex: 1; }
@@ -52,6 +52,11 @@
 .play-mode > .ui-segments { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .play-section:not(.gm, :hover, :focus-within) .play-eye, .game-log-item:not(:hover, :focus-within) .reveal { opacity: 0; }
+}
+@media (min-width: 1800px) {
+  .play-body:has(.game-log) { grid-template-columns: min(45%, 1024px) minmax(0, 1fr); }
+  .play-side:has(.game-log) { display: grid; grid-template-columns: 1.2fr 1fr; grid-template-rows: minmax(0, 1fr); }
+  .play-scenario .md, .play-viewer-body .md { max-width: 115ch; }
 }
 @media (max-width: 1100px) {
   .play-head { padding-inline: 20px; column-gap: 12px; }
