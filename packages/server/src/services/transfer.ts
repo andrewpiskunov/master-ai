@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
-import { ImageAttachmentSchema, ImageUploadSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES, type Campaign } from "@master-ai/shared";
-import { campaigns, conversations, documentImages, documents, images, links, llmUsage, messages, proposals } from "../db/schema.js";
+import { ImageAttachmentSchema, ImageUploadSchema, LiveEventSchema, UtteranceSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES, type Campaign } from "@master-ai/shared";
+import { campaigns, conversations, documentImages, documents, images, links, liveEvents, llmUsage, messages, proposals, utterances } from "../db/schema.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { validateImage } from "./media.js";
 import { CampaignService } from "./campaigns.js";
@@ -41,6 +41,8 @@ const TransferSchema = z.object({
   proposals: z.array(Row).default([]),
   links: z.array(Row).default([]),
   llmUsage: z.array(Row).default([]),
+  utterances: z.array(UtteranceSchema.refine((u) => Date.parse(u.endedAt) > Date.parse(u.startedAt))).optional(),
+  liveEvents: z.array(LiveEventSchema).optional(),
   images: z.array(ImageUploadSchema.extend({ id: z.string().min(1), createdAt: z.string().optional() })).default([]),
   documentImages: z.array(z.object({ documentId: z.string().min(1), imageId: z.string().min(1) })).default([]),
 });
@@ -55,7 +57,7 @@ export class TransferService {
 
   // Экспорт кампании целиком. Ключ API нейросети НЕ выгружается — секреты не должны
   // утекать в файл; после импорта его нужно ввести заново.
-  export(campaignId: string): CampaignTransfer | undefined {
+  export(campaignId: string, transcript = false): CampaignTransfer | undefined {
     const campaign = this.db.select().from(campaigns).where(eq(campaigns.id, campaignId)).get();
     if (!campaign) return undefined;
     const docs = this.db.select().from(documents).where(eq(documents.campaignId, campaignId)).all();
@@ -72,6 +74,7 @@ export class TransferService {
       ? this.db.select().from(documentImages).where(inArray(documentImages.documentId, docs.map((d) => d.id))).all()
       : [];
     const cover = media.find((image) => image.id === campaign.coverImageId);
+    const sessions = docs.filter((d) => d.type === "session").map((d) => d.id);
 
     const { apiKey: _secret, ...llmSettings } = JSON.parse(campaign.llmSettings) as Record<string, unknown>;
     return {
@@ -98,6 +101,11 @@ export class TransferService {
       llmUsage: usage,
       images: media,
       documentImages: docMedia,
+      ...(transcript ? {
+        utterances: this.db.select().from(utterances).where(inArray(utterances.sessionId, sessions))
+          .orderBy(utterances.startedAt).all().map((row) => UtteranceSchema.parse(row)),
+        liveEvents: this.db.select().from(liveEvents).where(inArray(liveEvents.sessionId, sessions)).orderBy(liveEvents.at).all(),
+      } : {}),
     };
   }
 
@@ -165,6 +173,21 @@ export class TransferService {
         tx.insert(documents).values(row).run();
         const body = proseMirrorToText(JSON.parse(row.contentJson));
         tx.run(sql`INSERT INTO documents_fts (doc_id, campaign_id, type, title, body) VALUES (${row.id}, ${campaignId}, ${row.type}, ${row.title}, ${body})`);
+      }
+
+      const sessions = new Set(data.documents.filter((d) => d.type === "session").map((d) => d.id));
+      function sessionId(id: string) {
+        if (!sessions.has(id)) throw new Error("Не найдена сессия для расшифровки или события");
+        return docId.get(id)!;
+      }
+      for (const u of data.utterances ?? []) {
+        tx.insert(utterances).values({
+          ...u, id: randomUUID(), sessionId: sessionId(u.sessionId),
+          startedAt: new Date(u.startedAt).toISOString(), endedAt: new Date(u.endedAt).toISOString(),
+        }).run();
+      }
+      for (const event of data.liveEvents ?? []) {
+        tx.insert(liveEvents).values({ ...event, id: randomUUID(), sessionId: sessionId(event.sessionId) }).run();
       }
 
       for (const c of data.conversations) {

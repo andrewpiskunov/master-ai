@@ -15,6 +15,7 @@ import { WorkshopImageService } from "./services/workshop-images.js";
 import { AudioService } from "./services/audio.js";
 import { prepareAudioDir } from "./services/audio-files.js";
 import { LiveService } from "./services/live.js";
+import { SpeechStore } from "./services/speech-store.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
 import { providerForCampaign } from "./llm/resolve.js";
@@ -71,6 +72,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     systemsSvc: campaignsSvc.systems,
     audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
     liveSvc: new LiveService(deps.db),
+    speechStore: new SpeechStore(deps.db),
     brainstormSvc,
     linksSvc: new LinkService(deps.db),
     searchSvc: new SearchService(deps.db),

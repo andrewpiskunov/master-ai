@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
   LiveSceneSchema, LiveSettingsSchema,
-  type LiveEvent, type LiveScene, type LiveSettings, type LiveState, type Utterance,
+  type LiveEvent, type LiveScene, type LiveSettings, type LiveState, type Utterance, type UtteranceResult,
 } from "@master-ai/shared";
 import { liveEvents, liveScenes, utterances } from "../db/schema.js";
+import { sameSpeech } from "./speech-filter.js";
 
 // Хранение голосового режима: расшифровка, события и сводка сцены одной сессии.
 // Распознаёт речь services/speech.ts, анализирует services/live-analysis.ts.
@@ -52,6 +53,31 @@ export class LiveService {
   patchUtterance(sessionId: string, id: string, patch: Partial<Pick<Utterance, "speaker" | "relevant" | "text">>): Utterance | undefined {
     return this.db.update(utterances).set(patch)
       .where(and(eq(utterances.id, id), eq(utterances.sessionId, sessionId))).returning().get() as Utterance | undefined;
+  }
+
+  saveSpeech(input: Omit<Utterance, "id" | "speaker" | "relevant">): UtteranceResult {
+    const { sessionId, source, startedAt, endedAt, text } = input;
+    const before = new Date(Date.parse(startedAt) - 1500).toISOString();
+    const after = new Date(Date.parse(endedAt) + 1500).toISOString();
+    return this.db.transaction((tx) => {
+      const nearby = tx.select({ id: utterances.id, text: utterances.text }).from(utterances).where(and(
+        eq(utterances.sessionId, sessionId), eq(utterances.source, source === "gm" ? "table" : "gm"),
+        lte(utterances.startedAt, after), gte(utterances.endedAt, before),
+      )).all();
+      const copies = nearby.filter((row) => sameSpeech(row.text, text)).map((row) => row.id);
+      if (copies.length && source === "table") return { utterance: null, skipped: "echo", replacedIds: [] };
+      if (copies.length) tx.delete(utterances).where(inArray(utterances.id, copies)).run();
+      const utterance = new LiveService(tx).addUtterance(input);
+      return { utterance, skipped: null, replacedIds: copies };
+    });
+  }
+
+  deleteUtterance(sessionId: string, id: string): boolean {
+    return this.db.delete(utterances).where(and(eq(utterances.sessionId, sessionId), eq(utterances.id, id))).run().changes > 0;
+  }
+
+  clearTranscript(sessionId: string): void {
+    this.db.delete(utterances).where(eq(utterances.sessionId, sessionId)).run();
   }
 
   events(sessionId: string): LiveEvent[] {

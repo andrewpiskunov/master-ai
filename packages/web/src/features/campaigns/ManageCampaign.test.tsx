@@ -42,6 +42,18 @@ function renderPage() {
   );
 }
 
+it("добавляет расшифровку только при явном выборе для экспорта в JSON", async () => {
+  renderPage();
+  const link = screen.getByRole("link", { name: "Экспорт в JSON" });
+  const box = screen.getByRole("checkbox", { name: /расшифровку и события/ });
+  expect(box).not.toBeChecked();
+  expect(link).toHaveAttribute("href", "/api/campaigns/c1/export-json");
+  await userEvent.click(box);
+  expect(link).toHaveAttribute("href", "/api/campaigns/c1/export-json?transcript=1");
+  await userEvent.click(box);
+  expect(link).toHaveAttribute("href", "/api/campaigns/c1/export-json");
+});
+
 describe("Выбор системы", () => {
   it("скрывает черновики, подставляет название и оставляет подпись при отключении", async () => {
     const system = { id: "island", name: "Остров", key: "island", builtin: true, edition: "", ruleCount: 0, updatedAt: "" };

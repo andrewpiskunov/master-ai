@@ -74,6 +74,7 @@ export function ManageCampaign() {
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [usage, setUsage] = useState<LlmUsageStats | null>(null);
   const [importing, setImporting] = useState(false);
+  const [transcriptCampaign, setTranscriptCampaign] = useState<string | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
 
   // Импорт кампании из JSON-файла экспорта: создаёт новую кампанию и открывает её.
@@ -461,12 +462,17 @@ export function ManageCampaign() {
           </a>
         </div>
         <p className="muted manage-hint">
-          Полный перенос кампании: JSON-файл со всем содержимым — документы, беседы и игровые чаты,
-          предложения ИИ, связи и статистика расхода. Импорт создаёт новую кампанию из такого файла.
-          Ключ API нейросети в файл не выгружается.
+          В JSON входят документы, беседы, игровые чаты, предложения ИИ, связи и статистика расхода.
+          Импорт создаёт новую кампанию. Ключи API в файл не выгружаются.
         </p>
+        <label className="checkbox">
+          <input type="checkbox" checked={transcriptCampaign === campaignId}
+            onChange={(e) => setTranscriptCampaign(e.target.checked ? campaignId : null)} />
+          Добавить в JSON расшифровку и события голосового режима
+        </label>
+        <p className="muted manage-hint">Если включить, получатели файла смогут прочитать реплики участников всех сессий.</p>
         <div className="manage-export-row">
-          <a href={`/api/campaigns/${campaignId}/export-json`} download className="btn-ghost manage-backup" title="Скачать всё содержимое кампании одним JSON-файлом">
+          <a href={`/api/campaigns/${campaignId}/export-json${transcriptCampaign === campaignId ? "?transcript=1" : ""}`} download className="btn-ghost manage-backup" title="Скачать кампанию одним JSON-файлом">
             <Download size={15} strokeWidth={1.8} /> Экспорт в JSON
           </a>
           <button type="button" className="btn-ghost manage-backup" onClick={() => importFileRef.current?.click()} disabled={importing}>

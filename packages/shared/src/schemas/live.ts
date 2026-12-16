@@ -27,6 +27,8 @@ export const UtteranceResultSchema = z.object({
   utterance: UtteranceSchema.nullable(),
   // noise — тишина или выдумка распознавания, echo — речь мастера в общем микрофоне.
   skipped: z.enum(["noise", "echo"]).nullable(),
+  // Копии с общего микрофона, удалённые после распознавания речи мастера.
+  replacedIds: z.array(z.string()).default([]),
 });
 export type UtteranceResult = z.infer<typeof UtteranceResultSchema>;
 
@@ -40,6 +42,27 @@ export const SpeechSettingsSchema = z.object({
 export type SpeechSettings = z.infer<typeof SpeechSettingsSchema>;
 // Ключ в браузер не возвращается, только признак, что он задан.
 export type SpeechSettingsView = { settings: SpeechSettings | null; hasApiKey: boolean; local: boolean };
+
+export function isLocalSpeechServer(url: URL): boolean {
+  return url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
+}
+
+export function speechServer(baseUrl: string): URL | null {
+  if (!/^https?:\/\//i.test(baseUrl) || /[?#\\\s]/.test(baseUrl)) return null;
+  try {
+    const url = new URL(baseUrl);
+    return url.username || url.password ? null : url;
+  } catch {
+    return null;
+  }
+}
+
+export const SpeechUpdateSchema = z.object({
+  settings: SpeechSettingsSchema.strict().refine(({ baseUrl, path }) =>
+    speechServer(baseUrl) && !path.startsWith("//") && !/[?#\\\s]/.test(path)),
+  apiKey: z.string().trim().min(1).max(4096).regex(/^[!-~]+$/).nullable().optional(),
+}).strict();
+export type SpeechUpdate = z.infer<typeof SpeechUpdateSchema>;
 
 // Настройки живого режима для одной сессии.
 export const LiveSettingsSchema = z.object({

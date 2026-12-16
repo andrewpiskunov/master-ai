@@ -5,6 +5,7 @@ import type { LlmTask } from "../llm/resolve.js";
 import type { BrainstormService } from "../services/brainstorm.js";
 import type { AudioService } from "../services/audio.js";
 import type { LiveService } from "../services/live.js";
+import type { SpeechStore } from "../services/speech-store.js";
 import type { CampaignService } from "../services/campaigns.js";
 import type { GameSystemService } from "../services/game-systems.js";
 import type { ConversationService } from "../services/conversations.js";
@@ -37,6 +38,7 @@ export interface RouteDependencies {
   systemsSvc: GameSystemService;
   audioSvc: AudioService;
   liveSvc: LiveService;
+  speechStore: SpeechStore;
   llmFor: (campaignId?: string | null, task?: LlmTask) => LLMProvider;
   trackUsage: (campaignId: string | null | undefined, feature: string) => {
     onUsage: (usage: LlmUsage) => void;

@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import { createDb } from "../db/client.js";
 import { buildApp } from "../app.js";
 import { FakeProvider } from "../llm/fake.js";
+import { CampaignService } from "./campaigns.js";
+import { DocumentService } from "./documents.js";
+import { LiveService } from "./live.js";
 
 function makeApp() {
   const { db } = createDb(":memory:");
@@ -9,6 +12,45 @@ function makeApp() {
 }
 
 describe("Экспорт/импорт кампании (JSON)", () => {
+  it("переносит всю расшифровку и события только по флажку, не затрагивая другие кампании", async () => {
+    const { db } = createDb(":memory:");
+    const app = buildApp({ db, llm: new FakeProvider([]) });
+    const live = new LiveService(db);
+    const session = (name: string) => new DocumentService(db).create({
+      campaignId: new CampaignService(db).create({ name }).id, type: "session", title: name,
+    });
+    const original = session("Первая");
+    const other = session("Другая");
+    const at = "2026-01-02T03:04:05.000Z";
+    const event = live.addEvent({ sessionId: original.id, at, title: "Тайный ход", important: true });
+    live.addEvent({ sessionId: other.id, at, title: "Чужое событие", important: false });
+    const line = { startedAt: at, endedAt: "2026-01-02T03:04:06.000Z", source: "table" as const };
+    live.addUtterance({ ...line, sessionId: other.id, text: "Чужой текст" });
+    for (let i = 0; i < 201; i++) live.addUtterance({ ...line, sessionId: original.id, text: "Пароль" });
+    const url = "/api/campaigns/" + original.campaignId + "/export-json";
+    const restore = (payload: object) => app.inject({ method: "POST", url: "/api/campaigns/import-json", payload });
+    const plain = (await app.inject(url)).json();
+    expect(plain).not.toHaveProperty("utterances");
+    expect(plain).not.toHaveProperty("liveEvents");
+    expect((await restore(plain)).statusCode).toBe(201);
+    expect((await app.inject(url + "?transcript=yes")).statusCode).toBe(400);
+    const full = (await app.inject(url + "?transcript=1")).json();
+    expect(full.utterances).toHaveLength(201);
+    expect(full.liveEvents).toEqual([event]);
+    expect(JSON.stringify(full)).not.toContain("Чуж");
+    const copy = (await restore(full)).json();
+    const again = (await app.inject("/api/campaigns/" + copy.id + "/export-json?transcript=1")).json();
+    const sessionId = again.documents.find((doc: { type: string }) => doc.type === "session").id;
+    expect(sessionId).not.toBe(original.id);
+    expect(again.liveEvents).toEqual([{ ...event, sessionId, id: expect.not.stringMatching(event.id) }]);
+    expect(again.utterances).toHaveLength(201);
+    expect(again.utterances[0]).toMatchObject({ ...line, text: "Пароль", sessionId });
+    expect(again.utterances[0].id).not.toBe(full.utterances[0].id);
+    full.liveEvents[0].sessionId = other.id;
+    expect((await restore(full)).statusCode).toBe(400);
+    await app.close();
+  });
+
   it("полный цикл: экспорт всего содержимого и импорт как новой кампании с перевязкой id", async () => {
     const app = makeApp();
     const c = (await app.inject({ method: "POST", url: "/api/campaigns", payload: { name: "Корона", system: "D&D 5e", description: "мрачно" } })).json();

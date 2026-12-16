@@ -1,0 +1,8 @@
+.speech-settings { max-width: 36rem; font-size: 0.9rem; }
+.speech-settings fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.speech-settings legend { padding: 0; color: var(--text-strong); font-weight: 600; }
+.speech-settings input { margin-top: 4px; }
+.speech-model { display: grid; grid-template-columns: minmax(0, 3fr) minmax(5rem, 1fr); gap: 12px; }
+.speech-destination { margin-top: 10px; padding: 10px 12px; background: var(--accent-soft); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.speech-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+.speech-settings button:disabled { opacity: 0.55; cursor: not-allowed; }

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { RouteDependencies } from "./dependencies.js";
 
 export function registerTransferRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "sqlite" | "transferSvc">): void {
@@ -15,8 +16,10 @@ export function registerTransferRoutes(app: FastifyInstance, deps: Pick<RouteDep
 
   // Полный экспорт кампании одним JSON-файлом (документы, беседы, предложения, связи, статистика).
   app.get("/api/campaigns/:id/export-json", (req, reply) => {
-    const { id } = req.params as { id: string };
-    const data = transferSvc.export(id);
+    const params = z.object({ id: z.string().min(1).max(100) }).safeParse(req.params);
+    const query = z.object({ transcript: z.enum(["0", "1"]).optional() }).safeParse(req.query);
+    if (!params.success || !query.success) return reply.code(400).send({ error: "Проверьте адрес и параметры экспорта." });
+    const data = transferSvc.export(params.data.id, query.data.transcript === "1");
     if (!data) return reply.code(404).send({ error: "кампания не найдена" });
     const slug = data.campaign.name.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "campaign";
     reply.header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`${slug}.master-ai.json`)}`);
