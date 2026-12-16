@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { systemsApi } from "../../api/systems.js";
 import { BookOpen } from "lucide-react";
 import { useSystems } from "./SystemSelect.js";
 import { SystemView } from "./SystemView.js";
@@ -11,9 +13,18 @@ import "./systems.css";
 export function SystemsPage() {
   const [revision, setRevision] = useState(0);
   const systems = useSystems(revision);
-  const [selected, setSelected] = useState("");
+  const [params] = useSearchParams();
+  const [selected, setSelected] = useState(params.get("system") ?? "");
   const [editing, setEditing] = useState<GameSystemDetails>();
   const [copy, setCopy] = useState("");
+  useEffect(() => {
+    if (!selected || params.get("edit") !== "1" || selected !== params.get("system")) return;
+    let active = true;
+    systemsApi.get(selected).then((details) => {
+      if (active && !details.builtin) setEditing(details);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [params, selected]);
   function changed(id: string) {
     setSelected(id);
     setRevision((value) => value + 1);

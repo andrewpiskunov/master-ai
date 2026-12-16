@@ -1,13 +1,19 @@
 import { useState } from "react";
-import type { GameSystemDetails } from "@master-ai/shared";
+import { SystemTemplateSchema, type GameSystemDetails, type SystemTemplate } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import { Modal } from "../../ui/Modal.js";
+
+const templates: Record<SystemTemplate, string> = {
+  empty: "Пустая", d20: "d20 против сложности", bands: "2d6 с диапазонами",
+  pool: "Пул кубов с успехами", under: "d100 не выше значения", best: "Пул d6, смотрим лучший",
+};
 
 export function SystemActions({ system, onChange, onEdit, onCopy }: {
   system?: GameSystemDetails; onChange: (id: string) => void; onEdit?: () => void; onCopy?: (id: string) => void;
 }) {
   const [dialog, setDialog] = useState<"create" | "delete">();
   const [name, setName] = useState("");
+  const [template, setTemplate] = useState<SystemTemplate>("empty");
   const [edition, setEdition] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,6 +30,7 @@ export function SystemActions({ system, onChange, onEdit, onCopy }: {
   }
   function open(mode: "create" | "delete") {
     setName(system?.definition.meta.name ?? "");
+    setTemplate("empty");
     setEdition(system?.definition.meta.edition ?? "");
     setError("");
     setDialog(mode);
@@ -39,7 +46,7 @@ export function SystemActions({ system, onChange, onEdit, onCopy }: {
         await systemsApi.delete(system.id);
         onChange("");
       } else {
-        const updated = await systemsApi.create(name, edition);
+        const updated = await systemsApi.create(name, edition, template);
         onChange(updated.id);
       }
       setDialog(undefined);
@@ -59,6 +66,9 @@ export function SystemActions({ system, onChange, onEdit, onCopy }: {
       <form className="system-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {dialog === "delete" ? <p>Система «{name}» будет удалена вместе со всеми книгами и черновиками.</p> : <>
           <label>Название системы<input autoFocus required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>Заготовка<select value={template} onChange={(e) => setTemplate(SystemTemplateSchema.parse(e.target.value))}>
+            {SystemTemplateSchema.options.map((key) => <option key={key} value={key}>{templates[key]}</option>)}
+          </select></label>
           <label>Редакция<input maxLength={120} value={edition} onChange={(e) => setEdition(e.target.value)} /></label>
         </>}
         {error && <p role="alert">{error}</p>}

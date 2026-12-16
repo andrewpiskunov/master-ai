@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(systemsApi.list).mockResolvedValue([{ id: "s", key: "s", builtin: true, status: "ready", name: "Остров", edition: "", ruleCount: 0, updatedAt: "" }]);
   vi.mocked(systemsApi.get).mockResolvedValue(system);
+  vi.mocked(systemsApi.reviewBook).mockImplementation(async (_s, _b, data) => ({ revision: data.revision + 1 }));
 });
 
 async function select() {
@@ -61,7 +62,7 @@ it("проверяет черновик по главам, показывает 
   expect(screen.getByText("Фонарь").tagName).toBe("STRONG");
   expect(screen.queryByRole("img")).toBeNull();
   await userEvent.click(screen.getByText("Добавить в систему"));
-  expect(systemsApi.saveBook).toHaveBeenCalledWith("s", "b", "Паруса", expect.arrayContaining(["b", "c"]));
+  expect(systemsApi.saveBook).toHaveBeenCalledWith("s", "b", "Паруса", expect.arrayContaining(["b", "c"]), expect.any(Number));
 });
 
 it("открывает сохранённый черновик и требует подтверждения удаления", async () => {
@@ -115,7 +116,12 @@ it("открывает созданную систему, ограничивае
   render(<RouterProvider router={createMemoryRouter([{ path: "/", element: <SystemsPage /> }])} />);
   await userEvent.click(screen.getByText("Создать систему"));
   await userEvent.type(screen.getByLabelText("Название системы"), "Остров");
+  const template = screen.getByLabelText("Заготовка");
+  expect(within(template).getAllByRole("option")).toHaveLength(6);
+  expect(template).toHaveValue("empty");
+  await userEvent.selectOptions(template, "bands");
   await userEvent.click(screen.getByText("Создать"));
+  expect(systemsApi.create).toHaveBeenCalledWith("Остров", "", "bands");
   await userEvent.click(await screen.findByText("Изменить систему"));
   const input = screen.getByLabelText(/Выжимка для ИИ/);
   expect(input).toHaveAttribute("maxlength", "6000");
@@ -130,4 +136,112 @@ it("открывает созданную систему, ограничивае
   await userEvent.click(await screen.findByText("Удалить систему"));
   await userEvent.click(screen.getByText("Удалить"));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Гроза"));
+});
+
+async function review() {
+  vi.mocked(systemsApi.get).mockResolvedValue({ ...system, books: [draft] });
+  vi.mocked(systemsApi.book).mockResolvedValue(draft);
+  vi.mocked(systemsApi.rule).mockResolvedValue({ ...draft.toc[0], text: "Маяк. Ночь." });
+  await select();
+  await userEvent.click(screen.getByText("Проверьте разделы"));
+  await userEvent.click(await screen.findByRole("button", { name: /Море/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^Туман/ }));
+}
+
+it("сохраняет правки одного раздела с названием книги и выбором при закрытии", async () => {
+  await review();
+  await userEvent.click(screen.getByLabelText("Ветер"));
+  await userEvent.click(await screen.findByText("Править раздел"));
+  expect(screen.getByText("Объединить с предыдущим")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Название книги"), { target: { value: "Легенды" } });
+  fireEvent.change(screen.getByLabelText("Заголовок раздела"), { target: { value: "Путь" } });
+  fireEvent.change(screen.getByLabelText("Текст раздела"), { target: { value: "Маяк зажжён." } });
+  fireEvent.change(screen.getByLabelText("Уровень"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Страница"), { target: { value: "-1" } });
+  expect(screen.getByText("Проверить позже")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Страница"), { target: { value: "23" } });
+  await userEvent.click(screen.getByText("Проверить позже"));
+  expect(systemsApi.reviewBook).toHaveBeenLastCalledWith("s", "b", expect.objectContaining({
+    title: "Легенды", opened: "a", excluded: expect.arrayContaining(["b", "c"]),
+    edit: { id: "a", heading: "Путь", text: "Маяк зажжён.", page: 23, level: 1 },
+  }));
+  expect(systemsApi.saveBook).not.toHaveBeenCalled();
+  vi.mocked(systemsApi.book).mockResolvedValue({ ...draft, title: "Легенды", review: { revision: 1, opened: "a", excluded: ["b", "c"] } });
+  await userEvent.click(await screen.findByText("Проверьте разделы"));
+  expect(await screen.findByText("Восстановлен ваш выбор")).toBeInTheDocument();
+  expect(screen.getByLabelText("Название книги")).toHaveValue("Легенды");
+  expect(screen.getByLabelText("Ветер")).not.toBeChecked();
+  expect(await screen.findByText("Маяк. Ночь.")).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Вернуть рекомендации"));
+  expect(screen.getByLabelText("Ветер")).toBeChecked();
+});
+
+it("проверяет курсор, открывает вторую часть и разрешает объединить с предыдущим", async () => {
+  await review();
+  await userEvent.click(await screen.findByText("Править раздел"));
+  const text = screen.getByLabelText("Текст раздела") as HTMLTextAreaElement;
+  text.setSelectionRange(0, 0);
+  await userEvent.click(screen.getByText("Разделить у курсора"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Поставьте курсор");
+  const second = { ...draft.toc[0], id: "d" };
+  vi.mocked(systemsApi.reviewBook).mockResolvedValueOnce({ revision: 1, book: {
+    ...draft, toc: [draft.toc[0], second, ...draft.toc.slice(1)], review: { revision: 1, opened: "d", excluded: ["c"] },
+  } });
+  vi.mocked(systemsApi.rule).mockResolvedValue({ ...second, text: "Ночь." });
+  text.setSelectionRange(5, 5);
+  await userEvent.click(screen.getByText("Разделить у курсора"));
+  expect(systemsApi.reviewBook).toHaveBeenLastCalledWith("s", "b", expect.objectContaining({ edit: expect.objectContaining({ splitAt: 5 }) }));
+  await userEvent.click(await screen.findByText("Править раздел"));
+  expect(screen.getByLabelText("Текст раздела")).toHaveValue("Ночь.");
+  expect(systemsApi.book).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByText("Объединить с предыдущим"));
+  expect(systemsApi.reviewBook).toHaveBeenLastCalledWith("s", "b", expect.objectContaining({ edit: expect.objectContaining({ id: "d", merge: true }) }));
+});
+
+it("не закрывает черновик при ошибке записи и спрашивает перед сбросом", async () => {
+  await review();
+  vi.mocked(systemsApi.reviewBook).mockRejectedValueOnce(new Error("Проверьте соединение"));
+  await userEvent.click(screen.getByText("Проверить позже"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Проверьте соединение");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    await userEvent.click(screen.getByText("Вернуть исходную разметку"));
+    expect(systemsApi.reviewBook).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByText("Вернуть исходную разметку"));
+    expect(systemsApi.reviewBook).toHaveBeenLastCalledWith("s", "b", expect.objectContaining({ reset: true }));
+  } finally { confirm.mockRestore(); }
+});
+
+it("открывает редактор по ссылке из игры", async () => {
+  vi.mocked(systemsApi.get).mockResolvedValue({ ...system, builtin: false });
+  render(<RouterProvider router={createMemoryRouter([{ path: "/systems", element: <SystemsPage /> }],
+    { initialEntries: ["/systems?system=s&edit=1"] })} />);
+  expect(await screen.findByLabelText("Название системы")).toHaveValue("Остров");
+});
+
+it("открывает сохранённую главу большой книги без загрузки текстов других разделов", async () => {
+  const toc = Array.from({ length: 2100 }, (_, i) => ({ ...base, id: "p" + i, path: ["Море", "Часть " + i] }));
+  const book = { ...draft, toc, ruleCount: toc.length, review: { revision: 2, excluded: [], opened: null, chapter: "p0" } };
+  vi.mocked(systemsApi.get).mockResolvedValue({ ...system, books: [book] });
+  vi.mocked(systemsApi.book).mockResolvedValue(book);
+  vi.mocked(systemsApi.rule).mockResolvedValue({ ...toc[100], text: "Штиль." });
+  await select();
+  await userEvent.click(screen.getByText("Проверьте разделы"));
+  expect(await screen.findByText("1–100 из 2100")).toBeInTheDocument();
+  expect(screen.queryByText("Часть 100")).toBeNull();
+  expect(systemsApi.rule).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByText("Дальше"));
+  await userEvent.click(screen.getByText("Часть 100"));
+  expect(await screen.findByText("Штиль.")).toBeInTheDocument();
+  expect(systemsApi.rule).toHaveBeenCalledTimes(1);
+});
+
+it("отправляет несохранённый текст при закрытии страницы", async () => {
+  await review();
+  await userEvent.click(await screen.findByText("Править раздел"));
+  fireEvent.change(screen.getByLabelText("Текст раздела"), { target: { value: "Перед закрытием" } });
+  fireEvent(window, new Event("pagehide"));
+  await waitFor(() => expect(systemsApi.reviewBook).toHaveBeenLastCalledWith("s", "b", expect.objectContaining({
+    edit: expect.objectContaining({ text: "Перед закрытием" }),
+  })));
 });

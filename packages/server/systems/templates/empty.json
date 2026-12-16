@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "name": "Пустая"
+  },
+  "core": "",
+  "checks": [],
+  "tracks": [
+    {
+      "id": "hp",
+      "name": "Хиты",
+      "kind": "number",
+      "max": null,
+      "direction": "down",
+      "atLimit": ""
+    }
+  ],
+  "sheets": {
+    "pc": [],
+    "npc": []
+  },
+  "turnOrder": {
+    "kind": "initiative",
+    "description": "Ходы в порядке убывания инициативы."
+  }
+}

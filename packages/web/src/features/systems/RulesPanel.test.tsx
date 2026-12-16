@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GameSystemSchema, type Campaign, type RuleHit } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
+import { SystemSelect } from "./SystemSelect.js";
 import { RulesPanel } from "./RulesPanel.js";
 import { SystemsPage } from "./SystemsPage.js";
 
@@ -45,6 +46,7 @@ describe("Правила в игре", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Комплект системы/ }));
     await userEvent.click(screen.getByRole("button", { name: /Бой/ }));
     const button = await screen.findByRole("button", { name: /^Защита стр. 94/ });
+    expect(screen.getByText("Краткие правила").closest("details")).not.toHaveAttribute("open");
     expect(screen.getByText("Авторы правил")).toBeInTheDocument();
     await userEvent.click(button);
     expect(await screen.findByRole("alert")).toHaveTextContent("Откройте раздел ещё раз");
@@ -93,7 +95,7 @@ describe("Правила в игре", () => {
     vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition, toc: [], books: [], builtin: true });
     panel();
     expect(await screen.findByText(/нет разделов правил/)).toBeInTheDocument();
-    expect(screen.getByRole("link")).toHaveAttribute("href", "/systems");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/systems?system=demo");
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
   });
 });
@@ -107,4 +109,37 @@ it("открывает описание системы из списка", async
   expect(screen.getByText("Везение")).toBeInTheDocument();
   expect(screen.getByText("Оглавление")).toBeInTheDocument();
   expect(screen.getByText("Лицензия CC-BY-4.0")).toBeInTheDocument();
+});
+
+it("показывает выжимку, диапазоны, шкалы и порядок ходов без книги", async () => {
+  const bands = GameSystemSchema.parse({ ...definition, checks: [{
+    id: "roll", name: "Прыжок", kind: "bands", dice: "2d6",
+    outcomes: [{ id: "bad", name: "Провал" }, { id: "part", name: "Цена" }, { id: "ok", name: "Успех" }],
+    bands: [{ min: null, max: 6, outcome: "bad" }, { min: 7, max: 9, outcome: "part" }, { min: 10, max: null, outcome: "ok" }],
+  }] });
+  vi.mocked(systemsApi.get).mockResolvedValue({ id: "demo", definition: bands, toc: [], books: [], builtin: false });
+  panel();
+  expect((await screen.findByText("Краткие правила")).closest("details")).toHaveAttribute("open");
+  expect(screen.getByText("Из описания системы")).toBeVisible();
+  expect(screen.getByText("Проверяйте удачу.")).toBeVisible();
+  expect(screen.getByText("Цена").parentElement).toHaveTextContent("7…9 · Цена");
+  expect(screen.getByText("Везение")).toBeVisible();
+  expect(screen.getByText("Действуйте свободно.")).toBeVisible();
+  expect(screen.queryByText(/стр\./)).toBeNull();
+});
+
+it("ведёт из пустой своей системы в редактор в другой вкладке", async () => {
+  vi.mocked(systemsApi.get).mockResolvedValue({
+    id: "demo", definition: { ...definition, core: "", checks: [] }, toc: [], books: [], builtin: false,
+  });
+  panel();
+  const link = await screen.findByRole("link", { name: "Описать вручную" });
+  expect(link).toHaveAttribute("href", "/systems?system=demo&edit=1");
+  expect(link).toHaveAttribute("target", "_blank");
+});
+
+it.each([0, 1, 23])("при выборе системы выводит число разделов %i и поясняет влияние на лист", async (ruleCount) => {
+  vi.mocked(systemsApi.list).mockResolvedValue([{ id: "demo", name: "Остров", key: "demo", builtin: true, edition: "", status: "ready", ruleCount, updatedAt: "" }]);
+  render(<SystemSelect value="demo" onChange={vi.fn()} />);
+  expect(await screen.findByText(/поля листа/)).toHaveTextContent(ruleCount + " раздел");
 });

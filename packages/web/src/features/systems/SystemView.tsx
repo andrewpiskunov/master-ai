@@ -23,15 +23,16 @@ function RuleSearch({ id, query }: { id: string; query: string }) {
   return <RuleList items={hits} />;
 }
 
-function Description({ system }: { system: GameSystem }) {
+function Description({ system, play }: { system: GameSystem; play?: boolean }) {
   return (
     <>
       {system.core && <><h3>Выжимка</h3><Markdown>{system.core}</Markdown></>}
-      {system.turnOrder.description && <><h3>Порядок ходов</h3><p>{system.turnOrder.description}</p></>}
+      <h3>Порядок ходов</h3>
+      <p>{system.turnOrder.description || { initiative: "По инициативе", sides: "По сторонам", free: "Свободный" }[system.turnOrder.kind]}</p>
       {system.checks.length > 0 && <h3>Проверки</h3>}
       {system.checks.map((check) => (
-        <details key={check.id}>
-          <summary>{check.name} · {check.kind === "pool" ? `пул d${check.die}, успех с ${check.successAt}` : check.dice}</summary>
+        <details key={check.id} open={play}>
+          <summary>{check.name} · {check.kind === "pool" ? `пул d${check.die}, успех с ${check.successAt}` : check.kind === "under" ? `${check.dice} не выше значения` : check.dice}</summary>
           <p>{check.when} {check.basis}</p>
           <ul>{check.outcomes.map((o) => (
             <li key={o.id}>
@@ -41,13 +42,13 @@ function Description({ system }: { system: GameSystem }) {
           ))}</ul>
         </details>
       ))}
-      {system.lexicon.length > 0 && <details>
+      {!play && system.lexicon.length > 0 && <details>
         <summary>Словарик поиска · {system.lexicon.length}</summary>
         <ul>{system.lexicon.map(({ term, words }, i) => <li key={i}><strong>{term}</strong> — {words.join(", ")}</li>)}</ul>
       </details>}
       {system.tracks.length > 0 && <h3>Шкалы</h3>}
       {system.tracks.map((t) => (
-        <p key={t.id}><strong>{t.name}</strong> · {t.kind === "number" ? "число" : t.kind === "boxes" ? "клетки" : "часы"} · {t.direction === "down" ? "до нуля" : t.max ? `до ${t.max}` : "до максимума"}<br />{t.atLimit}</p>
+        <p key={t.id}><strong>{t.name}</strong> · {t.kind === "number" ? "число" : t.kind === "boxes" ? "клетки" : "часы"} · {t.direction === "down" ? `от ${t.max ?? "максимума"} до нуля` : t.max ? `до ${t.max}` : "до максимума"}<br />{t.atLimit}</p>
       ))}
     </>
   );
@@ -70,14 +71,23 @@ export function SystemView({ id, play = false, revision, onChange, onEdit, onCop
   const { definition, toc } = details;
   const { name, edition, license, attribution } = definition.meta;
   const q = query.trim();
+  const manual = !details.builtin && !definition.core && !definition.checks.length;
+  const systemUrl = `/systems?system=${encodeURIComponent(id)}`;
   return (
     <section className="system-view">
       <h2>{name} {edition && <small className="muted">{edition}</small>}</h2>
       {onChange && <SystemActions system={details} onChange={onChange} onEdit={() => onEdit?.(details)} onCopy={onCopy} />}
       {onChange && <BookManager id={id} books={details.books} refresh={() => onChange(id)} />}
-      {!play && <Description system={definition} />}
+      {play ? <details className="quick-rules" open={!toc.length}>
+        <summary>Краткие правила</summary>
+        <small className="muted">Из описания системы</small>
+        <Description system={definition} play />
+      </details> : <Description system={definition} />}
+      {manual && (play
+        ? <Link to={systemUrl + "&edit=1"} target="_blank" rel="noopener">Описать вручную</Link>
+        : <button className="btn-ghost" onClick={() => onEdit?.(details)}>Описать вручную</button>)}
       {!toc.length ? <p className="muted">У этой системы нет разделов правил. Добавьте книгу
-        {play && <> на странице <Link to="/systems">«Системы»</Link></>}.</p> : (
+        {play && <> на странице <Link to={systemUrl} target="_blank" rel="noopener">«Системы»</Link></>}.</p> : (
         <>
           {play && <input type="search" aria-label="Поиск по правилам" placeholder="Поиск по правилам" maxLength={500} value={query} onChange={(e) => setQuery(e.target.value)} />}
           {q ? <RuleSearch key={q} id={id} query={q} /> : <><h3>Оглавление</h3><RuleTree items={toc} /></>}

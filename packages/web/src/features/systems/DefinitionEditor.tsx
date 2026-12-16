@@ -124,6 +124,8 @@ export function DefinitionEditor({ system, onClose }: { system: GameSystemDetail
             <TextField label="Название системы" max={120} value={meta.name} change={(name) => setValue({ ...value, meta: { ...meta, name } })} />
             <TextField label="Редакция" max={120} value={meta.edition} change={(edition) => setValue({ ...value, meta: { ...meta, edition } })} />
           </div>
+          <TextField label="Лицензия" max={200} value={meta.license} change={(license) => setValue({ ...value, meta: { ...meta, license } })} />
+          <TextField label="Авторство" max={2000} rows={2} value={meta.attribution} change={(attribution) => setValue({ ...value, meta: { ...meta, attribution } })} />
           <label>Выжимка для ИИ
             <textarea rows={7} maxLength={MAX_SYSTEM_CORE} value={value.core} onChange={(e) => setValue({ ...value, core: e.target.value })} />
             <small className="muted">{value.core.length} / {MAX_SYSTEM_CORE}</small>

@@ -1,14 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { and, count, eq, isNull, or, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
-  combatRules, GameSystemSchema, type BookDetails, type GameSystem, type GameSystemDetails, type GameSystemSummary,
+  GameSystemSchema, type SystemTemplate, type BookReview, type BookDetails, type GameSystem, type GameSystemDetails, type GameSystemSummary,
   type RuleHeading, type RuleHit, type SystemBook, type SystemRule,
 } from "@master-ai/shared";
 import { campaigns, gameSystems, systemBooks, systemRules } from "../db/schema.js";
 import { parseRules, suggestedExclude, type Section } from "./system-rules.js";
+import { checkRevision, readReview, writeReview } from "./book-review.js";
+import { SystemError } from "./system-error.js";
 import { ruleTokens } from "./russian-stemmer.js";
 
 function hash(parts: unknown): string {
@@ -56,6 +60,33 @@ function readDefinition(raw: string): GameSystem {
   return { lexicon: [], ...JSON.parse(raw) };
 }
 
+// Короткий заголовок или название строки может встретиться всего один раз.
+// Поднимаем по одному такому совпадению, остальные места оставляем выдаче bm25.
+function preferLabels(direct: SystemRule[], terms: Set<string>) {
+  function matches(label: string, entry = false) {
+    if (!/\p{L}/u.test(label)) return false;
+    const tokens = ruleTokens(label);
+    if (!tokens.length) return false;
+    if (tokens.every(({ stem }) => terms.has(stem))) return true;
+    if (!entry || terms.size > tokens.length) return false;
+    const words = new Set(tokens.map(({ stem }) => stem));
+    return [...terms].every((term) => words.has(term));
+  }
+  const title = direct.findIndex((r) => matches(r.path.at(-1)!));
+  if (title > 0) direct.unshift(...direct.splice(title, 1));
+  const entry = direct.findIndex((r, i) => {
+    if (title >= 0 && !i) return false;
+    for (const line of r.text.split("\n")) {
+      const list = /^\s*(?:[-*+•●▪]|\d+[.)])\s+(.+)/.exec(line);
+      if (list && matches(list[1].split(/[:.–—]|\s-\s/, 1)[0], true)) return true;
+      if (line.includes("|") && line.split("|").some((cell) => matches(cell, true))) return true;
+    }
+    return false;
+  });
+  if (entry > 1) direct.splice(1, 0, ...direct.splice(entry, 1));
+  return { direct, named: title >= 0 ? direct[0] : undefined };
+}
+
 function snippet(body: string, terms: Set<string>): string {
   const hit = ruleTokens(body).find(({ stem }) => terms.has(stem));
   const start = Math.max(0, (hit?.index ?? 0) - 70);
@@ -66,9 +97,7 @@ function toRule(row: Omit<SystemRule, "path"> & { path: string }): SystemRule {
   return { ...row, path: JSON.parse(row.path) };
 }
 
-export class SystemError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
-}
+export { SystemError };
 
 const heading = {
   id: systemRules.id, systemId: systemRules.systemId, path: systemRules.path, page: systemRules.page,
@@ -83,7 +112,7 @@ export class GameSystemService {
   syncBuiltin(dir: string): void {
     let keys: string[];
     try {
-      keys = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+      keys = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== "templates").map((entry) => entry.name);
     } catch (error) {
       console.error("Не удалось открыть папку игровых систем. Проверьте путь и права доступа.", dir, error);
       return;
@@ -135,10 +164,11 @@ export class GameSystemService {
     });
   }
 
-  create(meta: { name: string; edition: string }): GameSystemDetails {
+  create(meta: { name: string; edition: string }, template: SystemTemplate = "empty"): GameSystemDetails {
     const id = randomUUID();
-    // Пока мастер не описал систему, в бою остаются привычные хиты и инициатива.
-    const definition = GameSystemSchema.parse({ meta, core: "", ...combatRules() });
+    const source = fileURLToPath(new URL(`../../systems/templates/${template}.json`, import.meta.url));
+    const definition = GameSystemSchema.parse(JSON.parse(readSource(source)));
+    Object.assign(definition.meta, meta);
     const now = new Date().toISOString();
     this.db.insert(gameSystems).values({ id, definition: JSON.stringify(definition), createdAt: now, updatedAt: now }).run();
     return this.get(id)!;
@@ -231,27 +261,80 @@ export class GameSystemService {
     const toc = this.toc(systemId, id);
     if (book.status === "draft") {
       for (const rule of toc) rule.suggestedExclude = suggestedExclude(rule.path);
+      return { ...book, ruleCount: toc.length, toc, review: readReview(this.db, id) };
     }
     return { ...book, ruleCount: toc.length, toc };
   }
 
-  saveBook(systemId: string, id: string, title: string, excluded: string[]): BookDetails {
-    const book = this.findBook(systemId, id);
-    if (book.status === "ready" && excluded.length) throw new SystemError(400, "Готовую книгу можно только переименовать.");
-    this.db.transaction((tx) => {
-      if (book.status === "draft") {
-        // Один параметр даже для нескольких тысяч исключённых разделов.
-        const removed = tx.run(sql`DELETE FROM system_rules WHERE book_id = ${id}
-          AND id IN (SELECT value FROM json_each(${JSON.stringify(excluded)}))`);
-        if (removed.changes !== excluded.length) throw new SystemError(400, "Проверьте список исключённых разделов.");
-        const rules = tx.select().from(systemRules).where(eq(systemRules.bookId, id)).all();
-        if (!rules.length) throw new SystemError(400, "Оставьте хотя бы один раздел.");
-        for (const rule of rules) {
-          const path: string[] = JSON.parse(rule.path);
-          tx.run(sql`INSERT INTO system_rules_fts (rule_id, system_id, path, body)
-            VALUES (${rule.id}, ${systemId}, ${indexText(path.join(" "))}, ${indexText(rule.text)})`);
+  reviewBook(systemId: string, id: string, input: BookReview) {
+    if (this.findBook(systemId, id).status !== "draft") throw new SystemError(409, "Книга уже добавлена. Обновите список.");
+    const result = writeReview(this.db, id, input);
+    if (input.reset || input.edit?.merge || input.edit?.splitAt) {
+      return { ...result, book: this.book(systemId, id) };
+    }
+    return result;
+  }
+
+  private async prepareIndex(id: string, excluded: Set<string>) {
+    const rows: { id: string; path: string; body: string }[] = [];
+    let position = -1;
+    let start = performance.now();
+    for (;;) {
+      const batch = this.db.select().from(systemRules).where(and(eq(systemRules.bookId, id),
+        sql`${systemRules.position} > ${position}`)).orderBy(systemRules.position).limit(64).all();
+      if (!batch.length) return rows;
+      for (const rule of batch) {
+        position = rule.position;
+        if (performance.now() - start >= 8) {
+          await setImmediate();
+          start = performance.now();
         }
+        if (excluded.has(rule.id)) continue;
+        const path: string[] = JSON.parse(rule.path);
+        const parts = [];
+        // Таблицы и списки могут быть значительно длиннее обычного раздела.
+        for (let from = 0; from < rule.text.length;) {
+          let end = Math.min(from + 16_000, rule.text.length);
+          while (end < rule.text.length && !/\s/.test(rule.text[end])) end++;
+          parts.push(indexText(rule.text.slice(from, end)));
+          from = end;
+          if (from < rule.text.length && performance.now() - start >= 8) {
+            await setImmediate();
+            start = performance.now();
+          }
+        }
+        rows.push({ id: rule.id, path: indexText(path.join(" ")), body: parts.join(" ") });
       }
+    }
+  }
+
+  async saveBook(systemId: string, id: string, title: string, excluded?: string[], revision?: number): Promise<BookDetails> {
+    const book = this.findBook(systemId, id);
+    if (book.status === "ready") {
+      if (revision !== undefined) throw new SystemError(409, "Книга уже добавлена. Обновите список.");
+      if (excluded?.length) throw new SystemError(400, "Готовую книгу можно только переименовать.");
+      this.db.update(systemBooks).set({ title }).where(eq(systemBooks.id, id)).run();
+      return this.book(systemId, id);
+    }
+
+    const review = readReview(this.db, id);
+    const expected = review?.revision ?? 0;
+    const omitted = excluded ?? review?.excluded ?? [];
+    checkRevision(expected, revision ?? expected);
+    const rows = await this.prepareIndex(id, new Set(omitted));
+    this.db.transaction((tx) => {
+      // Пока готовился индекс, другой запрос мог изменить или удалить черновик.
+      if (this.findBook(systemId, id).status !== "draft") throw new SystemError(409, "Книга уже добавлена. Обновите список.");
+      checkRevision(readReview(tx, id)?.revision ?? 0, expected);
+      const removed = tx.run(sql`DELETE FROM system_rules WHERE book_id = ${id}
+        AND id IN (SELECT value FROM json_each(${JSON.stringify(omitted)}))`);
+      if (removed.changes !== omitted.length) throw new SystemError(400, "Проверьте список исключённых разделов.");
+      if (!rows.length) throw new SystemError(400, "Оставьте хотя бы один раздел.");
+      for (const row of rows) {
+        tx.run(sql`INSERT INTO system_rules_fts (rule_id, system_id, path, body)
+          VALUES (${row.id}, ${systemId}, ${row.path}, ${row.body})`);
+      }
+      tx.run(sql`DELETE FROM book_reviews WHERE book_id = ${id}`);
       tx.update(systemBooks).set({ title, status: "ready" }).where(eq(systemBooks.id, id)).run();
     });
     return this.book(systemId, id);
@@ -303,11 +386,18 @@ export class GameSystemService {
     return row && toRule(row);
   }
 
+  citation(systemId: string, prefix: string) {
+    const rows = this.db.select({ ...heading, text: systemRules.text }).from(systemRules)
+      .leftJoin(systemBooks, eq(systemRules.bookId, systemBooks.id))
+      .where(and(eq(systemRules.systemId, systemId), sql`${systemRules.id} GLOB ${prefix + "*"}`, visible)).limit(2).all();
+    return rows.length === 1 ? toRule(rows[0]) : undefined;
+  }
+
   search(systemId: string, query: string, limit = 20): SystemRule[] {
     const terms = new Set(ruleTokens(query).map(({ stem }) => stem));
     if (!terms.size) return [];
     const extra = synonyms(this.ready(systemId)?.lexicon ?? [], terms);
-    const candidateLimit = extra.length ? Math.max(limit, 20) : limit;
+    const candidateLimit = Math.max(limit, 32);
     const find = (phrases: string[], boost: boolean) => {
       const match = phrases.map((term) => `"${term}"`).join(" OR ");
       const priority = boost ? sql`(SELECT max(CASE
@@ -321,14 +411,10 @@ export class GameSystemService {
         ORDER BY ${priority} bm25(system_rules_fts, 0, 0, 8, 1), r.position LIMIT ${candidateLimit}`) as Parameters<typeof toRule>[0][];
       return rows.map(toRule);
     };
-    const direct = find([...terms].slice(0, 64), false);
-    if (!extra.length) return direct;
+    const { direct, named } = preferLabels(find([...terms].slice(0, 64), false), terms);
+    if (!extra.length) return direct.slice(0, limit);
     const expanded = find(extra, true);
     // Сначала явно названный заголовок, затем термины в заголовках (сам раздел выше подразделов), дальше чередуем две выдачи bm25.
-    const named = direct.find((r) => {
-      const title = ruleTokens(r.path.at(-1)!);
-      return title.length && title.every(({ stem }) => terms.has(stem));
-    });
     const ordered = new Map<string, SystemRule>();
     if (named) ordered.set(named.id, named);
     for (const rule of expanded) {

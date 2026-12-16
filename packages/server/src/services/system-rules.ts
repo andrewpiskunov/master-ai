@@ -6,12 +6,19 @@ const listItem = /^\s*(?:[-*+]|\d+[.)])\s+/;
 // Пустая строка внутри списка с разреженными пунктами не завершает список.
 // Цельные блоки, включая длинные таблицы, могут превышать мягкий предел.
 export function splitSection(text: string): string[] {
-  if (text.length <= 3000) return [text];
-  const blocks: string[] = [];
+  return sectionParts(text).map((part) => part.text);
+}
+
+export function sectionParts(text: string) {
+  if (text.length <= 3000) return [{ text, offset: 0 }];
+  const blocks: { text: string; offset: number }[] = [];
   let inList = false;
+  let cursor = 0;
   for (const paragraph of text.split(/\n[ \t]*\n+/)) {
+    const offset = text.indexOf(paragraph, cursor);
+    cursor = offset + paragraph.length;
     if (inList && (listItem.test(paragraph) || /^\s/.test(paragraph))) {
-      blocks[blocks.length - 1] += "\n\n" + paragraph;
+      blocks[blocks.length - 1].text += "\n\n" + paragraph;
     } else if (paragraph.length > 3000 && !listItem.test(paragraph) && !/^\s*\||\|[^\n]*\n\s*:?-{3}| \| /m.test(paragraph)) {
       inList = false;
       let start = 0;
@@ -19,29 +26,31 @@ export function splitSection(text: string): string[] {
         const part = paragraph.slice(start, start + 2500);
         const space = Math.max(part.lastIndexOf(" "), part.lastIndexOf("\n"));
         const end = start + (space >= 1000 ? space : part.length);
-        blocks.push(paragraph.slice(start, end));
+        blocks.push({ text: paragraph.slice(start, end), offset: offset + start });
         start = end + Number(space >= 1000);
       }
-      blocks.push(paragraph.slice(start));
+      blocks.push({ text: paragraph.slice(start), offset: offset + start });
     } else {
-      blocks.push(paragraph);
+      blocks.push({ text: paragraph, offset });
       inList = listItem.test(paragraph);
     }
   }
-  const chunks: string[] = [];
+  const chunks: typeof blocks = [];
+  let offset = 0;
   let current = "";
   let remaining = text.length;
-  for (const block of blocks) {
+  for (const { text: block, offset: start } of blocks) {
     const next = current ? current + "\n\n" + block : block;
     if (current && (next.length > 3000 || (current.length >= 1800 && remaining >= 1000))) {
-      chunks.push(current);
+      chunks.push({ text: current, offset });
+      offset = start;
       current = block;
     } else {
       current = next;
     }
     remaining -= block.length + 2;
   }
-  if (current) chunks.push(current);
+  if (current) chunks.push({ text: current, offset });
   return chunks;
 }
 

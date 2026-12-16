@@ -163,5 +163,30 @@ export type SystemBook = {
   createdAt: string;
   ruleCount: number;
 };
-export type BookDetails = SystemBook & { toc: RuleHeading[] };
+export const SystemTemplateSchema = z.enum(["empty", "d20", "bands", "pool", "under", "best"]);
+export type SystemTemplate = z.infer<typeof SystemTemplateSchema>;
+
+const ruleId = z.string().min(1).max(100);
+export const BookReviewSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  title: z.string().trim().min(1).max(300),
+  excluded: z.array(ruleId),
+  opened: ruleId.nullable(),
+  chapter: ruleId.nullable().optional(),
+  edit: z.object({
+    id: ruleId,
+    heading: z.string().trim().min(1).max(500),
+    level: z.number().int().min(1).max(100),
+    page: z.number().int().positive().safe().nullable(),
+    text: z.string().min(1).max(2_000_000).refine((text) => !!text.trim()),
+    splitAt: z.number().int().positive().optional(),
+    merge: z.boolean().optional(),
+  }).strict().optional(),
+  reset: z.boolean().optional(),
+}).strict();
+export type BookReview = z.infer<typeof BookReviewSchema>;
+export type BookDetails = SystemBook & {
+  toc: RuleHeading[];
+  review?: Pick<BookReview, "revision" | "excluded" | "opened" | "chapter">;
+};
 export type GameSystemDetails = { id: string; builtin: boolean; definition: GameSystem; toc: RuleHeading[]; books: SystemBook[] };

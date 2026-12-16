@@ -220,10 +220,41 @@ describe("Книги мастера", () => {
     expect(result.json()).toMatchObject({ ruleCount: 1, toc: [{ id: draft.toc[0].id }] });
   });
 
-  it("ставит в начало выдачи характеристики существа с запрошенным именем", () => {
+  it("отличает короткое точное название от упоминаний в главе и в пути подразделов", async () => {
+    const sections = Array.from({ length: 10 }, (_, i) => ({
+      path: ["Манёвры", "Разворот", "Вариант " + i], page: i + 1,
+      text: "Разворот против ветра меняет скорость корабля. ".repeat(45),
+    }));
+    const target = { path: ["Манёвры", "Разворот"], page: 25, text: "Потратьте одно действие." };
+    const draft = svc.addDraft("island", info, [...sections, target]);
+    await svc.saveBook("island", draft.id, info.title, []);
+    expect(svc.search("island", "Скорость корабля после разворота", 1)[0].path).toEqual(target.path);
+    expect(svc.search("island", "разворот вариант 3", 1)[0].path.at(-1)).toBe("Вариант 3");
+  });
+
+  it.each([
+    ["таблице", "| Вещество | Цена |\n| --- | --- |\n| Янтарь | 15 |"],
+    ["списке", "- **Янтарь** — 15 монет."],
+    ["ячейке таблицы", "| Поселение | Товары |\n| --- | --- |\n| Порт | Соль, янтарь и перец |"],
+    ["тексте пункта", "1. В порту купите янтарь для обмена."],
+  ])("поднимает точное совпадение в %s и сохраняет находки в тексте", async (_, entry) => {
+    const chapters = Array.from({ length: 12 }, (_, i) => ({
+      path: ["Путевые заметки", "Город " + i], page: i + 1, text: "На рынке видели янтарь.",
+    }));
+    const catalog = { path: ["Торговля", "Прейскурант"], page: 20,
+      text: "Товар зависит от сезона. ".repeat(80) + "\n\n" + entry };
+    const draft = svc.addDraft("island", info, [...chapters, catalog]);
+    await svc.saveBook("island", draft.id, info.title, []);
+    const found = svc.search("island", "янтарь", 5);
+    expect(found.map((r) => r.page)).toContain(20);
+    expect(found).toHaveLength(5);
+    expect(svc.search("island", "рынке", 1)[0]?.path[0]).toBe("Путевые заметки");
+  });
+
+  it("ставит в начало выдачи характеристики существа с запрошенным именем", async () => {
     const draft = svc.addDraft("island", info, ["Мотылёк", "Шелест", "Зимник", "Облачник", "Крапинка", "Серпик"].map((name) =>
       ({ path: ["Обитатели сада", name], page: 25, text: "Класс доспеха 12. Слышит шаги в траве. Действия. Зов." })));
-    svc.saveBook("island", draft.id, "Сад", []);
+    await svc.saveBook("island", draft.id, "Сад", []);
     expect(svc.search("island", "класс доспеха Серпика")[0].path.at(-1)).toBe("Серпик");
   });
 
@@ -239,7 +270,7 @@ describe("Книги мастера", () => {
     expect((await put(path, { ...changes, core: "я".repeat(6001) })).statusCode).toBe(400);
     expect((await put(path, changes)).json().definition).toMatchObject({ core: changes.core, meta: { edition: "2" } });
     const draft = svc.addDraft(created.id, info, [secret]);
-    svc.saveBook(created.id, draft.id, info.title, []);
+    await svc.saveBook(created.id, draft.id, info.title, []);
     svc.addDraft(created.id, info, [secret]);
     const campaigns = new CampaignService(database.db);
     const selected = ["Облака", "Порт"].map((name) => campaigns.create({ name, systemId: created.id }));
@@ -262,13 +293,13 @@ describe("Описание мастера", () => {
   const info = { title: "Тайный том", fileName: "секрет.md", format: "md" as const, pageCount: null };
   const secret = { path: ["Скрытый путь"], page: 17, text: "Синяя птица." };
 
-  it("дополняет вопрос только по всем основам фразы и сохраняет прямой запрос", () => {
+  it("дополняет вопрос только по всем основам фразы и сохраняет прямой запрос", async () => {
     const { id, definition } = svc.create({ name: "Путь", edition: "" });
     const sections = Array.from({ length: 10 }, (_, i) =>
       ({ ...secret, path: ["Совет " + i], text: "Руку крепко держу, держу чужую руку." }));
     const book = svc.addDraft(id, info, [...sections, { ...secret, path: ["Захват", "Примеры"], text: "Захват захват" },
       ...["Захват", "Помощь"].map((title) => ({ ...secret, path: [title] }))]);
-    svc.saveBook(id, book.id, info.title, []);
+    await svc.saveBook(id, book.id, info.title, []);
     const legacy = { ...definition, lexicon: undefined };
     database.sqlite.prepare("update game_systems set definition = ? where id = ?").run(JSON.stringify(legacy), id);
     expect(svc.get(id)?.definition.lexicon).toEqual([]);
@@ -282,14 +313,39 @@ describe("Описание мастера", () => {
     expect(svc.search(id, "помочь при захвате", 1)[0].path).toEqual(["Захват"]);
   });
 
-  it("находит бытовые названия и варианты перевода в словарике D&D", () => {
+  it("находит бытовые названия и варианты перевода в словарике D&D", async () => {
     svc.syncBuiltin(fileURLToPath(new URL("../../systems", import.meta.url)));
     const cases = [["Врасплох", "Внезапно напали"], ["Толкание существа", "Подставил подножку"],
       ["Захват", "Вцепился в плащ"], ["Падение", "Рухнул с крыши"], ["Скрытность", "Хочу спрятаться"]];
     const book = svc.addDraft("dnd5e", info, cases.map(([title]) => ({ ...secret, path: [title] })));
-    svc.saveBook("dnd5e", book.id, info.title, []);
+    await svc.saveBook("dnd5e", book.id, info.title, []);
     for (const [title, query] of cases) expect(svc.search("dnd5e", query)[0]?.path).toEqual([title]);
     expect(svc.search("dnd5e", "урон за ход и бросок")).toEqual([]);
+  });
+
+  it("создаёт системы по проверенным заготовкам и не добавляет сами заготовки в комплект", async () => {
+    svc.syncBuiltin(fileURLToPath(new URL("../../systems", import.meta.url)));
+    expect(svc.list().filter((s) => s.builtin).map((s) => s.id).sort()).toEqual(["dnd5e", "island", "universal"]);
+    const create = (template: string) => app.inject({ method: "POST", url: "/api/systems",
+      payload: { name: "Остров", edition: "Вторая", template } });
+    expect((await create("../dnd5e/system")).statusCode).toBe(400);
+    const minimal = await app.inject({ method: "POST", url: "/api/systems", payload: { name: "Остров" } });
+    expect(minimal.json().definition.meta).toMatchObject({ edition: "", attribution: "", license: "" });
+    expect((await create("empty")).json().definition).toMatchObject({ core: "", checks: [], tracks: [{ id: "hp" }] });
+    for (const [template, check] of Object.entries({
+      d20: { kind: "modifier", dice: "1d20" }, bands: { kind: "bands", dice: "2d6" },
+      pool: { kind: "pool", die: 10, successAt: 7 }, under: { kind: "under", dice: "1d100" },
+      best: { kind: "bands", dice: "1d6", basis: expect.stringContaining("лучший") },
+    })) {
+      const result = await create(template);
+      expect(result.statusCode).toBe(201);
+      const system = svc.ready(result.json().id)!;
+      expect(system).toMatchObject({ meta: { name: "Остров", edition: "Вторая", license: "", attribution: "" },
+        checks: [check], tracks: [{ id: "hp" }] });
+      expect(system.core).not.toBe("");
+      expect(system.turnOrder.description).not.toBe("");
+      for (const sheet of Object.values(system.sheets)) expect(sheet[0].fields.some((f) => f.id === "hp")).toBe(true);
+    }
   });
 
   it("сохраняет полное описание и объясняет, где исправить ошибку", async () => {
@@ -308,7 +364,7 @@ describe("Описание мастера", () => {
     svc.syncBuiltin(fileURLToPath(new URL("../../systems", import.meta.url)));
     const original = svc.ready("dnd5e")!;
     const book = svc.addDraft("dnd5e", info, [secret]);
-    svc.saveBook("dnd5e", book.id, info.title, []);
+    await svc.saveBook("dnd5e", book.id, info.title, []);
     svc.addDraft("dnd5e", info, [secret]);
     const campaigns = new CampaignService(database.db);
     const campaign = campaigns.create({ name: "Восток", systemId: "dnd5e" });
@@ -326,10 +382,10 @@ describe("Описание мастера", () => {
     expect(svc.search(svc.copy("island").id, "захват")).toHaveLength(2);
   });
 
-  it("переносит описание без книг, повторно использует местную систему и читает старый и повреждённый экспорт", () => {
+  it("переносит описание без книг, повторно использует местную систему и читает старый и повреждённый экспорт", async () => {
     const { id, definition } = svc.create({ name: "Путь", edition: "2" });
     const book = svc.addDraft(id, info, [secret]);
-    svc.saveBook(id, book.id, info.title, []);
+    await svc.saveBook(id, book.id, info.title, []);
     const campaign = new CampaignService(database.db).create({ name: "Восток", systemId: id });
     const data = new TransferService(database.db).export(campaign.id)!;
     expect(data.systemDefinition).toEqual(definition);
@@ -414,7 +470,7 @@ describe("Контекст системы", () => {
     for (const prompt of prompts) expect(prompt).toContain("ВЫЖИМКА");
     for (const prompt of [prompts[0], prompts[4]]) expect(prompt).not.toMatch(/ОБРАЗЕЦ|Уцелел|Хватай/);
     for (const prompt of prompts.slice(1, 4)) {
-      expect(prompt).toContain("Бой → Захват, стр. 94");
+      expect(prompt).toContain(`[Бой → Захват, стр. 94](#rule-${svc.get("island")!.toc[0].id.slice(0, 12)})`);
       expect(prompt).toContain("Уцелел");
       expect(prompt).toContain("ОБРАЗЕЦ");
       expect(prompt).toContain("Домашние правила из брифа важнее");

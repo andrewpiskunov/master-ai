@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { GameSystemSchema, MAX_SYSTEM_CORE, systemIssue } from "@master-ai/shared";
+import { BookReviewSchema, SystemTemplateSchema, GameSystemSchema, MAX_SYSTEM_CORE, systemIssue } from "@master-ai/shared";
 import { SystemError } from "../services/game-systems.js";
 import { selectDraftSections } from "../services/system-draft.js";
 import { parseUpload } from "../services/book-upload.js";
@@ -11,10 +11,12 @@ const id = z.string().min(1).max(100);
 const params = z.object({ id });
 const query = z.object({ q: z.string().trim().min(1).max(500) });
 const meta = z.object({ name: z.string().trim().min(1).max(120), edition: z.string().trim().max(120) }).strict();
+const create = meta.extend({ edition: meta.shape.edition.default(""), template: SystemTemplateSchema.default("empty") });
+const citation = z.object({ campaignId: id, prefix: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{3}|[0-9a-f]{4})$/) });
 const edit = meta.extend({ core: z.string().max(MAX_SYSTEM_CORE) });
 const bookParams = params.extend({ bookId: id });
 const upload = z.object({ name: z.string().trim().min(1).max(500).regex(/^[^\0\r\n]+$/) }).strict();
-const save = z.object({ title: z.string().trim().min(1).max(300), excluded: z.array(id).default([]) }).strict();
+const save = z.object({ title: z.string().trim().min(1).max(300), excluded: z.array(id).optional(), revision: z.number().int().nonnegative().optional() }).strict();
 
 const draftRequest = z.object({ campaignId: id.optional() }).strict();
 
@@ -36,7 +38,17 @@ export function registerSystemRoutes(app: FastifyInstance, deps: Dependencies): 
       return reply.code(500).send({ error: "Не удалось сохранить данные. Проверьте свободное место и повторите попытку." });
     });
 
-    api.post("/api/systems", (req, reply) => reply.code(201).send(systemsSvc.create(meta.parse(req.body))));
+    api.post("/api/systems", (req, reply) => {
+      const { template, ...meta } = create.parse(req.body);
+      return reply.code(201).send(systemsSvc.create(meta, template));
+    });
+    api.get("/api/campaigns/:campaignId/rules/:prefix", (req) => {
+      const { campaignId, prefix } = citation.parse(req.params);
+      const systemId = deps.campaignsSvc.get(campaignId)?.systemId;
+      const rule = systemId && systemsSvc.citation(systemId, prefix);
+      if (!rule) throw new SystemError(404, "Раздел недоступен. Проверьте систему кампании и книгу.");
+      return rule;
+    });
     api.put("/api/systems/:id", { bodyLimit: 32 * 1024 * 1024 }, (req) => {
       const { id } = params.parse(req.params);
       const legacy = edit.safeParse(req.body);
@@ -76,10 +88,16 @@ export function registerSystemRoutes(app: FastifyInstance, deps: Dependencies): 
       const { id, bookId } = bookParams.parse(req.params);
       return systemsSvc.book(id, bookId);
     });
+    api.patch(books + "/:bookId", { bodyLimit: 16 * 1024 * 1024 }, (req) => {
+      const { id, bookId } = bookParams.parse(req.params);
+      const result = BookReviewSchema.safeParse(req.body);
+      if (!result.success) throw new SystemError(400, "Проверьте название, заголовок, уровень, номер страницы и текст раздела.");
+      return systemsSvc.reviewBook(id, bookId, result.data);
+    });
     api.put(books + "/:bookId", { bodyLimit: 8 * 1024 * 1024 }, (req) => {
       const { id, bookId } = bookParams.parse(req.params);
-      const { title, excluded } = save.parse(req.body);
-      return systemsSvc.saveBook(id, bookId, title, excluded);
+      const { title, excluded, revision } = save.parse(req.body);
+      return systemsSvc.saveBook(id, bookId, title, excluded, revision);
     });
     api.delete(books + "/:bookId", (req) => {
       const { id, bookId } = bookParams.parse(req.params);
