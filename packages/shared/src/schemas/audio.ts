@@ -32,11 +32,37 @@ export const AudioTagsSchema = z.object({
 });
 export type AudioTags = z.infer<typeof AudioTagsSchema>;
 
+export const AudioKindSchema = z.enum(["music", "ambient", "effect"]);
+export const YouTubeIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
+const sourceUrl = z.string().url().regex(/^https?:\/\//i);
+
+export const AudioKitFileSchema = z.string().max(200)
+  .regex(/^[\p{L}\p{N}_-][\p{L}\p{N} ._()-]*\.(mp3|m4a|aac|ogg|opus|flac|wav)$/iu)
+  .refine((file) => !/^(con|prn|aux|nul|com\d|lpt\d) *\./i.test(file));
+export const AudioKitEntrySchema = z.object({
+  id: z.string().uuid(),
+  file: AudioKitFileSchema,
+  kind: AudioKindSchema,
+  title: z.string().trim().min(1).max(300),
+  artist: z.string().trim().max(300).nullable(),
+  license: z.enum(["CC0-1.0", "CC-BY-3.0", "CC-BY-4.0"]),
+  sourceUrl,
+  sha256: z.string().regex(/^[a-f0-9]{64}$/i),
+  size: z.number().int().positive().safe(),
+  mimeType: z.enum(["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/flac", "audio/wav"]),
+  durationMs: z.number().int().positive().safe(),
+  tags: AudioTagsSchema.strict(),
+}).strict().refine((entry) => entry.license === "CC0-1.0" || !!entry.artist, "Укажите автора для CC-BY.");
+export type AudioKitEntry = z.infer<typeof AudioKitEntrySchema>;
+export const AudioKitSchema = z.array(AudioKitEntrySchema);
+
 export const AudioTrackSchema = z.object({
   id: z.string(),
   // file — загружен мастером, bundle — из комплекта, youtube — официальный плеер.
   source: z.enum(["file", "bundle", "youtube"]),
-  kind: z.enum(["music", "ambient", "effect"]),
+  kind: AudioKindSchema,
+  externalId: YouTubeIdSchema.nullable(),
+  sourceUrl: sourceUrl.nullable(),
   title: z.string().min(1).max(300),
   artist: z.string().max(300).nullable(),
   album: z.string().max(300).nullable(),

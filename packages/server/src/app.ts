@@ -34,7 +34,7 @@ import { registerSystemRoutes } from "./routes/systems.js";
 import { registerAudioRoutes } from "./routes/audio.js";
 import { loadImageGenerator, type ImageGenerator } from "./llm/image-generation.js";
 
-export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string; audioDir?: string }): FastifyInstance {
+export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string; audioDir?: string; audioKitDir?: string }): FastifyInstance {
   const app = Fastify();
   registerLocalOnly(app);
 
@@ -87,6 +87,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerImageRoutes(app, routes);
   registerSystemRoutes(app, routes);
   if (deps.audioDir) app.addHook("onReady", () => prepareAudioDir(routes.audioSvc.dir));
+  app.addHook("onReady", async () => { routes.audioSvc.syncKit(deps.audioKitDir); });
   registerAudioRoutes(app, routes);
   registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator });
 

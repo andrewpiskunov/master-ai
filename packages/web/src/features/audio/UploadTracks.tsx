@@ -3,14 +3,17 @@ import { Upload } from "lucide-react";
 import type { AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { measureEnergy } from "./energy.js";
+import { kindNames } from "./track-info.js";
 
 type Job = { id: number; name: string; progress?: number; error?: string; done?: boolean };
+type Queued = { file: File; id: number; kind: AudioTrack["kind"] };
 
 export function UploadTracks({ onUpload }: { onUpload: (track: AudioTrack) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const queue = useRef<{ file: File; id: number }[]>([]);
+  const [kind, setKind] = useState<AudioTrack["kind"]>("music");
+  const queue = useRef<Queued[]>([]);
   const running = useRef(0);
   const nextId = useRef(0);
 
@@ -24,12 +27,12 @@ export function UploadTracks({ onUpload }: { onUpload: (track: AudioTrack) => vo
     running.current--;
   }
 
-  async function processFile({ file, id }: { file: File; id: number }) {
+  async function processFile({ file, id, kind }: Queued) {
     try {
       if (file.size > 300 * 1024 * 1024) throw new Error("Выберите файл до 300 МБ.");
       update(id, { progress: 0 });
       const energy = await measureEnergy(file);
-      onUpload(await audioApi.upload(file, energy, (progress) => update(id, { progress })));
+      onUpload(await audioApi.upload(file, energy, (progress) => update(id, { progress }), kind));
       update(id, { done: true });
     } catch (e) {
       update(id, { error: e instanceof Error ? e.message : "Не удалось загрузить. Повторите попытку." });
@@ -37,7 +40,7 @@ export function UploadTracks({ onUpload }: { onUpload: (track: AudioTrack) => vo
   }
 
   function add(files: FileList) {
-    const items = Array.from(files, (file) => ({ file, id: ++nextId.current }));
+    const items = Array.from(files, (file) => ({ file, id: ++nextId.current, kind }));
     setJobs((list) => [...list.filter((job) => !job.done), ...items.map(({ file, id }) => ({ id, name: file.name }))]);
     queue.current.push(...items);
     while (running.current < 2 && queue.current.length) void run();
@@ -53,6 +56,9 @@ export function UploadTracks({ onUpload }: { onUpload: (track: AudioTrack) => vo
           if (e.target.files) add(e.target.files);
           e.target.value = "";
         }} />
+      <select aria-label="Вид загружаемых файлов" value={kind} onChange={(e) => setKind(e.target.value as AudioTrack["kind"])}>
+        {Object.entries(kindNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
       <button onClick={() => input.current?.click()}><Upload size={16} /> Добавить треки</button>
       <span>или перетащите файлы сюда<small className="muted">MP3, M4A, AAC, OGG, Opus, FLAC и WAV · до 300 МБ каждый</small></span>
     </div>

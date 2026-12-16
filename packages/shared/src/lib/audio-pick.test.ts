@@ -3,9 +3,15 @@ import { AudioTagsSchema, type AudioLink, type AudioTrack } from "../schemas/aud
 import { pickAudio } from "./audio-pick.js";
 
 function track(id: string, tags = {}) {
-  return { id, tags: AudioTagsSchema.parse(tags) } as AudioTrack;
+  return { id, kind: "music", tags: AudioTagsSchema.parse(tags) } as AudioTrack;
 }
 const pin: AudioLink = { id: "p", trackId: "a", campaignId: "c", documentId: null, relation: "pinned" };
+
+it("подбирает музыку с YouTube, пропуская даже закреплённый фон и эффекты", () => {
+  const music = { ...track("y"), source: "youtube" as const };
+  expect(pickAudio({}, [{ ...track("a"), kind: "ambient" }, { ...track("b"), kind: "effect" }, music], [pin])
+    .map((p) => p.track)).toEqual([music]);
+});
 
 it("объясняет совпадения, не удваивает бонус и исключает даже закреплённый трек", () => {
   const a = track("a", { scenes: ["combat"], moods: ["tense"], genres: ["horror"], energy: 5 });

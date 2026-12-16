@@ -37,7 +37,7 @@ export const systemRules = sqliteTable("system_rules", {
   text: text("text").notNull(),
 });
 
-// Описания треков, общие для всех кампаний. Сам звук лежит файлами в data/audio.
+// Описания треков, общие для всех кампаний.
 export const audioTracks = sqliteTable("audio_tracks", {
   id: text("id").primaryKey(),
   source: text("source").notNull(),
@@ -45,9 +45,12 @@ export const audioTracks = sqliteTable("audio_tracks", {
   title: text("title").notNull(),
   artist: text("artist"),
   album: text("album"),
-  // Имя файла в data/audio или id видео у внешнего источника.
+  // Имя файла в data/audio или audio-kit либо id видео у внешнего источника.
   fileName: text("file_name"),
-  externalId: text("external_id"),
+  externalId: text("external_id").unique(),
+  sourceUrl: text("source_url"),
+  kitRevision: text("kit_revision"),
+  hidden: integer("hidden").notNull().default(0),
   mimeType: text("mime_type"),
   size: integer("size"),
   durationMs: integer("duration_ms"),

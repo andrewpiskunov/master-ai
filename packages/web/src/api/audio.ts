@@ -4,9 +4,9 @@ import { request } from "./client.js";
 const tracks = "/api/audio/tracks";
 const campaignAudio = (campaignId: string) => `/api/campaigns/${campaignId}/audio`;
 
-function upload(file: File, energy: number | null, progress: (percent: number) => void) {
+function upload(file: File, energy: number | null, progress: (percent: number) => void, kind: AudioTrack["kind"]) {
   return new Promise<AudioTrack>((resolve, reject) => {
-    const params = new URLSearchParams({ name: file.name });
+    const params = new URLSearchParams({ name: file.name, kind });
     if (energy !== null) params.set("energy", String(energy));
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${tracks}?${params}`);
@@ -26,6 +26,10 @@ function upload(file: File, energy: number | null, progress: (percent: number) =
 
 export const audioApi = {
   list: () => request<AudioTrack[]>(tracks),
+  hidden: () => request<{ count: number }>(tracks + "/hidden"),
+  restore: () => request<AudioTrack[]>(tracks + "/restore", { method: "POST" }),
+  youtube: (url: string) => request<{ track: AudioTrack; created: boolean; needsTitle?: boolean }>(
+    tracks + "/youtube", { method: "POST", body: JSON.stringify({ url }) }),
   file: (id: string) => `${tracks}/${id}/file`,
   upload,
   patch: (id: string, patch: AudioPatch) =>

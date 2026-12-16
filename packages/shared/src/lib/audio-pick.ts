@@ -22,7 +22,7 @@ export function pickAudio(
   const wantedGenres = new Set(query.genres);
   const result: AudioPick[] = [];
   for (const track of tracks) {
-    if (excluded.has(track.id)) continue;
+    if (track.kind !== "music" || excluded.has(track.id)) continue;
     const { scenes, moods, genres, energy, vocals } = track.tags;
     let score = 0;
     const matches: string[] = [];

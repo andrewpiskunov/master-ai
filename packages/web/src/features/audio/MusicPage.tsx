@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Pencil, Play, Sparkles, Trash2, X } from "lucide-react";
 import { AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, type AudioTrack, type Campaign } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { api } from "../../api/client.js";
 import { Modal } from "../../ui/Modal.js";
-import { audioError, clockTime, matchesSearch, tagsText } from "./track-info.js";
+import { audioError, clockTime, kindNames, matchesSearch, tagsText } from "./track-info.js";
 import { TrackEditor } from "./TrackEditor.js";
 import { UploadTracks } from "./UploadTracks.js";
+import { YouTubeLinks } from "./YouTubeLinks.js";
+import { YouTubePreview } from "./YouTubePreview.js";
 import "./audio.css";
 
 const pageSize = 40;
@@ -17,6 +19,8 @@ export function MusicPage() {
   const [campaignId, setCampaignId] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  const [kind, setKind] = useState("");
+  const [hidden, setHidden] = useState(0);
   const [scene, setScene] = useState("");
   const [mood, setMood] = useState("");
   const [genre, setGenre] = useState("");
@@ -32,8 +36,11 @@ export function MusicPage() {
 
   useEffect(() => {
     let active = true;
-    audioApi.list().then((items) => { if (active) setTracks(items); })
-      .catch((e) => { if (active) setError(audioError(e)); })
+    Promise.all([audioApi.list(), audioApi.hidden()]).then(([items, { count }]) => {
+      if (!active) return;
+      setTracks(items);
+      setHidden(count);
+    }).catch((e) => { if (active) setError(audioError(e)); })
       .finally(() => { if (active) setLoading(false); });
     api.listCampaigns().then((items) => { if (active) setCampaigns(items); })
       .catch((e) => { if (active) setError(audioError(e)); });
@@ -41,17 +48,26 @@ export function MusicPage() {
   }, []);
 
   const preview = tracks.find((t) => t.id === previewId);
+  const previewError = useCallback((message: string) => {
+    setPreviewId(undefined);
+    setError(message);
+  }, []);
   const filtered = useMemo(() => tracks.filter((t) =>
-    matchesSearch(t, query) && (!pending || !t.tagsConfirmed) &&
+    matchesSearch(t, query) && (!kind || t.kind === kind) && (!pending || !t.tagsConfirmed) &&
     (!scene || t.tags.scenes.some((s) => s === scene)) &&
     (!mood || t.tags.moods.some((m) => m === mood)) &&
     (!genre || t.tags.genres.some((g) => g === genre))
-  ), [tracks, query, pending, scene, mood, genre]);
+  ), [tracks, query, pending, scene, mood, genre, kind]);
   const pages = Math.ceil(filtered.length / pageSize);
   const currentPage = Math.max(0, Math.min(page, pages - 1));
   const checked = new Set(selected);
   const chosen = tracks.filter((t) => checked.has(t.id));
   const unchecked = chosen.filter((t) => !t.tagsConfirmed);
+
+  function add(track: AudioTrack) {
+    setTracks((prev) => [track, ...prev.filter((t) => t.id !== track.id)]);
+    setPage(0);
+  }
 
   function update(items: AudioTrack[]) {
     const byId = new Map(items.map((t) => [t.id, t]));
@@ -82,6 +98,7 @@ export function MusicPage() {
   function remove(track: AudioTrack) {
     void perform(async () => {
       await audioApi.delete(track.id);
+      if (track.source === "bundle") setHidden((n) => n + 1);
       setTracks((prev) => prev.filter((t) => t.id !== track.id));
       setSelected((prev) => prev.filter((id) => id !== track.id));
       setDeleting(undefined);
@@ -89,11 +106,30 @@ export function MusicPage() {
   }
 
   return <main className="music-page">
+    {preview && <div className="audio-row audio-preview">
+      <strong className="audio-name">{preview.title}</strong>
+      {preview.source === "youtube" ?
+        <YouTubePreview key={preview.id} id={preview.externalId!} onError={previewError} /> :
+        <audio key={preview.id} aria-label="Прослушивание" autoPlay controls src={audioApi.file(preview.id)}
+          onError={() => previewError("Не удалось воспроизвести трек. Проверьте файл и поддержку формата в браузере.")} />}
+      <button className="btn-ghost" aria-label="Закрыть прослушивание" onClick={() => setPreviewId(undefined)}><X size={16} /></button>
+    </div>}
     <h1 className="page-title">Музыка</h1>
     <p className="muted">Общая фонотека для всех кампаний · {tracks.length}</p>
-    {!loading && <UploadTracks onUpload={(track) => setTracks((prev) => [track, ...prev])} />}
+    {!loading && <>
+      <UploadTracks onUpload={add} />
+      <YouTubeLinks onAdd={add} />
+      {hidden > 0 && <button className="btn-ghost" disabled={busy} onClick={() => perform(async () => {
+        setTracks(await audioApi.restore());
+        setHidden(0);
+      })}>Вернуть треки комплекта ({hidden})</button>}
+    </>}
     <div className="audio-tools audio-filters" onChange={() => setPage(0)}>
       <input type="search" aria-label="Поиск трека" placeholder="Трек, исполнитель или альбом" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <select aria-label="Вид трека" value={kind} onChange={(e) => setKind(e.target.value)}>
+        <option value="">Все виды</option>
+        {Object.entries(kindNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
       <select aria-label="Сцена" value={scene} onChange={(e) => setScene(e.target.value)}>
         <option value="">Все сцены</option>
         {Object.entries(AUDIO_SCENES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -108,17 +144,11 @@ export function MusicPage() {
       </select>
       <label className="checkbox"><input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} /> Непроверенные</label>
     </div>
-    {preview && <div className="audio-row audio-preview">
-      <strong className="audio-name">{preview.title}</strong>
-      <audio key={preview.id} aria-label="Прослушивание" autoPlay controls src={audioApi.file(preview.id)}
-        onError={() => setError("Не удалось воспроизвести трек. Проверьте файл и поддержку формата в браузере.")} />
-      <button className="btn-ghost" aria-label="Закрыть прослушивание" onClick={() => setPreviewId(undefined)}><X size={16} /></button>
-    </div>}
     <div className="audio-tools">
       <button className="btn-ghost" disabled={!filtered.length || busy} onClick={() => setSelected(filtered.map((t) => t.id))}>Выбрать все ({filtered.length})</button>
       {!!selected.length && <>
         <button className="btn-ghost" onClick={() => setSelected([])}>Снять выбор ({selected.length})</button>
-        <button disabled={busy} onClick={() => setEditing(chosen)}>Разметить</button>
+        <button disabled={busy} onClick={() => { setPreviewId(undefined); setEditing(chosen); }}>Разметить</button>
         {!!campaigns.length && <select aria-label="Нейросеть для разметки" value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
           <option value="">ИИ по умолчанию</option>
           {campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -136,10 +166,12 @@ export function MusicPage() {
         return <li key={id} className="audio-row">
           <input type="checkbox" aria-label={`Выбрать ${title}`} checked={checked.has(id)}
             onChange={() => setSelected(checked.has(id) ? selected.filter((item) => item !== id) : [...selected, id])} />
-          <button className="btn-ghost" aria-label={`Слушать ${title}`} onClick={() => setPreviewId(id)}><Play size={15} /></button>
+          <button className="btn-ghost" aria-label={`Слушать ${title}`} onClick={() => { setError(""); setPreviewId(id); }}><Play size={15} /></button>
           <div className="audio-name">
             <strong>{title}</strong>{artist && " — " + artist}{album && <span className="muted"> · {album}</span>}
-            <small className="muted">{!tagsConfirmed && <span className="audio-unchecked">Не проверено · </span>}{tagsText(track)}</small>
+            <small className="muted">{kindNames[track.kind]}{track.source === "youtube" && " · YouTube"} · {!tagsConfirmed && <span className="audio-unchecked">Не проверено · </span>}{tagsText(track)}</small>
+            {track.attribution && <small>Комплект · {track.attribution} {track.sourceUrl &&
+              <a href={track.sourceUrl} target="_blank" rel="noopener noreferrer">Источник</a>}</small>}
           </div>
           <small className="muted">{durationMs ? clockTime(durationMs / 1000) : "—"}</small>
           {!tagsConfirmed && <button className="btn-ghost" disabled={busy}
@@ -147,8 +179,8 @@ export function MusicPage() {
             onClick={() => perform(async () => update([await audioApi.patch(id, { tagsConfirmed: true })]))}>
             <Check size={14} /> Подтвердить
           </button>}
-          <button className="btn-ghost" disabled={busy} aria-label={`Изменить ${title}`} onClick={() => setEditing([track])}><Pencil size={15} /></button>
-          <button className="btn-ghost" disabled={busy} aria-label={`Удалить ${title}`} onClick={() => { setError(""); setDeleting(track); }}><Trash2 size={15} /></button>
+          <button className="btn-ghost" disabled={busy} aria-label={`Изменить ${title}`} onClick={() => { setPreviewId(undefined); setEditing([track]); }}><Pencil size={15} /></button>
+          <button className="btn-ghost" disabled={busy} aria-label={`Удалить ${title}`} onClick={() => { setPreviewId(undefined); setError(""); setDeleting(track); }}><Trash2 size={15} /></button>
         </li>;
       })}
     </ul>
@@ -163,7 +195,8 @@ export function MusicPage() {
       setStatus("");
     }} />}
     {deleting && <Modal title="Удалить трек?" onClose={() => setDeleting(undefined)} className="audio-modal">
-      <p>Файл «{deleting.title}» и его связи со всеми кампаниями будут удалены.</p>
+      {deleting.source === "bundle" ? <p>«{deleting.title}» будет скрыт. Вернуть треки комплекта можно в фонотеке.</p> :
+        <p>{deleting.source === "youtube" ? "Ссылка" : "Файл"} «{deleting.title}» и связи со всеми кампаниями будут удалены.</p>}
       {error && <p role="alert">{error}</p>}
       <div className="modal-actions">
         <button autoFocus className="btn-ghost" onClick={() => setDeleting(undefined)}>Отмена</button>

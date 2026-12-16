@@ -27,8 +27,8 @@ export function TrackPicker({ tracks, links, documents, campaignId, history, onL
   const [limit, setLimit] = useState(40);
   const blocked = useMemo(() => new Set(links.filter((l) => l.relation === "excluded").map((l) => l.trackId)), [links]);
   const options = useMemo(() => {
-    if (!manual && suggestion) return suggestion.tracks.filter((p) => !blocked.has(p.track.id));
-    const filtered = tracks.filter((t) => matchesSearch(t, text) && (!scene || t.tags.scenes.includes(scene)));
+    if (!manual && suggestion) return suggestion.tracks.filter((p) => p.track.kind === "music" && !blocked.has(p.track.id));
+    const filtered = tracks.filter((t) => t.kind === "music" && matchesSearch(t, text) && (!scene || t.tags.scenes.includes(scene)));
     return [
       ...pickAudio({ scene: scene || undefined }, filtered, links, history),
       ...filtered.filter((t) => blocked.has(t.id)).map((track) => ({ track, reason: "Исключён из кампании" })),
@@ -78,7 +78,7 @@ export function TrackPicker({ tracks, links, documents, campaignId, history, onL
         return <div key={id} className="audio-choice">
           <div className="audio-row">
             <button disabled={blocked.has(id)} className="audio-name btn-ghost" onClick={() => onPlay(track)}>
-              {current?.id === id && "▶ "}{title}{track.artist && " — " + track.artist}
+              {current?.id === id && "▶ "}{title}{track.artist && " — " + track.artist}{track.source === "youtube" && " · YouTube"}
               <small className="muted">{manual && !blocked.has(id) ? tagsText(track) : reason}</small>
             </button>
             <button className="btn-ghost" aria-expanded={editing === id} onClick={() => setEditing(editing === id ? undefined : id)}>
