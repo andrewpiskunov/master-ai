@@ -62,3 +62,35 @@ export const AudioLinkSchema = z.object({
   relation: z.enum(["pinned", "excluded"]),
 });
 export type AudioLink = z.infer<typeof AudioLinkSchema>;
+
+export const AudioIdSchema = z.string().uuid();
+export const AudioIdsSchema = z.array(AudioIdSchema).min(1).max(1000).transform((ids) => [...new Set(ids)]);
+const tagLists = AudioTagsSchema.pick({ scenes: true, moods: true, genres: true }).partial().strict();
+
+export const AudioPatchSchema = AudioTrackSchema.pick({
+  artist: true, album: true, kind: true, tagsConfirmed: true,
+}).extend({
+  title: z.string().trim().min(1).max(300),
+  durationMs: z.number().int().nonnegative().safe().nullable(),
+  tags: AudioTagsSchema.partial().strict().refine((tags) => Object.keys(tags).length > 0),
+}).partial().strict().refine((patch) => Object.keys(patch).length > 0);
+export type AudioPatch = z.infer<typeof AudioPatchSchema>;
+
+export const AudioBatchSchema = z.object({
+  ids: AudioIdsSchema,
+  add: tagLists.optional(),
+  remove: tagLists.optional(),
+  energy: AudioTagsSchema.shape.energy.removeDefault().optional(),
+  vocals: AudioTagsSchema.shape.vocals.removeDefault().optional(),
+}).strict().refine((p) => p.energy !== undefined || p.vocals !== undefined ||
+  [p.add, p.remove].some((lists) => lists && Object.values(lists).some((list) => list.length)));
+export type AudioBatch = z.infer<typeof AudioBatchSchema>;
+
+export const AudioSceneRequestSchema = z.object({
+  scene: AudioSceneSchema,
+  moods: z.array(AudioMoodSchema).max(6),
+  energy: z.number().int().min(1).max(5),
+  genres: z.array(AudioGenreSchema).max(4).optional(),
+  reason: z.string().trim().min(1).max(500),
+});
+export type AudioSceneRequest = z.infer<typeof AudioSceneRequestSchema>;

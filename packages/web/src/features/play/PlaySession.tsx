@@ -426,7 +426,7 @@ export function PlaySession() {
       </header>
 
       {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
-      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} />
+      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} />
 
       {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
 

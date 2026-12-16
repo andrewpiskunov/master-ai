@@ -14,6 +14,7 @@ import { SystemSelect } from "../systems/SystemSelect.js";
 const FEATURE_LABELS: Record<string, string> = {
   workshop: "Мастерская",
   game: "Игровой чат",
+  music: "Музыка",
   assistant: "Ассистент документов",
   world: "Сводка мира",
   consistency: "Проверка противоречий",

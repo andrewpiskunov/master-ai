@@ -1,6 +1,45 @@
-import type { AudioTrack } from "@master-ai/shared";
+import type { AudioBatch, AudioLink, AudioPatch, AudioSuggestion, AudioTrack } from "@master-ai/shared";
 import { request } from "./client.js";
 
+const tracks = "/api/audio/tracks";
+const campaignAudio = (campaignId: string) => `/api/campaigns/${campaignId}/audio`;
+
+function upload(file: File, energy: number | null, progress: (percent: number) => void) {
+  return new Promise<AudioTrack>((resolve, reject) => {
+    const params = new URLSearchParams({ name: file.name });
+    if (energy !== null) params.set("energy", String(energy));
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${tracks}?${params}`);
+    xhr.responseType = "json";
+    xhr.setRequestHeader("Content-Type", file.type.startsWith("audio/") ? file.type : "application/octet-stream");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) progress(Math.floor((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      if (xhr.status === 201 && xhr.response?.id) resolve(xhr.response);
+      else reject(new Error(xhr.response?.error || "Не удалось загрузить файл. Повторите попытку."));
+    };
+    xhr.onerror = xhr.onabort = () => reject(new Error("Загрузка прервалась. Проверьте соединение и повторите попытку."));
+    xhr.send(file);
+  });
+}
+
 export const audioApi = {
-  list: () => request<AudioTrack[]>("/api/audio/tracks"),
+  list: () => request<AudioTrack[]>(tracks),
+  file: (id: string) => `${tracks}/${id}/file`,
+  upload,
+  patch: (id: string, patch: AudioPatch) =>
+    request<AudioTrack>(`${tracks}/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  batch: (patch: AudioBatch) =>
+    request<AudioTrack[]>(tracks, { method: "PATCH", body: JSON.stringify(patch) }),
+  delete: (id: string) => request<{ deleted: boolean }>(`${tracks}/${id}`, { method: "DELETE" }),
+  tags: (ids: string[], campaignId?: string) =>
+    request<AudioTrack[]>(`${tracks}/suggest-tags`, { method: "POST", body: JSON.stringify({ ids, campaignId }) }),
+  suggest: (campaignId: string, sessionId: string, history: string[]) =>
+    request<AudioSuggestion>(`${campaignAudio(campaignId)}/suggest`, { method: "POST", body: JSON.stringify({ sessionId, history }) }),
+  links: (campaignId: string) => request<AudioLink[]>(`${campaignAudio(campaignId)}/links`),
+  link: (campaignId: string, trackId: string, relation: AudioLink["relation"], documentId: string | null = null) =>
+    request<AudioLink>(`${campaignAudio(campaignId)}/links`, { method: "POST", body: JSON.stringify({ trackId, relation, documentId }) }),
+  unlink: (campaignId: string, id: string) =>
+    request<{ deleted: boolean }>(`${campaignAudio(campaignId)}/links/${id}`, { method: "DELETE" }),
 };

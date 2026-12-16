@@ -13,6 +13,7 @@ import { TransferService } from "./services/transfer.js";
 import { MediaService } from "./services/media.js";
 import { WorkshopImageService } from "./services/workshop-images.js";
 import { AudioService } from "./services/audio.js";
+import { prepareAudioDir } from "./services/audio-files.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
 import { providerForCampaign } from "./llm/resolve.js";
@@ -85,6 +86,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerTransferRoutes(app, routes);
   registerImageRoutes(app, routes);
   registerSystemRoutes(app, routes);
+  if (deps.audioDir) app.addHook("onReady", () => prepareAudioDir(routes.audioSvc.dir));
   registerAudioRoutes(app, routes);
   registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator });
 

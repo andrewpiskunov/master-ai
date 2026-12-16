@@ -14,7 +14,7 @@ backupDaily(sqlite, "./data/backups").then((f) => {
 }).catch((err) => console.error("не удалось сделать бэкап БД:", err));
 new SearchService(db).reindexAll();
 new GameSystemService(db).syncBuiltin(fileURLToPath(new URL("../systems", import.meta.url)));
-const app = buildApp({ db, sqlite });
+const app = buildApp({ db, sqlite, audioDir: "./data/audio" });
 
 // Closing Fastify also stops background image jobs and removes their workspaces.
 // This matters during tsx watch restarts as well as a normal local shutdown.

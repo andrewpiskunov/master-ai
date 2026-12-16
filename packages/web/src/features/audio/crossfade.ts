@@ -1,0 +1,56 @@
+type Deck = Pick<HTMLAudioElement, "volume" | "play" | "pause" | "src" | "paused" | "currentTime">;
+
+export class Crossfade {
+  private timer?: ReturnType<typeof setInterval>;
+  private revision = 0;
+  private fraction = 1;
+
+  constructor(public current: Deck, private other: Deck, private volume: number) {
+    this.setVolume(volume);
+  }
+
+  setVolume(volume: number) {
+    this.volume = volume;
+    this.current.volume = volume * this.fraction;
+    this.other.volume = volume * (1 - this.fraction);
+  }
+
+  pause() {
+    this.revision++;
+    clearInterval(this.timer);
+    this.current.pause();
+    this.other.pause();
+    this.fraction = 1;
+    this.setVolume(this.volume);
+  }
+
+  async play(src?: string) {
+    const revision = ++this.revision;
+    clearInterval(this.timer);
+    if (src) {
+      // При повторном переключении сохраняем более громкий из двух треков.
+      if (this.fraction >= 0.5 || this.other.paused) [this.current, this.other] = [this.other, this.current];
+      this.current.pause();
+      this.current.src = src;
+      this.fraction = this.other.paused ? 1 : 0;
+      this.setVolume(this.volume);
+    }
+    try {
+      await this.current.play();
+    } catch (error) {
+      if (revision !== this.revision) return;
+      this.pause();
+      throw error;
+    }
+    if (revision !== this.revision || this.fraction === 1) return;
+    const start = Date.now();
+    this.timer = setInterval(() => {
+      this.fraction = Math.min(1, Math.max(0, (Date.now() - start) / 3000));
+      this.setVolume(this.volume);
+      if (this.fraction === 1) {
+        clearInterval(this.timer);
+        this.other.pause();
+      }
+    }, 25);
+  }
+}

@@ -1,0 +1,27 @@
+import { expect, it } from "vitest";
+import { AudioTagsSchema, type AudioLink, type AudioTrack } from "../schemas/audio.js";
+import { pickAudio } from "./audio-pick.js";
+
+function track(id: string, tags = {}) {
+  return { id, tags: AudioTagsSchema.parse(tags) } as AudioTrack;
+}
+const pin: AudioLink = { id: "p", trackId: "a", campaignId: "c", documentId: null, relation: "pinned" };
+
+it("объясняет совпадения, не удваивает бонус и исключает даже закреплённый трек", () => {
+  const a = track("a", { scenes: ["combat"], moods: ["tense"], genres: ["horror"], energy: 5 });
+  const query = { scene: "combat" as const, moods: a.tags.moods, genres: a.tags.genres, energy: 5 };
+  const [best] = pickAudio(query, [track("b"), a], [pin]);
+  expect(best.reason).toBe("бой, напряжение, ужасы, энергия 5/5; закреплён за кампанией");
+  const card = { ...pin, documentId: "d" };
+  expect(pickAudio(query, [a], [card, pin])[0].score).toBe(best.score);
+  expect(pickAudio(query, [a], [card, { ...pin, relation: "excluded" }])).toEqual([]);
+});
+
+it("учитывает близость энергии, вокал, давность и разрешает ничьи по id", () => {
+  const tracks = [track("z"), track("a"), track("v", { vocals: true }), track("f", { energy: 4 })];
+  const ids = (history: string[]) => pickAudio({ energy: 5 }, tracks, [], history).map((p) => p.track.id);
+  expect(ids([])).toEqual(["f", "a", "z", "v"]);
+  tracks.reverse();
+  expect(ids(["f", "z"])).toEqual(["a", "v", "z", "f"]);
+  expect(ids(["1", "2", "3", "4", "5", "f"])).toEqual(["f", "a", "z", "v"]);
+});

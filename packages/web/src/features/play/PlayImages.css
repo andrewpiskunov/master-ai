@@ -1,4 +1,4 @@
-.play-mode .play-tabs2.play-session-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 10px 12px; }
+.play-mode .play-tabs2.play-session-tabs { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 6px; padding: 10px 12px; }
 .play-session-tabs button { font-size: .74rem; white-space: nowrap; min-width: 0; }
 .play-player-screen { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: .8rem; }
 .play-player-screen.has-image { color: var(--accent-hover); border-color: var(--accent); }
