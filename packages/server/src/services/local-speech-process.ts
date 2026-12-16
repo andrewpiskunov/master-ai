@@ -69,6 +69,8 @@ export class SpeechProcess {
 
   private start(model: LocalModel, language: string) {
     const env = { ...process.env };
+    // В режиме --watch Node отправляет watch:import и watch:require в тот же IPC-канал, что и ответ модели.
+    delete env.WATCH_REPORT_DEPENDENCIES;
     const variable = process.platform === "darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
     if (this.library && process.platform !== "win32") {
       env[variable] = [this.library, env[variable]].filter(Boolean).join(delimiter);

@@ -234,6 +234,19 @@ it("оставляет сохранённое облако при смене в�
   expect(store.select("cloud")).toMatchObject({ active: "cloud", settings: { language: "en" }, hasApiKey: true });
 });
 
+it("в режиме node --watch прогревает модель и получает ответ распознавателя через IPC", async () => {
+  const { open } = await setup();
+  const { install, local } = open();
+  await install();
+  vi.stubEnv("WATCH_REPORT_DEPENDENCIES", "1");
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+
+  const signal = new AbortController().signal;
+  const ready = JSON.parse(await local.run(giga, "ru", undefined, signal));
+  const result = JSON.parse(await local.run(giga, "ru", Buffer.from("фраза"), signal));
+  expect(result).toMatchObject({ pid: ready.pid, pcm: "фраза" });
+});
+
 it("после сбоя запускает новый процесс, останавливается после трёх ошибок подряд и сбрасывает счётчик при переустановке", async () => {
   const { open } = await setup();
   const { install, local, store } = open();
