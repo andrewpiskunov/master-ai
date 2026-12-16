@@ -1,5 +1,6 @@
 // Игровой чат режима игры: метаданные сообщений и разбор ответа ИИ-мастера.
 import type { ImageAttachment, WorkshopImageAttachmentResult } from "../schemas/images.js";
+import type { LiveEvent } from "../schemas/live.js";
 
 export interface GameLogEntry {
   title: string;
@@ -19,11 +20,24 @@ export interface MessageMeta {
   workshopTopicStart?: true;
 }
 
-// Лог событий текстом — для промпта ИИ-мастера, итогов сессии и сбора участников боя.
-export function gameLogText(messages: { meta?: MessageMeta }[]): string {
-  return messages
-    .filter((m) => m.meta?.log)
-    .map((m) => `- ${m.meta!.log!.important ? "[важно] " : ""}${m.meta!.log!.title}`)
+type LogMessage = { id?: string; createdAt?: string; meta?: MessageMeta };
+export type GameHistory<T extends LogMessage = LogMessage> = T[] & { liveEvents?: LiveEvent[] };
+export type SessionLogEntry = GameLogEntry & { id: string; at: string; source: "chat" | "live" };
+
+export function mergeGameLog(messages: GameHistory, events: LiveEvent[] = messages.liveEvents ?? []): SessionLogEntry[] {
+  const entries: SessionLogEntry[] = [];
+  for (const { id, createdAt, meta } of messages) {
+    if (meta?.log) entries.push({ ...meta.log, id: id ?? "", at: createdAt ?? "", source: "chat" });
+  }
+  // Сохраняем исходный порядок сообщений, в том числе у старых бесед без дат.
+  if (!events.length) return entries;
+  for (const { id, at, title, important } of events) entries.push({ id, at, title, important, source: "live" });
+  return entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+export function gameLogText(messages: GameHistory, events?: LiveEvent[]): string {
+  return mergeGameLog(messages, events)
+    .map((entry) => `- ${entry.important ? "[важно] " : ""}${entry.title}`)
     .join("\n");
 }
 

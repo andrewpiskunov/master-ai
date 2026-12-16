@@ -12,6 +12,7 @@ export * from "./schemas/game-system.js";
 export * from "./schemas/audio.js";
 export * from "./schemas/live.js";
 export * from "./lib/audio-pick.js";
+export * from "./lib/auto-music.js";
 export * from "./lib/game.js";
 export * from "./lib/entity-blocks.js";
 export * from "./lib/workshop.js";

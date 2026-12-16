@@ -88,7 +88,7 @@ describe("ManageCampaign: фактический CLI", () => {
   it("не помечает все CLI-запросы в истории как Claude Code", async () => {
     vi.mocked(api.llmUsage).mockResolvedValue({
       total: { requests: 2, promptTokens: 20, completionTokens: 10, estimated: true, avgDurationMs: 100 },
-      byFeature: [],
+      byFeature: [{ feature: "live", requests: 2, promptTokens: 20, completionTokens: 10, estimated: true, avgDurationMs: 100 }],
       byModel: [
         { provider: "cli", model: "codex", requests: 1, promptTokens: 10, completionTokens: 5, avgDurationMs: 100 },
         { provider: "cli", model: "claude", requests: 1, promptTokens: 10, completionTokens: 5, avgDurationMs: 100 },
@@ -96,6 +96,7 @@ describe("ManageCampaign: фактический CLI", () => {
     });
     renderPage();
     expect(await screen.findByRole("cell", { name: "codex" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Живой анализ" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "claude" })).toBeInTheDocument();
     expect(screen.getAllByRole("cell", { name: "CLI" })).toHaveLength(2);
     expect(screen.queryByRole("cell", { name: "Claude Code (CLI)" })).not.toBeInTheDocument();

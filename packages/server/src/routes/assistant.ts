@@ -24,7 +24,7 @@ const AssistantStartSchema = z.object({
   meta: MessageMetaSchema.optional(),
 }).refine((body) => body.message.trim().length > 0 || (body.imageIds?.length ?? 0) > 0, { message: "Напишите сообщение или прикрепите изображение" });
 
-export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "llmFor" | "trackUsage" | "mediaSvc" | "workshopImagesSvc">): void {
+export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "llmFor" | "trackUsage" | "mediaSvc" | "workshopImagesSvc" | "liveSvc">): void {
   const { campaignsSvc, documentsSvc, conversationsSvc, llmFor, trackUsage, mediaSvc, workshopImagesSvc } = deps;
   const assistantJobs = new AssistantJobService();
   app.addHook("onClose", () => assistantJobs.stopAll());
@@ -67,7 +67,8 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
     const brief = parsed.data.mode === "game" || (rules && description && !parsed.data.system?.includes(description)) ? description : undefined;
     const system = [
       parsed.data.mode === "game"
-        ? buildGamePrompt({ session: doc, campaignName: campaign?.name ?? "", messages: storedHistory, documents: currentDocuments, hasSystem: !!rules })
+        ? buildGamePrompt({ session: doc, campaignName: campaign?.name ?? "", messages: storedHistory, documents: currentDocuments, hasSystem: !!rules,
+          events: deps.liveSvc.events(id), summary: deps.liveSvc.scene(id).summary })
         : parsed.data.system,
       brief ? `Бриф кампании (учитывай тон, жанр, мир и домашние правила):\n${brief}` : undefined,
       rules.trim(),

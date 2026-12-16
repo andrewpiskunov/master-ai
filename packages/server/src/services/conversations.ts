@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import type { ConversationMessage, MessageMeta } from "@master-ai/shared";
+import type { ConversationMessage, GameHistory, MessageMeta } from "@master-ai/shared";
 import { conversations, messages } from "../db/schema.js";
+import type { LiveService } from "./live.js";
 
 export class ConversationService {
-  constructor(private db: BetterSQLite3Database) {}
+  constructor(private db: BetterSQLite3Database, private live?: LiveService) {}
 
   // Беседа Мастерской — одна на кампанию (documentId IS NULL).
   getOrCreateForCampaign(campaignId: string): { id: string } {
@@ -68,7 +69,7 @@ export class ConversationService {
     return { id: row.id, role: row.role as "user" | "assistant", content: row.content, meta, createdAt: row.createdAt };
   }
 
-  listMessages(conversationId: string): ConversationMessage[] {
+  listMessages(conversationId: string): GameHistory<ConversationMessage> {
     const rows = this.db
       .select()
       .from(messages)
@@ -76,13 +77,20 @@ export class ConversationService {
       // Несколько реплик и граница темы могут иметь одинаковую миллисекунду.
       .orderBy(asc(messages.createdAt), asc(sql`rowid`))
       .all();
-    return rows.map((r) => ({
+    const history: GameHistory<ConversationMessage> = rows.map((r) => ({
       id: r.id,
       role: r.role as "user" | "assistant",
       content: r.content,
       meta: parseMeta(r.meta),
       createdAt: r.createdAt,
     }));
+    // Подбор музыки получает один массив для журнала и хвоста чата.
+    // Передаём события отдельно, чтобы в хвосте не появились фиктивные ответы ИИ.
+    if (!this.live) return history;
+    const sessionId = this.db.select({ id: conversations.documentId }).from(conversations)
+      .where(eq(conversations.id, conversationId)).get()?.id;
+    if (sessionId) history.liveEvents = this.live.events(sessionId);
+    return history;
   }
 }
 

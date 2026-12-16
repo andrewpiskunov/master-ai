@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
 import { gameLogText, getDocumentType, type Campaign, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
+import { liveApi } from "../../api/live.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
 import { Markdown } from "../../ui/Markdown.js";
@@ -323,7 +324,10 @@ export function PlaySession() {
     if (!doc || !documentId || combatAiBusy) return;
     setCombatAiBusy(true);
     try {
-      const conv = await api.getDocumentConversation(documentId).catch(() => []);
+      const [conv, live] = await Promise.all([
+        api.getDocumentConversation(documentId).catch(() => []),
+        liveApi.state(documentId).catch(() => null),
+      ]);
       const chat2 = conv.map((m) => `${m.role === "user" ? "Мастер" : "ИИ"}: ${m.content}`).join("\n");
       let out = "";
       await streamComplete(
@@ -332,7 +336,7 @@ export function PlaySession() {
             "Ты — ассистент мастера НРИ. Определи участников БОЯ (враги и союзники, вступающие в схватку) из контекста ниже. " +
             "Верни ТОЛЬКО JSON {\"combatants\":[{\"name\":\"Имя\",\"init\":0,\"hp\":10}]}. init и hp можешь оценить по описанию (иначе 0 и 10). " +
             "Только тех, кто реально дерётся; если участников нет — {\"combatants\":[]}.",
-          messages: [{ role: "user", content: `Текст сессии:\n${pmText(doc.contentJson).trim()}\n\nЛог за столом:\n${gameLogText(chat.messages) || "(пусто)"}\n\nЧат с ИИ-мастером:\n${chat2 || "(пусто)"}` }],
+          messages: [{ role: "user", content: `Текст сессии:\n${pmText(doc.contentJson).trim()}\n\nЛог за столом:\n${gameLogText(chat.messages, live?.events) || "(пусто)"}\n\nЧат с ИИ-мастером:\n${chat2 || "(пусто)"}` }],
           campaignId,
         },
         (c) => { out += c; },
