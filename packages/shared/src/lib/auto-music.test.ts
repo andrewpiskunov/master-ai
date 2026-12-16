@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AudioTagsSchema, type AudioLink, type AudioScene, type AudioTrack } from "../schemas/audio.js";
 import type { LiveMoment } from "../schemas/live.js";
-import { autoMusic, automaticTracks, musicStarted, type AutoMusicState } from "./auto-music.js";
+import { autoMusic, automaticTracks, musicStarted, type AutoMusicSource, type AutoMusicState } from "./auto-music.js";
 
 function track(id: string, ...scenes: AudioScene[]): AudioTrack {
   return {
@@ -17,11 +17,11 @@ function sequence(library = tracks, links: AudioLink[] = [], locations: string[]
   let state: AutoMusicState | undefined;
   const player: Parameters<typeof autoMusic>[0]["player"] = { playing: false, trackId: null, paused: false };
   return (now: number, scene: AudioScene | null, change: Partial<typeof player> = {}, history?: string[],
-    { moment, documents = [] }: { moment?: LiveMoment; documents?: string[] } = {}) => {
+    { moment, source, documents = [] }: { moment?: LiveMoment | null; source?: AutoMusicSource; documents?: string[] } = {}) => {
     Object.assign(player, change);
     if (change.trackId) state = musicStarted(state, now, change.trackId, links, "manual");
     const before = state && structuredClone(state);
-    const result = autoMusic({ now, scene: { scene, moods: ["calm"], energy: 3, summary: "", documents }, moment, player, state, tracks: library, links, history, locations });
+    const result = autoMusic({ now, scene: { scene, moods: ["calm"], energy: 3, summary: "", documents }, moment, source, player, state, tracks: library, links, history, locations });
     expect(state).toEqual(before);
     expect(result.reason).toBeTruthy();
     state = result.state;
@@ -44,7 +44,7 @@ describe("автоматическая музыка", () => {
     expect(step(90_003, "travel")).toMatchObject({ action: "switch", trackId: "лес" });
   });
 
-  it("только начало подтверждённого боя снимает ограничение времени", () => {
+  it("начало подтверждённого боя снимает ограничение времени", () => {
     const step = sequence();
     step(0, "tavern");
     step(10, "tavern");
@@ -54,6 +54,69 @@ describe("автоматическая музыка", () => {
     step(50, "travel");
     expect(step(60, "travel").action).toBe("keep");
     expect(step(90_030, "travel").action).toBe("switch");
+  });
+
+  it("завершение в трекере сразу возвращает музыку и не закрепляет её как ручной выбор", () => {
+    const step = sequence();
+    step(0, "combat", {}, [], { source: "tracker", moment: "combat_start" });
+    expect(step(1000, "travel", {}, [], { source: "tracker", moment: "combat_end" })).toMatchObject({
+      action: "switch", trackId: "лес", state: { manual: false, lastSwitchAt: 1000 },
+    });
+    expect(step(2000, "tavern", {}, [], { source: "suggest", moment: "scene_change" })).toMatchObject({
+      action: "keep", retryAt: 91_000,
+    });
+  });
+
+  it("завершение в трекере не снимает паузу мастера", () => {
+    const step = sequence();
+    step(0, "combat", {}, [], { source: "tracker", moment: "combat_start" });
+    expect(step(1000, "travel", { paused: true, playing: false }, [], { source: "tracker", moment: "combat_end" }))
+      .toMatchObject({ action: "keep", state: { scene: "travel" } });
+  });
+
+  it.each([null, "scene_change"] as const)("голос без combat_end требует двух одинаковых ответов подряд с moment=%s", (moment) => {
+    const step = sequence();
+    const voice = { source: "voice", moment } as const;
+    step(0, "combat", {}, [], { source: "voice", moment: "combat_start" });
+    expect(step(100_000, "travel", {}, [], voice)).toMatchObject({
+      action: "keep", state: { scene: "combat", pending: "travel" },
+    });
+    step(110_000, "combat", {}, [], { source: "voice" });
+    expect(step(120_000, "travel", {}, [], voice).state.scene).toBe("combat");
+    expect(step(130_000, "travel", {}, [], voice)).toMatchObject({ action: "switch", trackId: "лес" });
+  });
+
+  it.each(["suggest", "voice"] as const)("combat_end от %s подтверждает сцену сразу, но сохраняет интервал", (source) => {
+    const step = sequence();
+    step(0, "combat", {}, [], { source, moment: "combat_start" });
+    expect(step(10_000, "travel", {}, [], { source, moment: "combat_end" })).toMatchObject({
+      action: "keep", state: { scene: "travel", pending: null }, retryAt: 90_000,
+    });
+  });
+
+  it.each([null, "scene_change"] as const)("запрос по чату подтверждает выход из боя за один ответ с moment=%s", (moment) => {
+    const step = sequence();
+    step(0, "combat", {}, [], { moment: "combat_start" });
+    expect(step(30_000, "travel", {}, [], { source: "suggest", moment })).toMatchObject({
+      action: "keep", state: { scene: "travel", pending: null }, retryAt: 90_000,
+    });
+    expect(step(90_000, "travel")).toMatchObject({ action: "switch", trackId: "лес" });
+    expect(step(190_000, "tavern", {}, [], { source: "suggest" })).toMatchObject({ action: "keep", state: { pending: "tavern" } });
+  });
+
+  it("после боя без известной сцены останавливает тему, сохраняя запрет её повтора", () => {
+    const step = sequence(tracks, [{ ...link, relation: "pinned", trackId: "бой", documentId: "страж" }]);
+    step(0, "combat", {}, [], { moment: "combat_start", documents: ["страж"] });
+    expect(step(10, null, {}, [], { source: "tracker", moment: "combat_end" })).toMatchObject({
+      action: "stop", state: { scene: null, pending: null, themes: { страж: 0 } },
+    });
+    expect(step(20, "travel", { playing: false }, [], { moment: "scene_change" })).toMatchObject({ action: "switch", trackId: "лес" });
+  });
+
+  it("не оставляет боевую тему, когда в библиотеке нет музыки для следующей сцены", () => {
+    const step = sequence([tracks[1]]);
+    step(0, "combat", {}, [], { moment: "combat_start" });
+    expect(step(100_000, "travel", {}, [], { source: "suggest" })).toMatchObject({ action: "stop", state: { scene: "travel" } });
   });
 
   it("ручной выбор до первой сцены переживает автопереход и снимается при смене сцены", () => {

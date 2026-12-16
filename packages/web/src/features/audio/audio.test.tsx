@@ -227,6 +227,20 @@ async function game(items: AudioTrack[]) {
 const press = (label: string) => fireEvent.click(screen.getByLabelText(label));
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
+it("оставляет встроенный плеер YouTube видимым при показе игрокам, скрывает название в панели", async () => {
+  const players = stubPlayer();
+  const { rerender, container } = await game([video(1)]);
+  press("Воспроизвести");
+  await tick(0);
+  const { events } = players[0].options;
+  act(() => { events.onReady(); events.onStateChange({ data: 1 }); });
+  const frame = container.querySelector("iframe");
+  rerender(<AudioPlayer campaignId="c" sessionId="s" playerView />);
+  expect(frame).toBeVisible();
+  expect(players[0].destroy).not.toHaveBeenCalled();
+  expect(container.innerHTML).not.toContain("Трек 1");
+});
+
 it("затухает файл → YouTube → файл, синхронизирует время, повтор, паузу и громкость", async () => {
   const players = stubPlayer();
   const { playing, container } = await game([track(1), video(2)]);

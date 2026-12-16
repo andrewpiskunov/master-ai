@@ -76,6 +76,10 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     },
     stop() {
       player.current?.destroy();
+      selected.current = undefined;
+      setCurrent(undefined);
+      clock.current?.update(0, 0);
+      setReason("");
       setPlaying(false);
       setChange(undefined);
     },
@@ -173,7 +177,7 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     setBusy(true);
     setError("");
     try {
-      setSuggestion(await audioApi.suggest(campaignId, sessionId, history, auto.current?.scene));
+      setSuggestion(await audioApi.suggest(campaignId, sessionId, history, auto.current?.scene, sources.combat));
       setPicker(true);
     } catch (e) {
       setError(audioError(e));
@@ -191,7 +195,7 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     {/* Название вроде «Тема предателя» выдало бы игрокам сюжет. */}
     {!playerView && <SessionButtons tracks={visible} links={links} sessionId={sessionId} active={sounds.active}
       onPlay={(track) => track.kind === "music" ? play(track) : sounds.layer.current?.toggle(track)} />}
-    <div className="audio-video" hidden={playerView} ref={video} />
+    <div className="audio-video" ref={video} />
     <div className="audio-controls">
       {[first, second].map((ref, i) => <audio key={i} ref={ref} preload="none"
         onTimeUpdate={(e) => sync(e.currentTarget)} onLoadedMetadata={(e) => sync(e.currentTarget)}
@@ -227,7 +231,9 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
         {!control.scene && <option value="" disabled hidden>Выберите сцену</option>}
         {!!available.length && Object.entries(AUDIO_SCENES).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
       </select></label>
-      {change && <span>{change.title}</span>}
+      {control.delayed
+        ? <small role="status" className="muted">Сцена сменилась, музыка — чуть позже</small>
+        : change && <span>{change.title}</span>}
       {previous && <button className="btn-ghost" onClick={() => play(previous)}>Вернуть прежний</button>}
       {control.message && <small className="muted">{control.message}</small>}
     </div>}

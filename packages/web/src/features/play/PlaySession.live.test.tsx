@@ -80,7 +80,6 @@ it("без голоса включает подбор, реагирует на �
   fireEvent.change(screen.getByLabelText("Имя участника"), { target: { value: "Страж" } });
   fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
   await screen.findByText("Бой начался → combat");
-  vi.setSystemTime(Date.now() + 100_000);
   fireEvent.click(screen.getByRole("button", { name: "Завершить" }));
   await screen.findByText("tavern");
   expect(suggest).toHaveBeenCalledOnce();

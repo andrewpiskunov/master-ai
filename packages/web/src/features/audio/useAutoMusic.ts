@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
-  autoMusic, type AudioLink, type AudioScene, type AudioTrack, type AutoMusicState,
+  autoMusic, type AudioLink, type AudioScene, type AudioTrack, type AutoMusicSource, type AutoMusicState,
   type LiveMoment, type LiveScene,
 } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
@@ -32,6 +32,7 @@ export function useAutoMusic(input: Input) {
   const enabled = !!music?.enabled && ready;
   const voice = !!music?.voiceActive;
   const [scene, setScene] = useState<AudioScene | null>(null);
+  const [delayed, setDelayed] = useState(false);
   const [message, setMessage] = useState("");
   const previous = useRef<LiveScene>();
   const confirmed = useRef<LiveScene>();
@@ -49,19 +50,22 @@ export function useAutoMusic(input: Input) {
     musicScene.invalidate();
     clearTimeout(chatTimer.current);
     clearTimeout(switchTimer.current);
+    setDelayed(false);
   }
 
-  function apply(next: LiveScene, moment?: LiveMoment | null, manualScene = false) {
+  function apply(next: LiveScene, moment?: LiveMoment | null, source?: AutoMusicSource) {
     const { tracks, links, history, locations, player, switchTrack, stop } = latest.current;
     const before = auto.current?.scene;
-    const decision = autoMusic({ state: auto.current, now: Date.now(), scene: next, moment,
-      manualScene, tracks, links, history, locations, player: player() });
+    const decision = autoMusic({ state: auto.current, now: Date.now(), scene: next, moment, source,
+      tracks, links, history, locations, player: player() });
     const state = decision.state;
     auto.current = state;
     if (state.scene === "combat" && before !== "combat") previous.current = confirmed.current;
+    if (!state.scene) confirmed.current = undefined;
     if (state.scene && state.scene === next.scene) confirmed.current = next;
     setScene(state.scene);
     clearTimeout(switchTimer.current);
+    setDelayed(!!decision.retryAt);
     if (decision.retryAt) {
       // В игре без голоса второго анализа может не быть. Повторно проверяем локально.
       switchTimer.current = setTimeout(() => apply(next), Math.max(0, decision.retryAt - Date.now()));
@@ -72,7 +76,7 @@ export function useAutoMusic(input: Input) {
       if (track) switchTrack(track, decision.reason, decision.documentId);
     }
     if (decision.action === "switch") setMessage("");
-    else if (manualScene || decision.action === "stop") setMessage(decision.reason);
+    else if (source === "manual" || decision.action === "stop") setMessage(decision.reason);
   }
 
   async function ask(source: "start" | "chat" | "end") {
@@ -86,19 +90,25 @@ export function useAutoMusic(input: Input) {
       chatTimer.current = setTimeout(() => void ask(source), wait);
       return;
     }
-    nextRequest.current = now + 60_000;
+    if (source !== "end") nextRequest.current = now + 20_000;
     const key = ++version.current;
     if (source === "chat") chatRequest.current = key;
     const prior = auto.current?.scene ?? null;
     try {
-      const { scene: result } = await audioApi.suggest(campaignId, sessionId, history, prior);
-      if (version.current !== key || latest.current.player().paused || !latest.current.music?.enabled) return;
+      const { scene: result } = await audioApi.suggest(campaignId, sessionId, history, prior, latest.current.combat);
+      if (version.current !== key || latest.current.player().paused || !latest.current.music?.enabled || latest.current.combat) return;
       if (source === "chat" && latest.current.music.voiceActive) return;
+      // Трекер уже закрыл бой. Старые записи не должны продлевать его до следующего запроса.
+      if (source === "end" && result.scene === "combat") {
+        apply(emptyScene(null), "combat_end", "tracker");
+        return;
+      }
       const moment = source === "end" ? "combat_end" : !prior ? "scene_change" : result.moment;
       setMessage("");
-      apply({ ...result, summary: result.reason, documents: result.documents ?? [] }, moment);
+      apply({ ...result, summary: result.reason, documents: result.documents ?? [] }, moment, source === "end" ? "tracker" : "suggest");
     } catch {
       if (version.current !== key) return;
+      if (source === "end") apply(emptyScene(null), "combat_end", "tracker");
       retryAfterError.current = Date.now() + 120_000;
       setMessage("Не удалось определить сцену. Можно выбрать её вручную.");
     }
@@ -109,8 +119,8 @@ export function useAutoMusic(input: Input) {
       const settings = latest.current.music;
       if (settings !== undefined && !settings?.enabled) return;
       version.current++;
-      if (latest.current.combat) apply({ ...next, scene: "combat" });
-      else apply(next, moment);
+      if (latest.current.combat) apply({ ...next, scene: "combat" }, null, "voice");
+      else apply(next, moment, "voice");
     });
     return () => { disconnect(); cancel(); };
   }, []);
@@ -125,10 +135,10 @@ export function useAutoMusic(input: Input) {
     }
     if (combat) {
       fighting.current = true;
-      apply(emptyScene("combat"), "combat_start");
+      apply(emptyScene("combat"), "combat_start", "tracker");
     } else if (fighting.current) {
       fighting.current = false;
-      if (previous.current) apply(previous.current, "combat_end");
+      if (previous.current) apply(previous.current, "combat_end", "tracker");
       else void ask("end");
     } else void ask("start");
   }, [enabled, combat]);
@@ -158,11 +168,11 @@ export function useAutoMusic(input: Input) {
   }, [enabled, shownCard, theme]);
 
   return {
-    scene, message, cancel,
+    scene, delayed, message, cancel,
     toggle() { cancel(); music?.toggle(); },
     choose(value: AudioScene) {
       cancel();
-      apply(emptyScene(value), "scene_change", true);
+      apply(emptyScene(value), "scene_change", "manual");
     },
   };
 }

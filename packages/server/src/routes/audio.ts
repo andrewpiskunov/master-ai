@@ -25,6 +25,7 @@ const youtubeRequest = z.object({ url: z.string().trim().max(4096).transform(you
 const tagRequest = z.object({ ids: AudioIdsSchema, campaignId: AudioIdSchema.optional() }).strict();
 const sceneRequest = z.object({
   sessionId: AudioIdSchema, history: z.array(AudioIdSchema).max(5).default([]), previousScene: AudioSceneSchema.nullish(),
+  combat: z.boolean().optional(),
 }).strict();
 const searchRequest = z.object({
   text: z.string().trim().min(1).max(500), campaignId: AudioIdSchema.optional(),
@@ -162,14 +163,14 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
     });
     api.post("/api/campaigns/:id/audio/suggest", async (req) => {
       const campaignId = campaign(req.params);
-      const { sessionId, history, previousScene } = sceneRequest.parse(req.body);
+      const { sessionId, history, previousScene, combat } = sceneRequest.parse(req.body);
       const session = documentsSvc.get(sessionId);
       if (session?.campaignId !== campaignId || session.type !== "session") {
         throw new AudioError(404, "Выберите игровую сессию этой кампании.");
       }
       const conversation = conversationsSvc.getOrCreateForDocument(campaignId, sessionId);
       const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id), liveSvc.events(sessionId),
-        audioSvc.themeCards(campaignId), previousScene);
+        audioSvc.themeCards(campaignId), previousScene, combat);
       return { scene, tracks: pickAudio(scene, audioSvc.list(), audioSvc.links(campaignId), history).slice(0, 5) };
     });
   });

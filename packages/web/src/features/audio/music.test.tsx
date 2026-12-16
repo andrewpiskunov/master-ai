@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AudioTagsSchema, type AudioScene, type AudioSuggestion, type AudioTrack, type Document } from "@master-ai/shared";
+import { AudioTagsSchema, LiveSceneSchema, type AudioScene, type AudioSuggestion, type AudioTrack, type Document } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { api } from "../../api/client.js";
 import { AudioPlayer } from "./AudioPlayer.js";
 import { CardMusic } from "./CardMusic.js";
 import { MusicPage } from "./MusicPage.js";
+import { musicScene } from "./music-scene.js";
 import { TestBroadcastChannel } from "../play/player-screen.test-utils.js";
 
 function track(title: string, scene: AudioScene): AudioTrack {
@@ -23,9 +24,9 @@ const card: Document = { campaignId: "c", id: "d", type: "location", title: "К�
   contentJson: { type: "doc", content: [] }, createdAt: "", updatedAt: "", status: null };
 const pin = { trackId: tavern.id, campaignId: "c", id: "l", relation: "pinned" as const, documentId: card.id };
 const music = { enabled: true, voiceActive: false, saving: false, toggle: vi.fn() };
-const props = { campaignId: "c", sessionId: "s", music, documents: [card] };
-function result(scene: AudioScene): AudioSuggestion {
-  return { scene: { scene, moment: scene === "combat" ? "combat_start" : "scene_change",
+const props = { campaignId: "c", sessionId: "s", music, documents: [card], combat: false };
+function result(scene: AudioScene, moment: AudioSuggestion["scene"]["moment"] = scene === "combat" ? "combat_start" : "scene_change"): AudioSuggestion {
+  return { scene: { scene, moment,
     reason: "Секрет мастера", energy: 3, moods: [] }, tracks: [] };
 }
 
@@ -44,8 +45,9 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const current = () => document.querySelector(".audio-controls .audio-name");
 const choose = (value: string) => fireEvent.change(screen.getByLabelText("Сейчас"), { target: { value } });
+const delayed = "Сцена сменилась, музыка — чуть позже";
 
-it("начинает сразу, берёт бой из трекера без ИИ, возвращается в таверну через 90 с без второго запроса", async () => {
+it("по трекеру сразу начинает бой и сразу возвращается в таверну без второго запроса", async () => {
   const view = render(<AudioPlayer {...props} />);
   await tick();
   expect(current()).toHaveTextContent("Кружка");
@@ -54,46 +56,168 @@ it("начинает сразу, берёт бой из трекера без И
   expect(screen.getByLabelText("Сейчас")).toHaveValue("combat");
   view.rerender(<AudioPlayer {...props} combat={false} />);
   expect(screen.getByLabelText("Сейчас")).toHaveValue("tavern");
-  await tick(89_999);
-  expect(current()).toHaveTextContent("Battle Theme");
-  await tick(1);
   expect(current()).toHaveTextContent("Кружка");
+  expect(screen.getByText("Таверна → Кружка")).toBeVisible();
+  expect(screen.queryByText(delayed)).toBeNull();
   expect(audioApi.suggest).toHaveBeenCalledOnce();
 });
 
-it("при входе в бой берёт только боевую музыку и запрашивает неизвестную сцену при выходе", async () => {
+it("если прежняя сцена неизвестна, после завершения в трекере сразу применяет ответ модели", async () => {
   const view = render(<AudioPlayer {...props} combat />);
   await tick();
   expect(current()).toHaveTextContent("Battle Theme");
   expect(audioApi.suggest).not.toHaveBeenCalled();
-  await tick(91_000);
   view.rerender(<AudioPlayer {...props} combat={false} />);
   await tick();
   expect(current()).toHaveTextContent("Кружка");
   expect(audioApi.suggest).toHaveBeenCalledOnce();
 });
 
-it("объединяет новые события чата за минуту, передаёт прежнюю сцену и не опрашивает при голосе", async () => {
+it("после очистки трекера отклоняет старый бой и выбирает дорогу на следующем ходе чата", async () => {
+  vi.mocked(audioApi.suggest).mockResolvedValueOnce(result("combat", null)).mockResolvedValueOnce(result("travel", null));
+  const view = render(<AudioPlayer {...props} combat />);
+  await tick();
+  expect(current()).toHaveTextContent("Battle Theme");
+  view.rerender(<AudioPlayer {...props} />);
+  await tick();
+  expect(audioApi.suggest).toHaveBeenLastCalledWith("c", "s", [battle.id], "combat", false);
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("");
+  expect(screen.getByLabelText("Воспроизвести")).toBeEnabled();
+  expect(current()).not.toHaveTextContent("Battle Theme");
+  view.rerender(<AudioPlayer {...props} eventId="дорога" />);
+  await tick();
+  expect(audioApi.suggest).toHaveBeenLastCalledWith("c", "s", [battle.id], null, false);
+  expect(current()).toHaveTextContent("Странствие");
+  expect(screen.getByLabelText("Пауза")).toBeEnabled();
+});
+
+it("при сбое после боя останавливает боевую тему и учитывает паузу после ошибки", async () => {
+  vi.mocked(audioApi.suggest).mockRejectedValueOnce(Error()).mockResolvedValueOnce(result("travel", null));
+  const view = render(<AudioPlayer {...props} combat />);
+  await tick();
+  view.rerender(<AudioPlayer {...props} />);
+  await tick();
+  expect(screen.getByLabelText("Воспроизвести")).toBeEnabled();
+  expect(screen.getByText(/Не удалось определить сцену/)).toBeVisible();
+  view.rerender(<AudioPlayer {...props} eventId="дорога" />);
+  await tick(119_999);
+  expect(audioApi.suggest).toHaveBeenCalledOnce();
+  await tick(1);
+  expect(current()).toHaveTextContent("Странствие");
+});
+
+it.each([null, "scene_change", "combat_end"] as const)("выходит из боя по чату с moment=%s и показывает ожидание до смены трека", async (moment) => {
+  const view = render(<AudioPlayer {...props} />);
+  await tick();
+  vi.mocked(audioApi.suggest).mockResolvedValueOnce(result("combat")).mockResolvedValueOnce(result("travel", moment));
+  view.rerender(<AudioPlayer {...props} eventId="нападение" />);
+  await tick(20_000);
+  expect(current()).toHaveTextContent("Battle Theme");
+  expect(screen.getByText("Бой начался → Battle Theme")).toBeVisible();
+  view.rerender(<AudioPlayer {...props} eventId="дорога" />);
+  await tick(20_000);
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("travel");
+  expect(screen.getByText(delayed)).toBeVisible();
+  expect(screen.queryByText("Бой начался → Battle Theme")).toBeNull();
+  await tick(69_999);
+  expect(current()).toHaveTextContent("Battle Theme");
+  await tick(1);
+  expect(current()).toHaveTextContent("Странствие");
+  expect(screen.getByText("Дорога → Странствие")).toBeVisible();
+  expect(screen.queryByText(delayed)).toBeNull();
+  expect(audioApi.suggest).toHaveBeenCalledTimes(3);
+});
+
+it("не показывает ожидание игрокам и снимает его при ручном выборе", async () => {
+  const view = render(<AudioPlayer {...props} />);
+  await tick();
+  vi.mocked(audioApi.suggest).mockResolvedValueOnce(result("travel"));
+  view.rerender(<AudioPlayer {...props} eventId="дорога" />);
+  await tick(20_000);
+  expect(screen.getByText(delayed)).toBeVisible();
+  view.rerender(<AudioPlayer {...props} eventId="дорога" playerView />);
+  expect(screen.queryByText(delayed)).toBeNull();
+  view.rerender(<AudioPlayer {...props} eventId="дорога" />);
+  choose("combat");
+  expect(screen.queryByText(delayed)).toBeNull();
+  await tick(90_000);
+  expect(current()).toHaveTextContent("Battle Theme");
+});
+
+it("при голосовом анализе без трекера остаётся в бою до двух одинаковых ответов подряд", async () => {
+  render(<AudioPlayer {...props} music={{ ...music, voiceActive: true }} />);
+  await tick();
+  act(() => musicScene.send(LiveSceneSchema.parse({ scene: "combat" }), "combat_start"));
+  await tick(90_000);
+  act(() => musicScene.send(LiveSceneSchema.parse({ scene: "dungeon" }), "scene_change"));
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("combat");
+  expect(current()).toHaveTextContent("Battle Theme");
+  act(() => musicScene.send(LiveSceneSchema.parse({ scene: "travel" }), null));
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("combat");
+  act(() => musicScene.send(LiveSceneSchema.parse({ scene: "travel" }), null));
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("travel");
+  expect(current()).toHaveTextContent("Странствие");
+});
+
+it("голосовой combat_end подтверждает сцену сразу и ждёт 90 секунд с начала трека", async () => {
+  render(<AudioPlayer {...props} music={{ ...music, voiceActive: true }} />);
+  await tick();
+  act(() => musicScene.send(LiveSceneSchema.parse({ scene: "combat" }), "combat_start"));
+  act(() => musicScene.send(LiveSceneSchema.parse({ scene: "travel" }), "combat_end"));
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("travel");
+  expect(screen.getByText(delayed)).toBeVisible();
+  await tick(89_999);
+  expect(current()).toHaveTextContent("Battle Theme");
+  await tick(1);
+  expect(current()).toHaveTextContent("Странствие");
+  expect(screen.queryByText(delayed)).toBeNull();
+});
+
+it("опоздавший ответ из чата до начала боя не возвращает боевую тему после завершения", async () => {
+  const view = render(<AudioPlayer {...props} />);
+  await tick();
+  let finish!: (data: AudioSuggestion) => void;
+  vi.mocked(audioApi.suggest).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  view.rerender(<AudioPlayer {...props} eventId="нападение" />);
+  await tick(20_000);
+  expect(audioApi.suggest).toHaveBeenCalledTimes(2);
+  view.rerender(<AudioPlayer {...props} eventId="нападение" combat />);
+  await tick(90_000);
+  view.rerender(<AudioPlayer {...props} eventId="нападение" />);
+  expect(current()).toHaveTextContent("Кружка");
+  finish(result("combat"));
+  await tick(90_000);
+  expect(current()).toHaveTextContent("Кружка");
+  expect(screen.getByLabelText("Сейчас")).toHaveValue("tavern");
+});
+
+it("объединяет события чата в один запрос раз в 20 секунд и отменяет отложенный запрос при голосе", async () => {
   const view = render(<AudioPlayer {...props} />);
   await tick();
   vi.mocked(audioApi.suggest).mockResolvedValue(result("combat"));
   const chat = (id: string, voiceActive = false) => view.rerender(
     <AudioPlayer {...props} eventId={id} music={{ ...music, voiceActive }} />);
   chat("a");
-  await tick(35_000);
+  await tick(12_000);
   chat("b");
-  await tick(24_999);
+  await tick(7_999);
   expect(audioApi.suggest).toHaveBeenCalledOnce();
   await tick(1);
-  expect(audioApi.suggest).toHaveBeenLastCalledWith("c", "s", [tavern.id], "tavern");
+  expect(audioApi.suggest).toHaveBeenLastCalledWith("c", "s", [tavern.id], "tavern", false);
   expect(current()).toHaveTextContent("Battle Theme");
-  chat("b");
-  await tick(120_000);
-  chat("c", true);
-  chat("d", true);
-  await tick(120_000);
+  chat("c");
+  await tick(19_999);
   chat("d");
   expect(audioApi.suggest).toHaveBeenCalledTimes(2);
+  await tick(1);
+  expect(audioApi.suggest).toHaveBeenCalledTimes(3);
+  chat("e");
+  chat("e", true);
+  chat("f", true);
+  await tick(120_000);
+  chat("f");
+  await tick(20_000);
+  expect(audioApi.suggest).toHaveBeenCalledTimes(3);
 });
 
 it.each(["scene", "pause", "selection", "off", "session"])("запоздавший ответ не меняет музыку после %s", async (action) => {
@@ -129,7 +253,7 @@ it("ручная сцена действует сразу, возврат пре
   fireEvent.click(screen.getByText("Вернуть прежний"));
   expect(current()).toHaveTextContent("Кружка");
   await tick(90_000);
-  vi.mocked(audioApi.suggest).mockResolvedValue({ ...result("travel"), scene: { ...result("travel").scene, moment: null } });
+  vi.mocked(audioApi.suggest).mockResolvedValue(result("travel", null));
   view.rerender(<AudioPlayer {...props} eventId="a" />);
   await tick();
   expect(current()).toHaveTextContent("Кружка");
@@ -156,20 +280,30 @@ it("после ошибки ждёт две минуты, блокировку �
 });
 
 it("уточняет только описание, оставляет список при сбое и запоминает результат", async () => {
-  const search = vi.spyOn(audioApi, "search").mockResolvedValue([{ id: tavern.id, reason: "То самое веселье" }]);
+  let finish!: (hits: { id: string; reason: string }[]) => void;
+  const search = vi.spyOn(audioApi, "search").mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
   render(<MusicPage />);
   await tick();
   const field = screen.getByLabelText("Поиск трека");
   const type = (value: string) => fireEvent.change(field, { target: { value } });
   const enter = () => fireEvent.keyDown(field, { key: "Enter" });
+  const hint = "Enter — подобрать точнее с ИИ";
+  expect(screen.queryByText(hint)).toBeNull();
   type("battle");
+  expect(screen.queryByText(hint)).toBeNull();
   enter();
   await tick(1500);
   type("драка в трактире");
+  expect(field).toHaveAccessibleDescription(hint);
   await tick(1500);
   expect(search).not.toHaveBeenCalled();
+  const local = screen.getAllByRole("listitem").map((row) => row.textContent);
   enter();
+  expect(field).toHaveAccessibleDescription("Подбираю точнее с ИИ…");
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(local);
+  finish([{ id: tavern.id, reason: "То самое веселье" }]);
   await tick();
+  expect(field).not.toHaveAttribute("aria-describedby");
   expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("То самое веселье");
   type("абырвалг");
   search.mockRejectedValueOnce(Error());
@@ -178,11 +312,36 @@ it("уточняет только описание, оставляет спис�
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
   await tick(1);
   expect(screen.getByText("Показаны похожие по меткам")).toBeVisible();
+  expect(screen.queryByText(hint)).toBeNull();
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
   type("драка в трактире");
   enter();
   await tick();
   expect(search).toHaveBeenCalledTimes(2);
+});
+
+it("не предлагает ИИ в фильтре тем и не показывает запоздавший ответ для другого запроса", async () => {
+  let finish!: (hits: { id: string; reason: string }[]) => void;
+  const search = vi.spyOn(audioApi, "search").mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  render(<AudioPlayer {...props} />);
+  await tick();
+  fireEvent.click(screen.getByText("Выбрать трек"));
+  const field = screen.getByLabelText("Поиск трека");
+  fireEvent.change(field, { target: { value: "ночью по дороге" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.change(field, { target: { value: "battle" } });
+  finish([{ id: road.id, reason: "Ночная лесная дорога" }]);
+  await tick();
+  expect(screen.queryByText(/точнее с ИИ|Ночная лесная дорога/)).toBeNull();
+  fireEvent.change(field, { target: { value: "ночью по дороге" } });
+  expect(screen.getByText("Ночная лесная дорога")).toBeVisible();
+  fireEvent.click(screen.getByText("Темы"));
+  const themes = screen.getByLabelText("Поиск по карточке");
+  fireEvent.change(themes, { target: { value: "чужая тема" } });
+  fireEvent.keyDown(themes, { key: "Enter" });
+  await tick(1500);
+  expect(screen.queryByText(/точнее с ИИ/)).toBeNull();
+  expect(search).toHaveBeenCalledOnce();
 });
 
 it("предлагает тему карточки при пустом поле, даёт послушать, сразу передаёт привязку плееру и снимает её", async () => {
@@ -195,6 +354,7 @@ it("предлагает тему карточки при пустом поле,
   fireEvent.click(screen.getByText("Выбрать музыку"));
   const modal = within(screen.getByRole("dialog"));
   expect(modal.getByLabelText("Поиск трека")).toHaveValue("");
+  expect(modal.queryByText(/точнее с ИИ/)).toBeNull();
   expect(modal.getAllByLabelText(/Слушать/)[0]).toHaveAccessibleName("Слушать Кружка");
   fireEvent.click(modal.getByLabelText("Слушать Кружка"));
   expect(modal.getByLabelText("Прослушивание")).toHaveAttribute("src", audioApi.file(tavern.id));

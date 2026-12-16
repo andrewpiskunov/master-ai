@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { searchAudio, type AudioSearchHit, type AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 
@@ -9,14 +9,12 @@ export function useAudioSearch(tracks: AudioTrack[], { campaignId, active = true
   const [text, setText] = useState("");
   const query = active ? text.trim() : "";
   const description = active ? query || hint : "";
-  const [answer, setAnswer] = useState<{ key: string; hits: AudioSearchHit[] }>();
+  const [answer, setAnswer] = useState<{ key: string; hits?: AudioSearchHit[] }>();
   const local = useMemo(() => description ? searchAudio(tracks, description, aliases) : null, [tracks, description, aliases]);
   // Метки и названия тоже меняют состав кандидатов. При вводе пересчитываем только запрос.
   const library = useMemo(() => tracks.map((t) => t.id + ":" + t.updatedAt).sort().join(","), [tracks]);
   const key = query && local && !local.exactCount && tracks.length ? JSON.stringify([campaignId, query.toLowerCase(), library]) : "";
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  const current = useRef(key);
-  current.current = key;
   const refine = useCallback(async () => {
     clearTimeout(timer.current);
     if (!key || !local) return;
@@ -27,20 +25,22 @@ export function useAudioSearch(tracks: AudioTrack[], { campaignId, active = true
       if (cache.size >= 24) cache.delete(cache.keys().next().value!);
       cache.set(key, pending);
     }
+    setAnswer({ key });
     const hits = await pending.catch(() => []);
     if (!hits.length) cache.delete(key);
-    if (key === current.current) setAnswer({ key, hits });
+    setAnswer((last) => last?.key === key ? { key, hits } : last);
   }, [key, query, campaignId, local]);
 
   useEffect(() => {
-    if (!key) return;
+    if (!key || answer?.key === key) return;
     if (cache.has(key)) { void refine(); return; }
     if (local?.understood) return;
     timer.current = setTimeout(refine, 1000);
     return () => clearTimeout(timer.current);
-  }, [key, local, refine]);
+  }, [key, local, refine, answer?.key]);
 
-  const hits = answer?.key === key ? answer.hits : undefined;
+  const activeAnswer = answer?.key === key ? answer : undefined;
+  const hits = activeAnswer?.hits;
   const result = useMemo(() => {
     const reasons = new Map<string, string>();
     if (!local) return { items: tracks, reasons };
@@ -55,21 +55,26 @@ export function useAudioSearch(tracks: AudioTrack[], { campaignId, active = true
     return { items, reasons, heading, headingId: items[exact]?.id };
   }, [tracks, query, local, hits]);
 
-  return { ...result, text, setText, refine, fallback: hits?.length === 0 };
+  let status = "";
+  if (key && !activeAnswer) status = "Enter — подобрать точнее с ИИ";
+  else if (activeAnswer && !hits) status = "Подбираю точнее с ИИ…";
+  else if (hits?.length === 0) status = "Показаны похожие по меткам";
+  return { ...result, text, setText, refine, status };
 }
 
 type Search = ReturnType<typeof useAudioSearch>;
 
 export function AudioSearch({ search, label = "Поиск трека", autoFocus }: { search: Search; label?: string; autoFocus?: boolean }) {
+  const statusId = useId();
   return <>
     <input type="search" autoFocus={autoFocus} aria-label={label} maxLength={500}
       placeholder="Название или описание сцены, например „пьяный бой в таверне“"
-      title="Enter — уточнить подбор по описанию с помощью ИИ"
+      aria-describedby={search.status ? statusId : undefined}
       value={search.text} onChange={(e) => search.setText(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void search.refine(); }
       }} />
-    {search.fallback && <small className="muted">Показаны похожие по меткам</small>}
+    {search.status && <small id={statusId} role="status" className="muted">{search.status}</small>}
   </>;
 }
 

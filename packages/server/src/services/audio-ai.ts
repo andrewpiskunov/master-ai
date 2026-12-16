@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, AudioGenreSchema, AudioMoodSchema, AudioSceneRequestSchema,
-  AudioSceneSchema, AudioTagsSchema, gameLogText, searchAudio, type AudioScene, type AudioSearchHit,
+  AudioSceneSchema, AudioTagsSchema, fallbackLogTitle, parseCombat, searchAudio, stripLogFence, type AudioScene, type AudioSearchHit,
   type AudioTags, type ConversationMessage, type Document, type LiveEvent,
 } from "@master-ai/shared";
 import type { RouteDependencies } from "../routes/dependencies.js";
@@ -73,11 +73,19 @@ const searchTask = `Выбери до 8 наиболее подходящих к
 Верни массив [{"number":1,"reason":"причина по-русски в 3–8 словах"}]. Используй только номера из списка.`;
 const hit = z.object({
   number: z.number().int().positive(),
-  reason: z.string().trim().max(160).refine((s) => {
-    const count = s.split(/\s+/).length;
-    return count >= 3 && count <= 8;
-  }),
+  reason: z.string().trim().catch(""),
 });
+
+function searchReason(text: string, local: string) {
+  const words = text.split(/\s+/);
+  if (words.length < 3) return local;
+  if (words.length <= 8 && text.length <= 160) return words.join(" ");
+  const short = words.slice(0, 8);
+  while (short.join(" ").length > 159) short.pop();
+  if (short.length < 3) return local;
+  if (short.length > 3 && /^(и|с|в|на|для|из|к|по|о|от|—)$/i.test(short[short.length - 1])) short.pop();
+  return short.join(" ").replace(/[.,:;!?…—-]+$/, "") + "…";
+}
 
 export async function searchTracks(deps: Dependencies, text: string, campaignId?: string, ids?: string[]) {
   const excluded = new Set((campaignId ? deps.audioSvc.links(campaignId) : [])
@@ -91,19 +99,42 @@ export async function searchTracks(deps: Dependencies, text: string, campaignId?
   if (Array.isArray(answer)) for (const item of answer) {
     const parsed = hit.safeParse(item);
     if (!parsed.success || parsed.data.number > candidates.length) continue;
-    const id = rows[parsed.data.number - 1].track.id;
-    if (!result.some((r) => r.id === id)) result.push({ id, reason: parsed.data.reason });
+    const { track: { id }, reason } = rows[parsed.data.number - 1];
+    if (!result.some((r) => r.id === id)) result.push({ id, reason: searchReason(parsed.data.reason, reason) });
     if (result.length === 8) break;
   }
   return result;
 }
 
+function sceneTimeline(messages: ConversationMessage[], live: LiveEvent[]) {
+  const limit = 12;
+  // Запись журнала из чата хранится в самом сообщении, а иногда ещё и в его блоке log.
+  const chat = messages.slice(-limit).map(({ createdAt, role, content, meta }, index, recent) => {
+    const body = (role === "assistant" ? stripLogFence(content) : content).trim().replace(/\s+/g, " ").slice(-1200);
+    const title = meta?.log?.title.trim();
+    const prior = recent[index - 1];
+    const repeated = title && (body.includes(title) || (prior?.role === "user" && title === fallbackLogTitle(prior.content)));
+    const text = title && !repeated ? [title.slice(0, 200), body].filter(Boolean).join(" — ") : body;
+    return { at: createdAt, text };
+  });
+  const events = live.slice(-limit).map(({ at, title }) => ({ at, text: title.slice(-1200) }));
+  const rows = [...chat, ...events].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0)).slice(-limit);
+  let tail = "";
+  for (const { at, text } of rows.reverse()) {
+    if (!text) continue;
+    const line = `${at} ${JSON.stringify(text)}\n`;
+    if (line.length + tail.length > 4500) break;
+    tail = line + tail;
+  }
+  return tail;
+}
+
 export async function suggestScene(deps: Dependencies, session: Document, messages: ConversationMessage[], live: LiveEvent[],
-  cards: Pick<Document, "id" | "type" | "title">[], previousScene?: AudioScene | null) {
+  cards: Pick<Document, "id" | "type" | "title">[], previousScene?: AudioScene | null,
+  combat = parseCombat(session.fields.combat).combatants.length > 0) {
   const plan = proseMirrorToText(session.contentJson).slice(0, 3900);
-  const events = gameLogText(messages, live).slice(-2000);
-  const recent = messages.map((m) => `${m.role}: ${m.content}`).join("\n").slice(-11900);
-  const text = [plan, events, recent.slice(-3000)].join("\n").toLowerCase();
+  const events = sceneTimeline(messages, live);
+  const text = [plan, events].join("\n").toLowerCase();
   const mentioned = (card: typeof cards[number]) => Number(text.includes(card.title.toLowerCase()));
   const ids: string[] = [];
   let list = "";
@@ -113,9 +144,16 @@ export async function suggestScene(deps: Dependencies, session: Document, messag
     list += line;
     ids.push(card.id);
   }
-  const chat = recent.slice(-(11850 - plan.length - events.length - list.length));
-  const content = `Прежняя сцена: ${previousScene ?? "неизвестна"}\n${list && "Карточки с темами\n" + list}План сессии\n${plan}\nПоследние события\n${events}\nПоследние сообщения\n${chat}`;
-  const task = `Какая музыка подойдёт к текущей сцене? Ориентируйся на последние события и сообщения.
+  const content = `Прежняя сцена: ${previousScene ?? "неизвестна"}
+Трекер боя: ${combat ? "бой идёт" : "боя нет"}
+${list && "Карточки с темами\n" + list}План сессии
+${plan}
+Журнал и чат от старого к новому, последние строки важнее
+${events}`;
+  const task = `Какая музыка подойдёт к текущей сцене? Последние строки ленты важнее старых записей, плана и прежней сцены.
+Если в трекере идёт бой, выбери combat. Если трекер пуст, выбирай combat только при нападении или бое в конце ленты.
+Новое нападение в рассказе означает combat_start даже без трекера. Старые записи о бое не продлевают его.
+Если после боя герои уже заняты другим, укажи новую сцену и combat_end, даже если в журнале нет записи о конце боя.
 В present укажи номера карточек из списка, которые сейчас в сцене. Не включай тех, о ком лишь говорят. Если неясно, оставь [].
 Сравни с прежней сценой. moment — combat_start при начале боя, combat_end при его завершении,
 scene_change при иной смене сцены или места, null без перемен.

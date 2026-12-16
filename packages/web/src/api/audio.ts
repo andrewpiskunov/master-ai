@@ -45,9 +45,9 @@ export const audioApi = {
     request<AudioTrack[]>(`${tracks}/suggest-tags`, { method: "POST", body: JSON.stringify({ ids, campaignId }) }),
   search: (text: string, campaignId?: string, ids?: string[]) =>
     request<AudioSearchHit[]>("/api/audio/search", { method: "POST", body: JSON.stringify({ text, campaignId, ids }) }),
-  suggest: (campaignId: string, sessionId: string, history: string[], previousScene?: AudioScene | null) =>
+  suggest: (campaignId: string, sessionId: string, history: string[], previousScene?: AudioScene | null, combat?: boolean) =>
     request<AudioSuggestion>(`${campaignAudio(campaignId)}/suggest`, {
-      method: "POST", body: JSON.stringify({ sessionId, history, previousScene }),
+      method: "POST", body: JSON.stringify({ sessionId, history, previousScene, combat }),
     }),
   links: (campaignId: string) => request<AudioLink[]>(`${campaignAudio(campaignId)}/links`),
   trackLinks: (id: string) => request<TrackLink[]>(`${tracks}/${id}/links`),
