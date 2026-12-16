@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { LiveAnalysisSchema, LiveStateSchema } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
@@ -69,6 +70,26 @@ async function play() {
   await screen.findByText("Тайное событие");
   return view;
 }
+
+it("окно модели поверх игры и под уведомлениями, Esc оставляет панель голоса и игру открытыми", async () => {
+  const styles = document.createElement("style");
+  styles.textContent = readFileSync("src/app/styles.css", "utf8");
+  document.head.append(styles);
+  onTestFinished(() => styles.remove());
+  await play();
+  click("Голос");
+  const panel = screen.getByRole("region", { name: "Голосовой режим" });
+  await userEvent.click(await within(panel).findByRole("button", { name: "Сменить" }));
+  const dialog = screen.getByRole("dialog", { name: "Речевая модель" });
+  const layer = (element: Element) => Number(getComputedStyle(element).zIndex);
+  expect(layer(dialog.parentElement!)).toBeGreaterThan(layer(panel.closest(".play-mode")!));
+  expect(layer(document.querySelector(".toaster")!)).toBeGreaterThan(layer(dialog.parentElement!));
+  expect(within(dialog).getByRole("button", { name: "Закрыть" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  expect(dialog).not.toBeInTheDocument();
+  expect(panel).toBeVisible();
+  expect(screen.getByText("Тайное событие")).toBeVisible();
+});
 
 it.each([false, true])("создаёт следующую сессию один раз после финальной фразы, пропустить ожидание — %s", async (skip) => {
   const audio = fakeAudio(), mic = fakeStream();

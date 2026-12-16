@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SpeechClient } from "./speech.js";
-import { isSpeechNoise, samePlayerSpeech, sameSpeech } from "./speech-filter.js";
+import { formatSpeechQuotes, isSpeechNoise, samePlayerSpeech, sameSpeech } from "./speech-filter.js";
 import { speechPrompt } from "./speech-store.js";
 import { makeWav, readPcm } from "./speech-wav.js";
 
@@ -45,7 +45,7 @@ describe("Распознавание", () => {
     vi.stubGlobal("fetch", fetch);
     const send = () => new SpeechClient().transcribe(config, wav, "", new AbortController().signal);
     expect(await send()).toBe("Да");
-    await expect(send()).rejects.toThrow("Запустите сервер");
+    await expect(send()).rejects.toThrow("Проверьте адрес");
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
@@ -112,6 +112,23 @@ describe("Заголовок WAV", () => {
 });
 
 describe("Текст", () => {
+  it.each([
+    ['в таверну"Три цапли"заходит маг.', "в таверну «Три цапли» заходит маг."],
+    ['"Стой!"сказал он:"Кто там?"', "«Стой!» сказал он: «Кто там?»"],
+    ['В "Трёх цаплях", у входа.', "В «Трёх цаплях», у входа."],
+    ["Улица«Ночь»и дом («Свет»).", "Улица «Ночь» и дом («Свет»)."],
+    ['The inn"Three Herons"is open.', 'The inn "Three Herons" is open.'],
+    ['Экраны 12" и 17", вывеска"Бар".', 'Экраны 12" и 17", вывеска «Бар».'],
+    ['Размер 5\'10", план 6"×8".', 'Размер 5\'10", план 6"×8".'],
+    ["Д'Артаньян и О’Брайен", "Д'Артаньян и О’Брайен"],
+    ['В таверну"Три цапли', 'В таверну"Три цапли'],
+    ['Ответ"да"и фраза"без конца', 'Ответ «да» и фраза"без конца'],
+    ["В таверну«Три цапли", "В таверну«Три цапли"],
+  ])("расставляет пробелы только у парных кавычек в реплике %s", (source, expected) => {
+    expect(formatSpeechQuotes(source)).toBe(expected);
+    expect(formatSpeechQuotes(expected)).toBe(expected);
+  });
+
   it("у двух игроков пропускает отдельные короткие ответы и различает отрицание и почти дословное эхо", () => {
     expect(samePlayerSpeech("Я иду!", "Я иду.")).toBe(false);
     expect(samePlayerSpeech("Я открываю большие ворота", "Я не открываю большие ворота")).toBe(false);

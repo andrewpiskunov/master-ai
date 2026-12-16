@@ -1,6 +1,8 @@
 import { vi } from "vitest";
 
 export const savedSpeech = {
+  active: "cloud" as const, language: "ru",
+  models: [{ id: "gigaam-v4" as const, name: "GigaAM v4", size: 247400177, url: "https://example.com", installed: true, compatible: true }],
   local: true, settings: { baseUrl: "http://127.0.0.1:8080", path: "/speech", language: "ru", model: "turbo" },
   hasApiKey: false, fingerprint: "a".repeat(64),
 };

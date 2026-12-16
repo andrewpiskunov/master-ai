@@ -3,10 +3,17 @@ import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
 import {
-  isLocalSpeechServer, SpeechUpdateSchema, type Document, type SpeechSettingsView, type SpeechUpdate,
+  isLocalSpeechServer, SpeechModelSchema, SpeechUpdateSchema,
+  type SpeechModel, type LocalModel, type Document, type SpeechSettingsView, type SpeechUpdate,
 } from "@master-ai/shared";
 import { appSettings, conversations, documents, links, messages } from "../db/schema.js";
 import type { LocalSpeech } from "./local-speech.js";
+import { SpeechError, type SpeechConfig } from "./speech.js";
+
+const preferences = z.object({
+  active: SpeechModelSchema.nullable(), language: z.string(), cloud: SpeechUpdateSchema.nullable(),
+});
+type Preferences = z.infer<typeof preferences>;
 
 const combatSchema = z.object({ combatants: z.array(z.object({ name: z.string() })) });
 
@@ -15,44 +22,105 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 export class SpeechStore {
   constructor(private db: BetterSQLite3Database, readonly localSpeech?: LocalSpeech) {}
 
-  async ensureRunning(signal: AbortSignal) {
-    return this.localSpeech?.managed ? this.localSpeech.ensureRunning(signal) : this.config();
-  }
-
-  // По отпечатку запись узнаёт, что звук пойдёт другому получателю. Берём только публичные поля.
-  // Встроенный сервер после сбоя занимает новый порт, но получатель прежний, и игру прерывать нельзя.
-  fingerprint(): string | null {
-    if (this.localSpeech?.managed) return this.localSpeech.installed ? hash("local-speech") : null;
-    const config = this.config();
-    return config && hash(JSON.stringify(config.settings));
-  }
-
-  config(): SpeechUpdate | null {
-    if (this.localSpeech?.managed) return this.localSpeech.config();
+  private read(): Preferences {
     const row = this.db.select().from(appSettings).where(eq(appSettings.key, "speech")).get();
-    return row ? SpeechUpdateSchema.parse(JSON.parse(row.value)) : null;
+    if (!row) return { active: null, language: "ru", cloud: null };
+    const value = JSON.parse(row.value);
+    // В прежнем формате здесь хранился только совместимый сервис.
+    if ("settings" in value) {
+      const cloud = SpeechUpdateSchema.parse(value);
+      return { active: "cloud", language: cloud.settings.language, cloud };
+    }
+    return preferences.parse(value);
+  }
+
+  private write(value: Preferences) {
+    const set = { value: JSON.stringify(value), updatedAt: new Date().toISOString() };
+    this.db.insert(appSettings).values({ key: "speech", ...set }).onConflictDoUpdate({ target: appSettings.key, set }).run();
+  }
+
+  // Все встроенные модели обрабатывают звук у одного получателя.
+  fingerprint({ active, cloud, language } = this.read()): string | null {
+    if (!active) return null;
+    if (active === "cloud") return cloud && hash(JSON.stringify(cloud.settings));
+    if (!this.localSpeech || this.localSpeech.problem(active, language)) return null;
+    return hash("local-speech");
+  }
+
+  config(): SpeechConfig | null {
+    const { active, language, cloud } = this.read();
+    const local = this.localSpeech;
+    if (active === "cloud") return cloud;
+    if (!active || !local) return null;
+    return { recognize: (pcm, signal) => local.run(active, language, pcm, signal) };
   }
 
   view(): SpeechSettingsView {
-    const config = this.config();
+    const prefs = this.read();
+    const { active, language, cloud } = prefs;
     return {
-      ...(this.localSpeech && { managed: this.localSpeech.managed }),
-      settings: config?.settings ?? null,
-      fingerprint: this.fingerprint(),
-      local: this.localSpeech?.managed || (!!config && isLocalSpeechServer(new URL(config.settings.baseUrl))),
-      hasApiKey: !!config?.apiKey,
+      active, language, settings: cloud?.settings ?? null, hasApiKey: !!cloud?.apiKey,
+      fingerprint: this.fingerprint(prefs),
+      local: active === "cloud" ? !!cloud && isLocalSpeechServer(new URL(cloud.settings.baseUrl)) : !!active,
+      models: this.localSpeech?.catalog(language) ?? [], progress: this.localSpeech?.progress,
+      unavailable: this.localSpeech?.unavailable,
     };
   }
 
-  save({ settings, apiKey }: SpeechUpdate): SpeechSettingsView {
-    const previous = this.config();
+  candidate({ settings, apiKey }: SpeechUpdate): SpeechUpdate {
+    const { cloud, language } = this.read();
     // Даже на одном компьютере другой порт может обслуживать постороннее приложение.
-    if (apiKey === undefined && previous && new URL(previous.settings.baseUrl).origin === new URL(settings.baseUrl).origin) {
-      apiKey = previous.apiKey;
+    if (apiKey === undefined && cloud && new URL(cloud.settings.baseUrl).origin === new URL(settings.baseUrl).origin) {
+      apiKey = cloud.apiKey;
     }
-    const set = { value: JSON.stringify({ settings, apiKey }), updatedAt: new Date().toISOString() };
-    this.db.insert(appSettings).values({ key: "speech", ...set }).onConflictDoUpdate({ target: appSettings.key, set }).run();
+    return { settings: { ...settings, language }, apiKey };
+  }
+
+  save(cloud: SpeechUpdate) {
+    const { language } = this.read();
+    this.write({ active: "cloud", language, cloud: { ...cloud, settings: { ...cloud.settings, language } } });
     return this.view();
+  }
+
+  private local() {
+    if (!this.localSpeech) throw new SpeechError("Нет локального распознавания.");
+    return this.localSpeech;
+  }
+
+  select(active: SpeechModel | null) {
+    const prefs = this.read();
+    if (active === "cloud") {
+      if (!prefs.cloud) throw new SpeechError("Сначала настройте сервис.");
+    } else if (active) {
+      const problem = this.local().problem(active, prefs.language);
+      if (problem) throw new SpeechError(problem);
+    }
+    this.write({ ...prefs, active });
+    return this.view();
+  }
+
+  language(language: string) {
+    const prefs = this.read();
+    prefs.language = language;
+    if (prefs.cloud) prefs.cloud.settings.language = language;
+    if (prefs.active && prefs.active !== "cloud" && !this.localSpeech?.compatible(prefs.active, language)) {
+      prefs.active = null;
+    }
+    this.write(prefs);
+    return this.view();
+  }
+
+  install(model: LocalModel) {
+    const local = this.local();
+    local.install(model, this.read().language, () => {
+      const prefs = this.read();
+      if (!this.fingerprint(prefs) && local.compatible(model, prefs.language)) this.select(model);
+    });
+  }
+
+  async remove(model: LocalModel) {
+    await this.local().remove(model);
+    if (this.read().active === model) this.select(null);
   }
 
   prompt(session: Document): string {

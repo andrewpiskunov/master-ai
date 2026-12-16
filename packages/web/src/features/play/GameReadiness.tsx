@@ -5,7 +5,9 @@ import { api } from "../../api/client.js";
 import { audioApi } from "../../api/audio.js";
 import { systemsApi } from "../../api/systems.js";
 import { CLI_MODELS, DEFAULT_API_MODEL } from "../campaigns/ManageCampaign.js";
-import { SpeechSettingsForm, useSpeechSettings } from "../live/SpeechSettingsForm.js";
+import { SpeechDialog } from "../live/SpeechSettingsForm.js";
+import { useSpeechSettings } from "../live/useSpeechSettings.js";
+import { speechName } from "../live/CloudSpeech.js";
 import "./readiness.css";
 
 function models(campaign: Campaign, cli?: CliProviderInfo) {
@@ -76,26 +78,33 @@ export function GameReadiness({ campaign, documents, createHero }: {
   const hero = empty[0] ?? heroes[0];
   const manage = "/campaigns/" + id + "/manage";
   const ready = !!speech.view?.fingerprint?.trim();
+  const model = ready && speech.view && (speech.view.active === "cloud"
+    ? speech.view.settings?.model || speechName(speech.view) : speechName(speech.view));
+  function chooseSpeech() { setSetup(true); void speech.reload(); }
   const rows = [
     { ok: !!system?.ruleCount, text: system ? system.name + " · разделов правил " + system.ruleCount
       : systemId ? "Не удалось загрузить систему" : "Система не выбрана",
       action: <Link to={system ? "/systems?system=" + encodeURIComponent(system.id) : manage}>{system ? "Правила" : "Выбрать"}</Link> },
     { ...models(campaign, data.cli), action: <Link to={manage}>Настройки кампании</Link> },
-    { ok: ready, text: ready ? "Распознавание настроено" : speech.view ? "Настройте распознавание" : speech.error || "Проверяем распознавание…",
-      action: <button type="button" className="btn-ghost" aria-expanded={setup} onClick={() => setSetup(!setup)}>{setup ? "Свернуть" : "Настроить речь"}</button> },
+    { ok: ready, text: model ? "Распознавание · " + model : speech.view ? "Настройте распознавание" : speech.error || "Проверяем распознавание…",
+      action: <button type="button" className="btn-ghost" aria-haspopup="dialog" onClick={chooseSpeech}>Настроить речь</button> },
     { ok: !!tracks, text: tracks === undefined ? "Не удалось проверить музыку" : "Музыка · доступно треков " + tracks,
       action: <Link to="/music">Фонотека</Link> },
     { ok: !!hero && !empty.length, text: hero ? "Листы героев · заполнено " + (heroes.length - empty.length) + " из " + heroes.length : "Нет героев",
       action: hero ? <Link to={`/campaigns/${id}/documents/${hero.id}`}>Открыть · {hero.title}</Link>
         : <button type="button" className="btn-ghost" onClick={createHero}>Создать героя</button> },
   ];
-  if (!setup && rows.every((r) => r.ok)) return <strong className="game-ready">Всё готово к игре</strong>;
-  return <details className="panel game-ready" open={open} onToggle={(e) => fold(e.currentTarget.open)}>
-    <summary><strong>Готовность к игре</strong> · {rows.filter((r) => r.ok).length} из {rows.length}</summary>
-    <ul>{rows.map(({ text, action, ok }, i) => <li key={i}>
-      <span aria-label={ok ? "Готово" : "Нужно проверить"} role="img">{ok ? "✓" : "!"}</span>
-      <span>{text}</span>{action}
-    </li>)}</ul>
-    {setup && <SpeechSettingsForm form={speech} />}
-  </details>;
+  return <>
+    {rows.every((r) => r.ok) ? <div className="game-ready speech-ready">
+      <strong>Всё готово к игре</strong>
+      <button type="button" className="btn-ghost" aria-haspopup="dialog" onClick={chooseSpeech}>Распознавание · {model}</button>
+    </div> : <details className="panel game-ready" open={open} onToggle={(e) => fold(e.currentTarget.open)}>
+      <summary><strong>Готовность к игре</strong> · {rows.filter((r) => r.ok).length} из {rows.length}</summary>
+      <ul>{rows.map(({ text, action, ok }, i) => <li key={i}>
+        <span aria-label={ok ? "Готово" : "Нужно проверить"} role="img">{ok ? "✓" : "!"}</span>
+        <span>{text}</span>{action}
+      </li>)}</ul>
+    </details>}
+    {setup && <SpeechDialog form={speech} close={() => setSetup(false)} />}
+  </>;
 }

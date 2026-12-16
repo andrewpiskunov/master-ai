@@ -15,6 +15,7 @@ import { ManageCampaign } from "../features/campaigns/ManageCampaign.js";
 import { LinkMap } from "../features/campaigns/LinkMap.js";
 import { SystemsPage } from "../features/systems/SystemsPage.js";
 import { MusicPage } from "../features/audio/MusicPage.js";
+import { SettingsPage } from "../features/live/SpeechSettingsForm.js";
 import { Layout } from "../ui/Layout.js";
 import { ToastProvider } from "../ui/toast.js";
 
@@ -27,6 +28,7 @@ export function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/systems" element={<SystemsPage />} />
             <Route path="/music" element={<MusicPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="/campaigns/:campaignId" element={<CampaignWorkspace />}>
               <Route index element={<CampaignHome />} />
               <Route path="workshop" element={<WorkshopView />} />
