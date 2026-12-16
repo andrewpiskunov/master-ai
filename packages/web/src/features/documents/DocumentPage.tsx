@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Trash2, Bookmark as BookmarkIcon, Printer, EyeOff, MessageCircle, Layers, Link2, Plus, Check, Loader, Image as ImageIcon } from "lucide-react";
-import { getDocumentType, getTemplate, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, sheetPrompt, withSheet, type Document, type Sheet } from "@master-ai/shared";
-import { api } from "../../api/client.js";
+import { getDocumentType, getTemplate, previousSession, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, sheetPrompt, withSheet, type Document, type RecapLog, type Sheet } from "@master-ai/shared";
+import { api, request } from "../../api/client.js";
 import { DocumentEditor, markdownToDoc, type DocumentEditorHandle } from "./editor/DocumentEditor.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
 import { useToast } from "../../ui/toast.js";
@@ -314,15 +314,6 @@ export function DocumentPage() {
     }
   }
 
-  // Предыдущая сессия — с наибольшим номером меньше текущего (для пересказа «Что было в прошлый раз»).
-  function previousSession(): Document | undefined {
-    if (!doc || doc.type !== "session") return undefined;
-    const curNum = typeof doc.fields?.sessionNumber === "number" ? doc.fields.sessionNumber : Infinity;
-    return allDocuments
-      .filter((d) => d.type === "session" && d.id !== doc.id && (typeof d.fields?.sessionNumber === "number" ? d.fields.sessionNumber : 0) < curNum)
-      .sort((a, b) => (Number(b.fields?.sessionNumber ?? 0)) - (Number(a.fields?.sessionNumber ?? 0)))[0];
-  }
-
   // «Заполнить с ИИ» один раздел: стримим содержимое и точечно заменяем раздел в редакторе.
   async function fillSection(heading: string) {
     if (!doc) return;
@@ -331,19 +322,20 @@ export function DocumentPage() {
     const block = sectionFieldBlock(getTemplate(doc.type) ?? "", heading);
     // Раздел-пересказ сессии заполняем из лога предыдущей сессии, а не по шаблону.
     const isRecap = doc.type === "session" && /что было в прошлый раз/i.test(heading);
-    const prev = isRecap ? previousSession() : undefined;
+    const prev = isRecap ? previousSession(doc, allDocuments) : undefined;
     if (isRecap && !prev) { showToast("Нет предыдущей сессии для пересказа"); return; }
     showToast(`ИИ заполняет раздел «${heading}»…`);
     setFillingHeading(heading);
     let out = "";
     try {
+      const recap = prev ? await request<RecapLog>(`/api/documents/${encodeURIComponent(prev.id)}/live/recap-log`) : null;
+      if (currentDocumentId.current !== doc.id) return;
       const prompt = prev
         ? `Ты — соавтор мастера настольных ролевых игр. Составь краткий пересказ «Что было в прошлый раз» ` +
           `для начала сессии «${title}» по логу и заметкам ПРЕДЫДУЩЕЙ сессии «${prev.title}». ` +
           `3–5 предложений: ключевые события, решения игроков, незакрытые нити и клиффхэнгер. ` +
           `Без списков и заголовков, живым языком, по-русски. Упоминай сущности их точными названиями. ` +
           `Верни ЛИШЬ текст пересказа, без строки «## ${heading}».` +
-          `\n\nЛог предыдущей сессии:\n${(typeof prev.fields?.sessionLog === "string" ? prev.fields.sessionLog : "") || "(пусто)"}` +
           `\n\nТекст предыдущей сессии:\n${pmText(prev.contentJson).trim() || "(пусто)"}`
         : `Ты — соавтор мастера настольных ролевых игр. Заполни ТОЛЬКО раздел «${heading}» документа ` +
           `(тип: ${typeLabel}, название: «${title}»). Верни ЛИШЬ содержимое раздела — подписи полей и вписанные значения; ` +
@@ -355,13 +347,16 @@ export function DocumentPage() {
       await streamComplete(
         {
           system: prompt,
-          messages: [{ role: "user", content: `Заполни раздел «${heading}».` }],
+          messages: [{ role: "user", content: (recap ? `Лог предыдущей сессии:\n${recap.log || "(пусто)"}\n\n` : "") + `Заполни раздел «${heading}».` }],
           campaignId: doc.campaignId,
         },
         (chunk) => { out += chunk; },
       );
+      if (currentDocumentId.current !== doc.id) return;
       if (!out.trim()) { showToast("ИИ не вернул текст"); return; }
-      if (editorRef.current?.applySection(heading, out.trim())) showToast(`Раздел «${heading}» заполнен`);
+      const source = recap && prev ? ` «${prev.title}» · записей в запросе ${recap.count}.` +
+        (recap.omittedImportant ? ` Не поместилось со звездой — ${recap.omittedImportant}.` : "") : "";
+      if (editorRef.current?.applySection(heading, out.trim())) showToast(`Раздел «${heading}» заполнен.${source}`);
       else showToast(`Не удалось найти раздел «${heading}»`);
     } catch {
       showToast("Не удалось заполнить раздел");

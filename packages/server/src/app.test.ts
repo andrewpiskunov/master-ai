@@ -291,7 +291,7 @@ describe("LLM endpoint", () => {
   it("fast берёт быструю модель и учитывается в статистике отдельно", async () => {
     const { db } = createDb(":memory:");
     const llm: LLMProvider = new FakeProvider(["обычная"]);
-    llm.forFastTasks = ({ model = "" }) => new FakeProvider([model]);
+    llm.forFastTasks = ({ model = "обычная" }) => new FakeProvider([model]);
     const app = buildApp({ db, llm });
     const { id } = (await app.inject({ method: "POST", url: "/api/campaigns", payload: { name: "Маяк" } })).json();
     const ask = async (fast?: boolean) =>

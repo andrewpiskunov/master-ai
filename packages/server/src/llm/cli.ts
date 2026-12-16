@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { CompleteInput, FastLlmSettings } from "@master-ai/shared";
 import { type CompleteOptions, type LLMProvider, LlmError, estimateTokens } from "./provider.js";
-import { cliSupportsModel, forFastTasks, type CliLaunch } from "./cli-args.js";
+import { cliExecutable, cliSupportsModel, forFastTasks, usageArgs, withKnownFeatures, withoutMcpServers, withoutTools, type CliLaunch } from "./cli-args.js";
+import { CliOutput } from "./cli-output.js";
 import { prepareCliImages, renderPrompt } from "./cli-images.js";
 export { renderPrompt } from "./cli-images.js";
 
@@ -12,6 +13,35 @@ export interface CliProviderConfig extends CliLaunch {
   cwd?: string;
   // Модель, выбранная вместо указанной в аргументах, — для статистики расхода.
   model?: string;
+  // Отключить и серверы инструментов из личных настроек CLI.
+  textOnly?: boolean;
+}
+
+// Короткий служебный вопрос к Codex. Отвечает за 0,1 с, поэтому спрашиваем перед каждым
+// запросом к модели: настройки и версия могли измениться, пока приложение работает.
+function ask(command: string, args: string[], signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(command, args, { timeout: 5000, signal, windowsHide: true, cwd: tmpdir() },
+      (error, stdout) => resolve(error ? "" : stdout));
+  });
+}
+
+// Подгоняет флаги под установленную версию и, если нужен только текст,
+// выключает серверы инструментов из личных настроек.
+export async function codexArgs(command: string, args: string[], textOnly = false, signal?: AbortSignal): Promise<string[]> {
+  if (!textOnly && !args.some((arg) => arg.startsWith("features."))) return args;
+  const features = await ask(command, ["features", "list"], signal);
+  const known = withKnownFeatures(args, features);
+  if (!textOnly) return known;
+  // Серверы из плагинов уже выключены вместе с плагинами, по имени их не отключить.
+  const list = withKnownFeatures(["--config", "features.plugins=false", "--config", "features.apps=false", "mcp", "list", "--json"], features);
+  try {
+    const servers = JSON.parse(await ask(command, list, signal)) as { name: string; enabled?: boolean }[];
+    // Имя с другими знаками через --config не передать, запрос с ним не запустится.
+    return withoutMcpServers(known, servers.filter((s) => s.enabled !== false && /^[\w-]+$/.test(s.name)).map((s) => s.name));
+  } catch {
+    return known;
+  }
 }
 
 export class CliProvider implements LLMProvider {
@@ -19,12 +49,20 @@ export class CliProvider implements LLMProvider {
 
   forFastTasks(settings: FastLlmSettings): LLMProvider {
     if (!cliSupportsModel(this.config.command)) return this;
-    return new CliProvider({ ...this.config, ...forFastTasks(this.config, settings), model: settings.model });
+    return new CliProvider({ ...this.config, ...forFastTasks(this.config, settings), model: settings.model ?? this.config.model, textOnly: true });
+  }
+
+  withoutTools(): LLMProvider {
+    if (!cliSupportsModel(this.config.command)) return this;
+    return new CliProvider({ ...this.config, ...withoutTools(this.config), textOnly: true });
   }
 
   async *complete(input: CompleteInput, opts?: CompleteOptions): AsyncIterable<string> {
     const startedAt = Date.now();
-    const prepared = await prepareCliImages(input, this.config.command, this.config.args);
+    const { command, textOnly } = this.config;
+    const args = cliExecutable(command) === "codex"
+      ? await codexArgs(command, this.config.args, textOnly, opts?.signal) : this.config.args;
+    const prepared = await prepareCliImages(input, command, args);
     try {
       if (opts?.signal?.aborted) return;
       yield* this.run(input, prepared.args, prepared.prompt, startedAt, opts);
@@ -34,6 +72,8 @@ export class CliProvider implements LLMProvider {
   }
 
   private async *run(input: CompleteInput, args: string[], prompt: string, startedAt: number, opts?: CompleteOptions): AsyncIterable<string> {
+    if (opts?.onUsage) args = usageArgs(this.config.command, args);
+    const output = new CliOutput(this.config.command, args);
     const child = spawn(this.config.command, args, {
       stdio: ["pipe", "pipe", "pipe"],
       cwd: this.config.cwd ?? tmpdir(),
@@ -72,9 +112,11 @@ export class CliProvider implements LLMProvider {
       const stdoutIterator = child.stdout[Symbol.asyncIterator]();
       while (true) {
         const next = await Promise.race([stdoutIterator.next(), spawnError]);
+        if (opts?.signal?.aborted) break;
+        const text = output.read(next.done ? "" : next.value as string, !!next.done);
+        outChars += text.length;
+        if (text) yield text;
         if (next.done) break;
-        outChars += (next.value as string).length;
-        yield next.value as string;
       }
 
       const code: number | null = await Promise.race([
@@ -85,11 +127,10 @@ export class CliProvider implements LLMProvider {
       if (code !== 0 && !opts?.signal?.aborted) {
         throw new LlmError(`CLI завершился с кодом ${code}: ${stderr}`);
       }
-      // CLI не отдаёт usage — оцениваем по длине промпта и ответа (при остановке — частичного).
       opts?.onUsage?.({
-        promptTokens: estimateTokens(renderPrompt(input)),
-        completionTokens: estimateTokens(outChars),
-        estimated: true,
+        promptTokens: output.usage?.promptTokens ?? estimateTokens(renderPrompt(input)),
+        completionTokens: output.usage?.completionTokens ?? estimateTokens(outChars),
+        estimated: !output.usage,
         provider: "cli",
         model: this.config.model ? `${this.config.command} (${this.config.model})` : this.config.command,
         durationMs: Date.now() - startedAt,

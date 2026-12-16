@@ -79,7 +79,7 @@ describe("BrainstormService", () => {
     expect(res.seed).toContain("Хор вернётся");
   });
 
-  it("sessionSummary: лог из игрового чата приоритетнее fields.sessionLog; без чата — fallback", async () => {
+  it("sessionSummary: объединяет ручной журнал с игровым чатом", async () => {
     const { db } = createDb(":memory:");
     const docs = new DocumentService(db);
     const conv = new ConversationService(db);
@@ -102,7 +102,7 @@ describe("BrainstormService", () => {
     await svc.sessionSummary(s.id);
     expect(inputs[0]).toContain("[важно] Алдар взломал замок");
     expect(inputs[0]).toContain("взламывает замок"); // хвост чата тоже уходит в сводку
-    expect(inputs[0]).not.toContain("старый ручной лог");
+    expect(inputs[0]).toContain("старый ручной лог");
 
     const s2 = docs.create({ campaignId: "c1", type: "session", title: "Сессия 2", fields: { sessionLog: "старый ручной лог" } });
     await svc.sessionSummary(s2.id);

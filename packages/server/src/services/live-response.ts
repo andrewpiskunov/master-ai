@@ -16,12 +16,15 @@ const answer = z.object({
   energy: z.number().int().min(1).max(5).nullable().catch(null),
   confidence: z.number().min(0).max(1).optional().catch(undefined),
   moment: LiveMomentSchema.nullable().catch(null),
-  present: z.array(z.string()).optional().catch(undefined),
+  present: z.array(z.unknown()).optional().catch(undefined),
   utterances: items, events: items, hints: items,
 });
 const classification = z.object({ n: number, relevant: z.boolean(), speaker: short(120).nullable().catch(null) });
 const event = z.object({ n: number, title: short(200), important: z.boolean().catch(false) });
-const hint = z.object({ title: short(160), check: short(300), outcomes: items, rule: number.nullable().catch(null) });
+const hint = z.object({
+  title: short(160), check: short(300).optional(), checkId: z.string().nullable().catch(null),
+  outcomes: items, rule: number.nullable().catch(null),
+});
 const outcome = z.object({ name: short(80), text: short(600) });
 
 function outcomes(raw: unknown[], checks: SystemCheck[]): LiveHint["outcomes"] {
@@ -54,12 +57,10 @@ export function sameEvent(left: string, right: string): boolean {
   return common * 2 / (a.size + b.size) >= 0.7;
 }
 
-type Context = { included: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string; title: string }[] };
-
-const sameTitle = (title: string) => title.toLowerCase().replace(/ё/g, "е").replace(/[«»"\s]+/g, " ").trim();
+type Context = { included: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string }[]; force?: boolean };
 
 export function parseLiveResponse(
-  text: string, { included, rules, checks, named }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
+  text: string, { included, rules, checks, named, force }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
 ) {
   const wrapped = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
   const raw = wrapped.slice(wrapped.indexOf("{"), wrapped.lastIndexOf("}") + 1);
@@ -73,19 +74,19 @@ export function parseLiveResponse(
     if (!u || u.relevant !== null || changes.has(n)) continue;
     changes.set(n, { ...u, relevant, speaker: u.speaker ?? (relevant ? speaker : null) });
   }
-  if (!data.summary && !changes.size) throw new Error("Нет сводки и разобранных реплик");
-  const inGame = !changes.size || [...changes.values()].some((u) => u.relevant);
+  const inGame = included.length ? [...changes.values()].some((u) => u.relevant) : !!force;
+  const sceneChecked = inGame && (data.scene !== undefined || !!data.summary);
   const moment = inGame ? data.moment : null;
   const moods = data.moods.flatMap((value) => {
     const mood = AudioMoodSchema.safeParse(value);
     return mood.success ? [mood.data] : [];
   });
-  const here = data.present && new Set(data.present.map(sameTitle));
-  const scene: LiveScene = inGame ? {
+  const here = data.present && new Set(data.present.filter((n) => number.safeParse(n).success));
+  const scene: LiveScene = sceneChecked ? {
     summary: data.summary ?? previous.summary,
     scene: data.scene === undefined ? previous.scene : data.scene,
     moods: [...new Set(moods)].slice(0, 3), energy: data.energy, confidence: data.confidence,
-    documents: here ? named.filter((d) => here.has(sameTitle(d.title))).map((d) => d.id).slice(0, 20) : previous.documents,
+    documents: here ? named.filter((_, i) => here.has(i + 1)).map((d) => d.id).slice(0, 20) : previous.documents,
   } : previous;
   const events: Omit<LiveEvent, "id">[] = [];
   if (settings.journal) for (const item of data.events) {
@@ -96,18 +97,22 @@ export function parseLiveResponse(
     if (u?.relevant) events.push({ sessionId: u.sessionId, at: u.startedAt, title, important });
   }
   const hints: LiveHint[] = [];
-  if (settings.hints && moment) for (const item of data.hints) {
+  const hintMoment = moment ?? (force && inGame ? "action" : null);
+  if (settings.hints && hintMoment) for (const item of data.hints) {
     const parsed = hint.safeParse(item);
     if (!parsed.success) continue;
-    const { title, check, rule } = parsed.data;
+    const { title, rule } = parsed.data;
     const source = rule && rules[rule - 1];
-    const results = outcomes(parsed.data.outcomes, checks);
-    if (results.length < 2) continue;
+    const selected = checks.find((c) => c.id === parsed.data.checkId);
+    const check = parsed.data.check ?? selected?.name;
+    const results = outcomes(parsed.data.outcomes, selected ? [selected] : checks);
+    if (results.length < 2 || !check) continue;
     hints.push({
-      id: randomUUID(), moment, title, check, outcomes: results, createdAt,
+      id: randomUUID(), moment: hintMoment, title, check, checkId: selected?.id ?? null, outcomes: results, createdAt,
       rule: source ? { id: source.id, title: [source.bookTitle, source.path.join(" → ")].filter(Boolean).join(": "), page: source.page } : null,
     });
     if (hints.length === 2) break;
   }
-  return { scene, moment, hints, events, changes: [...changes.values()] };
+  if (!included.length && !sceneChecked && !hints.length) throw new Error("Нет сводки и подсказок");
+  return { scene, sceneChecked, moment, hints, events, changes: [...changes.values()] };
 }

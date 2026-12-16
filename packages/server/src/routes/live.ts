@@ -14,7 +14,7 @@ const path = "/api/documents/:id/live";
 
 // Живой анализ сессии: сцена, события, подсказки.
 export function registerLiveRoutes(app: FastifyInstance, deps: Pick<RouteDependencies,
-  "liveSvc" | "documentsSvc" | "campaignsSvc" | "conversationsSvc" | "systemsSvc" | "llmFor" | "trackUsage">): void {
+  "brainstormSvc" | "liveSvc" | "documentsSvc" | "campaignsSvc" | "conversationsSvc" | "systemsSvc" | "llmFor" | "trackUsage">): void {
   const { liveSvc, documentsSvc } = deps;
   const analysis = new LiveAnalysisService(deps);
   function session(raw: unknown, reply: FastifyReply) {
@@ -31,6 +31,11 @@ export function registerLiveRoutes(app: FastifyInstance, deps: Pick<RouteDepende
   app.get(path, (req, reply) => {
     const doc = session(req.params, reply);
     if (doc) return liveSvc.state(doc.id);
+  });
+
+  app.get(path + "/recap-log", (req, reply) => {
+    const doc = session(req.params, reply);
+    if (doc) return deps.brainstormSvc.sessionLog(doc);
   });
 
   app.put(path + "/settings", (req, reply) => {

@@ -1,4 +1,5 @@
-import { activeWorkshopHistory, DOCUMENT_TEMPLATES, gameLogText, realismHint, sheetPrompt, type BrainstormResponse, type ConsistencyIssue, type ImageAttachment, type LlmMessage, type Proposal } from "@master-ai/shared";
+import { activeWorkshopHistory, DOCUMENT_TEMPLATES, recapLog, type Document, realismHint, sheetPrompt, type BrainstormResponse, type ConsistencyIssue, type ImageAttachment, type LlmMessage, type Proposal } from "@master-ai/shared";
+import { textOnly } from "../llm/resolve.js";
 import type { LLMProvider } from "../llm/provider.js";
 import { parseProposals } from "../llm/parse-proposals.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
@@ -150,7 +151,7 @@ export class BrainstormService {
   // «Мир пока что»: сводка кампании по беседе + один открытый вопрос (как в Arks).
   async worldSummary(campaignId: string): Promise<{ summary: string; question: string }> {
     const { conversations, campaigns } = this.deps;
-    const llm = this.deps.llmFor(campaignId);
+    const llm = textOnly(this.deps.llmFor(campaignId));
     const conv = conversations.getOrCreateForCampaign(campaignId);
     const history = activeWorkshopHistory(conversations.listMessages(conv.id));
     if (history.length === 0) return { summary: "", question: "" };
@@ -166,7 +167,7 @@ export class BrainstormService {
         "(1) напиши ОДИН связный абзац «Мир пока что» — что уже вырисовывается: тон, завязка, ключевые сущности, центральный конфликт. Живо и по делу, по-русски, без списков и заголовков. " +
         "Если беседы почти нет — кратко скажи, что мир только начинает складываться. " +
         "(2) Затем с новой строки, начиная строго со слова «ВОПРОС:», задай ОДИН самый важный открытый вопрос, который стоит прояснить дальше." +
-        brief,
+        brief + buildSystemContext(campaigns.systems, campaign?.systemId),
       messages: [{ role: "user", content: `Беседа:\n${transcript}\n\nСделай сводку.` }],
     }, this.track(campaignId, "world"))) {
       out += chunk;
@@ -185,13 +186,14 @@ export class BrainstormService {
   // Проверка кампании на фактические противоречия между документами.
   async checkConsistency(campaignId: string): Promise<{ issues: ConsistencyIssue[] }> {
     const { documents } = this.deps;
-    const llm = this.deps.llmFor(campaignId);
+    const llm = textOnly(this.deps.llmFor(campaignId));
     const docs = documents.listByCampaign(campaignId);
     if (docs.length < 2) return { issues: [] };
     // Хэш содержимого — если ничего не менялось, отдаём кэш без тяжёлого запроса к ИИ.
     const { campaigns } = this.deps;
     const selected = activeSystem(campaigns.systems, campaigns.get(campaignId)?.systemId);
-    const hash = (selected?.id ?? "") + "|" + docs.map((d) => `${d.id}:${d.updatedAt}:${d.status ?? ""}`).sort().join("|");
+    const core = buildSystemContext(campaigns.systems, selected?.id);
+    const hash = (selected?.id ?? "") + "|" + core + "|" + docs.map((d) => `${d.id}:${d.updatedAt}:${d.status ?? ""}`).sort().join("|");
     const cached = this.consistencyCache.get(campaignId);
     if (cached && cached.hash === hash) return cached.result;
     const digest = docs.slice(0, 80).map((d) => {
@@ -207,7 +209,7 @@ export class BrainstormService {
         "статусы (жив/погиб), хронология и даты, отношения, местоположения, взаимоисключающие факты. " +
         "Верни ТОЛЬКО JSON вида {\"issues\":[{\"documents\":[\"«A»\",\"«B»\"],\"contradiction\":\"в чём расхождение\",\"fix\":\"как устранить\"}]}. " +
         "Цитируй ТОЧНЫЕ названия документов из списка. Если явных противоречий нет — верни {\"issues\":[]}. " +
-        "Не выдумывай и не придирайся к стилю — только реальные фактические расхождения.",
+        "Не выдумывай и не придирайся к стилю — только реальные фактические расхождения." + core,
       messages: [{ role: "user", content: `Документы кампании:\n${digest}\n\nНайди противоречия.` }],
     }, this.track(campaignId, "consistency"))) {
       out += chunk;
@@ -217,22 +219,24 @@ export class BrainstormService {
     return result;
   }
 
+  sessionLog(session: Document, conversationId = this.deps.conversations.getOrCreateForDocument(session.campaignId, session.id).id) {
+    const { conversations, live } = this.deps;
+    const entries = live ? live.logMessages(conversationId) : conversations.listMessages(conversationId);
+    return recapLog(entries, live?.events(session.id) ?? [], session.fields.sessionLog);
+  }
+
   // Итоговая сводка сыгранной сессии: ИТОГИ (что было) + ЗАДЕЛ (крючки на следующую).
   async sessionSummary(sessionId: string): Promise<{ summary: string; seed: string }> {
     const { documents } = this.deps;
     const sess = documents.get(sessionId);
     if (!sess) return { summary: "", seed: "" };
-    const llm = this.deps.llmFor(sess.campaignId);
-    // Лог событий игрового чата; для старых сессий — ручной текстовый лог из fields.
-    const conv = this.deps.conversations.getOrCreateForDocument(sess.campaignId, sessionId);
-    const msgs = this.deps.conversations.listMessages(conv.id);
-    const gameLog = gameLogText(msgs, this.deps.live?.events(sessionId));
-    const legacy = typeof sess.fields?.sessionLog === "string" ? sess.fields.sessionLog : "";
-    const log = (gameLog || legacy).slice(0, 4000);
-    const chatTail = msgs.slice(-30)
-      .map((m) => `${m.role === "user" ? "Мастер" : "ИИ"}: ${m.content}`)
-      .join("\n")
-      .slice(0, 4000);
+    const llm = textOnly(this.deps.llmFor(sess.campaignId));
+    const { conversations, live } = this.deps;
+    const conv = conversations.getOrCreateForDocument(sess.campaignId, sessionId);
+    const { log } = this.sessionLog(sess, conv.id);
+    const msgs = live ? live.lastMessages(conv.id, 30) : conversations.listMessages(conv.id).slice(-30);
+    const chat = msgs.map((m) => `${m.role === "user" ? "Мастер" : "ИИ"}: ${m.content}`).join("\n");
+    const chatTail = chat.slice(-4000);
     const text = proseMirrorToText(sess.contentJson).trim().slice(0, 4000);
     const { campaigns } = this.deps;
     const systemId = campaigns.get(sess.campaignId)?.systemId;

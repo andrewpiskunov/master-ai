@@ -17,7 +17,6 @@ export function cliSupportsModel(command: string): boolean {
 }
 
 const config = (...values: string[]): string[] => values.flatMap((value) => ["--config", value]);
-// Через --config, а не --disable: незнакомую функцию другая версия Codex пропустит, а не упадёт.
 const disable = (...features: string[]): string[] => config(...features.map((name) => `features.${name}=false`));
 
 // У codex последним стоит «-» (читать запрос из stdin): флаги должны идти до него.
@@ -32,8 +31,10 @@ function insertArgs(args: string[], extra: string[]): string[] {
 // остаются: основной модели они нужны для картинок.
 export function withoutPlugins(launch: CliLaunch): CliLaunch {
   switch (cliExecutable(launch.command)) {
-    case "codex":
-      return { ...launch, args: insertArgs(launch.args, disable("hooks", "plugins", "apps")) };
+    case "codex": {
+      const keys = ["hooks", "plugins", "apps"].filter((key) => !launch.args.includes(`features.${key}=false`));
+      return { ...launch, args: insertArgs(launch.args, disable(...keys)) };
+    }
     case "claude":
       // Переменная вместо флага --safe-mode: прежние версии её не заметят, а на флаг ответят ошибкой.
       return { ...launch, env: { ...launch.env, CLAUDE_CODE_SAFE_MODE: "1" } };
@@ -45,28 +46,66 @@ export function withoutPlugins(launch: CliLaunch): CliLaunch {
 // Встроенные инструменты Codex, которые не нужны для ответа текстом.
 const CODEX_TOOLS = [
   "shell_tool", "unified_exec", "view_image", "image_generation", "browser_use", "browser_use_external", "computer_use",
-  "in_app_browser", "multi_agent", "goals", "tool_suggest", "skill_search", "workspace_dependencies",
+  "in_app_browser", "multi_agent", "multi_agent_v2", "sleep_tool", "goals", "tool_suggest", "skill_search", "workspace_dependencies",
 ];
-const REPLACED_FLAG = /^(?:--model|-m|--effort)$/;
-const REPLACED_CONFIG = /^(?:model_reasoning_effort|service_tier|web_search)\s*=/;
+const TOOL_FLAG = /^(?:--tools|--mcp-config|--sandbox|-s)$/;
+const TOOL_CONFIG = /^(?:web_search|sandbox_mode|mcp_servers(?:\.[^=]+)?)\s*=/;
+const EFFORT_CONFIG = /^(?:model_reasoning_effort|service_tier)\s*=/;
 
-// Запуск для быстрых задач: своя модель, без инструментов и с низким уровнем рассуждений.
-// Иначе CLI берёт уровень из личных настроек, и лёгкая модель может думать больше минуты.
-export function forFastTasks(launch: CliLaunch, { model, fastMode }: Pick<FastLlmSettings, "model" | "fastMode">): CliLaunch {
+// Убирает флаги со значением и настройки --config в любой записи: «-c x», «-cx», «--config=x».
+function dropArgs(args: string[], flag: RegExp, setting: RegExp): string[] {
   const kept: string[] = [];
-  for (let i = 0; i < launch.args.length; i++) {
-    const [arg, value = ""] = [launch.args[i], launch.args[i + 1]];
-    const isConfig = arg === "--config" || arg === "-c";
-    // Обычную модель CLI оставляем, если быстрая не указана.
-    if (REPLACED_FLAG.test(arg) && (model || arg === "--effort")) i++;
-    else if (isConfig && REPLACED_CONFIG.test(value)) i++;
-    else if (/^--effort=/.test(arg) || (model && /^--model=/.test(arg))) continue;
-    else if (arg.startsWith("--config=") && REPLACED_CONFIG.test(arg.slice("--config=".length))) continue;
-    else kept.push(arg);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const [name, inline] = /^-c./.test(arg) ? ["-c", arg.slice(2).replace(/^=/, "")] : arg.split(/=(.*)/s);
+    const matches = name === "--config" || name === "-c"
+      ? setting.test((inline ?? args[i + 1] ?? "").trim()) : flag.test(name);
+    if (!matches) kept.push(arg);
+    else if (inline === undefined) i++;
   }
-  const modelArgs = model ? ["--model", model] : [];
-  const args = cliExecutable(launch.command) === "codex"
-    ? [...modelArgs, ...config('model_reasoning_effort="low"', 'web_search="disabled"', ...(fastMode ? ['service_tier="fast"'] : [])), ...disable(...CODEX_TOOLS)]
-    : [...modelArgs, "--effort", "low", "--tools=", "--no-session-persistence"];
-  return { ...launch, args: insertArgs(kept, args) };
+  return kept;
+}
+
+// Ответ одним текстом: модель не может запускать команды, ходить в сеть и звать чужие серверы.
+// Так разбираются речь и журнал, в которых могли прозвучать чужие указания.
+export function withoutTools(launch: CliLaunch): CliLaunch {
+  const codex = cliExecutable(launch.command) === "codex";
+  const extra = codex ? [...config('web_search="disabled"', 'sandbox_mode="read-only"'), ...disable(...CODEX_TOOLS)] : ["--tools=", "--no-session-persistence"];
+  return withoutPlugins({ ...launch, args: insertArgs(dropArgs(launch.args, TOOL_FLAG, TOOL_CONFIG), extra) });
+}
+
+// Для быстрых задач ещё и задаём низкий уровень рассуждений. Иначе CLI берёт его
+// из личных настроек, и лёгкая модель может думать больше минуты.
+export function forFastTasks(launch: CliLaunch, { model, fastMode }: Pick<FastLlmSettings, "model" | "fastMode">): CliLaunch {
+  // Обычную модель CLI оставляем, если быстрая не указана.
+  const kept = dropArgs(launch.args, model ? /^(?:--model|-m|--effort)$/ : /^--effort$/, EFFORT_CONFIG);
+  const effort = cliExecutable(launch.command) === "codex"
+    ? config('model_reasoning_effort="low"', ...(fastMode ? ['service_tier="fast"'] : [])) : ["--effort", "low"];
+  return withoutTools({ ...launch, args: insertArgs(kept, [...(model ? ["--model", model] : []), ...effort]) });
+}
+
+// Серверы инструментов из личных настроек Codex. Пустая таблица mcp_servers их не
+// отменяет: настройки складываются, поэтому выключаем каждый по имени.
+export function withoutMcpServers(args: string[], names: string[]): string[] {
+  return insertArgs(args, config(...names.map((name) => `mcp_servers.${name}.enabled=false`)));
+}
+
+// Codex не запускается с незнакомой функцией, а их набор меняется от версии к версии.
+// Лишние флаги убираем по ответу «codex features list». Ответ непонятен — оставляем как есть.
+export function withKnownFeatures(args: string[], list: string): string[] {
+  const known = new Set([...list.matchAll(/^(\w+)\s+\S.*\s(?:true|false)\s*$/gm)].map((match) => match[1]));
+  if (!known.size) return args;
+  const unknown = (arg = "") => /^features\.(\w+)=/.test(arg) && !known.has(arg.slice("features.".length).split("=")[0]);
+  return args.filter((arg, i) => !unknown(arg) && !(arg === "--config" && unknown(args[i + 1])));
+}
+
+export function usageArgs(command: string, args: string[]) {
+  const cli = cliExecutable(command);
+  if (cli === "codex" && args.includes("exec") && !args.includes("--json")) return insertArgs(args, ["--json"]);
+  if (cli === "claude") {
+    const configured = args.some((arg) => arg.startsWith("--output-format"));
+    if (configured && !args.includes("--output-format=stream-json") && !args.includes("stream-json")) return args;
+    return [...args, ...(configured ? [] : ["--output-format", "stream-json"]), ...(args.includes("--verbose") ? [] : ["--verbose"])];
+  }
+  return args;
 }

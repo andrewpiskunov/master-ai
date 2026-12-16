@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cliSupportsModel, forFastTasks, withoutPlugins } from "./cli-args.js";
+import { cliSupportsModel, forFastTasks, withKnownFeatures, withoutMcpServers, withoutPlugins, withoutTools } from "./cli-args.js";
 
 // Аргументы codex без списка отключённых функций — чтобы сравнивать остальное.
 const visible = (args: string[]) => args.filter((arg, i) => !arg.startsWith("features.") && !args[i + 1]?.startsWith("features."));
@@ -36,7 +36,7 @@ describe("запуск для быстрых задач", () => {
     expect(forFastTasks({ command: "claude", args }, { model }).args).toEqual(expected);
   });
 
-  const low = ["--config", 'model_reasoning_effort="low"', "--config", 'web_search="disabled"'];
+  const low = ["--config", 'model_reasoning_effort="low"', "--config", 'web_search="disabled"', "--config", 'sandbox_mode="read-only"'];
   it.each([
     [["exec", "-"], ["exec", "--model", "luna", ...low, "-"]],
     [["exec", "-m", "big", "--color", "never", "-"], ["exec", "--color", "never", "--model", "luna", ...low, "-"]],
@@ -49,10 +49,47 @@ describe("запуск для быстрых задач", () => {
     expect(launch.args.at(-1)).toBe("-");
   });
 
+  it("без смены модели убирает личный xhigh, плагины и серверы инструментов", () => {
+    const { args } = forFastTasks({ command: "codex", args: [
+      "exec", "-m", "big", "-cmodel_reasoning_effort=xhigh", "--config=model_reasoning_effort=xhigh",
+      "-c", "mcp_servers.demo.enabled=true", "-",
+    ] }, {});
+    expect(visible(args)).toEqual(["exec", "-m", "big", ...low, "-"]);
+    expect(disabled(args)).toContain("features.plugins=false");
+    expect(disabled(args)).toContain("features.image_generation=false");
+  });
+
   it("режим Fast включается только по выбору мастера", () => {
     const tier = (fastMode?: boolean) => forFastTasks({ command: "codex", args: ["exec", "-"] }, { model: "luna", fastMode }).args.includes('service_tier="fast"');
     expect(tier()).toBe(false);
     expect(tier(true)).toBe(true);
+  });
+});
+
+describe("ответ без инструментов", () => {
+  it("codex: сохраняет модель и уровень рассуждений, убирает инструменты", () => {
+    const { args } = withoutTools({ command: "codex", args: ["exec", "-m", "big", "-c", 'model_reasoning_effort="xhigh"', "-c", "mcp_servers.demo.command=x", "-s", "workspace-write", "-"] });
+    expect(visible(args)).toEqual(["exec", "-m", "big", "-c", 'model_reasoning_effort="xhigh"', "--config", 'web_search="disabled"', "--config", 'sandbox_mode="read-only"', "-"]);
+    expect(disabled(args)).toEqual(expect.arrayContaining(["features.shell_tool=false", "features.plugins=false"]));
+  });
+
+  it("claude: сохраняет модель и уровень рассуждений", () => {
+    expect(withoutTools({ command: "claude", args: ["-p", "--model=opus", "--effort", "high", "--tools", "Bash"] }).args)
+      .toEqual(["-p", "--model=opus", "--effort", "high", "--tools=", "--no-session-persistence"]);
+  });
+
+  it("убирает функции, которых нет в установленной версии", () => {
+    const args = ["exec", "--config", "features.plugins=false", "--config", "features.goals=false", "--config", 'web_search="disabled"', "-"];
+    const list = "goals                under development  true\nhooks                stable             true\n";
+    expect(withKnownFeatures(args, list)).toEqual(["exec", "--config", "features.goals=false", "--config", 'web_search="disabled"', "-"]);
+    expect(withKnownFeatures(args, "")).toEqual(args);
+    expect(withKnownFeatures(args, "error: unrecognized subcommand 'features'")).toEqual(args);
+  });
+
+  it("выключает личные серверы инструментов по имени", () => {
+    expect(withoutMcpServers(["exec", "-"], ["notes", "my_repl"])).toEqual([
+      "exec", "--config", "mcp_servers.notes.enabled=false", "--config", "mcp_servers.my_repl.enabled=false", "-",
+    ]);
   });
 });
 

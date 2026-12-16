@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { Readable } from "node:stream";
 import { CompleteInputSchema, type LlmRuntimeConfig } from "@master-ai/shared";
+import { buildSystemContext } from "../services/system-context.js";
+import { textOnly } from "../llm/resolve.js";
 import { listModels } from "../llm/openai.js";
 import type { RouteDependencies } from "./dependencies.js";
 
@@ -27,7 +29,10 @@ export function registerLlmRoutes(app: FastifyInstance, deps: Pick<RouteDependen
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
     reply.type("text/plain; charset=utf-8");
     const { campaignId, fast } = parsed.data;
-    return Readable.from(llmFor(campaignId, fast ? "fast" : "main").complete(parsed.data, trackUsage(campaignId, fast ? "quick" : "tools")));
+    const core = campaignId ? buildSystemContext(campaignsSvc.systems, campaignsSvc.get(campaignId)?.systemId) : "";
+    if (core) parsed.data.system = (parsed.data.system ?? "") + core;
+    const llm = fast ? llmFor(campaignId, "fast") : textOnly(llmFor(campaignId));
+    return Readable.from(llm.complete(parsed.data, trackUsage(campaignId, fast ? "quick" : "tools")));
   });
 
   app.get("/api/campaigns/:id/llm-usage", (req) => {

@@ -43,6 +43,18 @@ describe("быстрая модель", () => {
     expect((await requested(provider)).model).toBe("big");
   });
 
+  it("применяет быстрые параметры CLI без отдельной модели и при отсутствии ключа API", () => {
+    const fast = new FakeProvider([]);
+    const forFastTasks = vi.fn(() => fast);
+    const provider = Object.assign(new FakeProvider([]), { forFastTasks });
+    for (const campaign of [cli(), openai(), undefined]) {
+      expect(providerForCampaign(campaign, provider, "fast")).toBe(fast);
+      expect(forFastTasks).toHaveBeenLastCalledWith({ provider: "cli" });
+      expect(providerForCampaign(campaign, provider)).toBe(provider);
+    }
+    expect(forFastTasks).toHaveBeenCalledTimes(3);
+  });
+
   it("меняет модель только у быстрых задач, ключ и адрес берёт у кампании", async () => {
     const campaign = openai({ apiKey: "sk-1", model: "big", baseUrl: "https://host/v1", fast: { provider: "openai", model: "small" } });
     expect(await requested(providerForCampaign(campaign, fallback, "fast"))).toEqual({

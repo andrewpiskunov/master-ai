@@ -12,6 +12,8 @@ export interface LLMProvider {
   complete(input: CompleteInput, opts?: CompleteOptions): AsyncIterable<string>;
   // Тот же провайдер, настроенный на короткие задачи. Нет метода — отдельной настройки нет.
   forFastTasks?(settings: FastLlmSettings): LLMProvider;
+  // Та же модель без инструментов: только ответ текстом.
+  withoutTools?(): LLMProvider;
 }
 
 // Оценка числа токенов по длине текста (для провайдеров без usage):
