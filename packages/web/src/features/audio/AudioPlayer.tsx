@@ -3,6 +3,7 @@ import { ListMusic, Pause, Play, Repeat, SkipForward, Sparkles, Volume2 } from "
 import { pickAudio, type AudioLink, type AudioSuggestion, type AudioTrack, type Document } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { MusicPlayer } from "./music-player.js";
+import { playerRemote, type PlayerState } from "./player-remote.js";
 import { Sounds } from "./Sounds.js";
 import { TrackPicker } from "./TrackPicker.js";
 import { audioError, clockTime } from "./track-info.js";
@@ -29,6 +30,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
   const [history, setHistory] = useState<string[]>([]);
   const [current, setCurrent] = useState<AudioTrack>();
   const [playing, setPlaying] = useState(false);
+  const [startedBy, setStartedBy] = useState<PlayerState["startedBy"]>(null);
   const [volume, setVolume] = useState(savedVolume);
   const [repeat, setRepeat] = useState(false);
   const [time, setTime] = useState(0);
@@ -69,7 +71,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
     setPlaying(false);
   }
 
-  function play(track: AudioTrack, resume = false, recovering = false) {
+  function play(track: AudioTrack, resume = false, recovering = false, by: PlayerState["startedBy"] = "manual") {
     if (!player.current || track.kind !== "music") return;
     if (!recovering) {
       failed.current.clear();
@@ -80,6 +82,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
       setDuration((track.durationMs ?? 0) / 1000);
       selected.current = track;
       setCurrent(track);
+      setStartedBy(by);
       setHistory((prev) => [track.id, ...prev].slice(0, 5));
     }
     setPicker(false);
@@ -89,7 +92,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
 
   // Следующим ставим трек с той же сценой или настроением: после боевой темы не должна
   // включиться таверна. Если похожих нет, идём по списку.
-  function next(recovering = false) {
+  function next(recovering = false, by: PlayerState["startedBy"] = "manual") {
     const from = selected.current;
     const { scenes = [], moods = [], energy } = from?.tags ?? {};
     const index = available.findIndex((t) => t.id === from?.id);
@@ -100,19 +103,31 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
       (t.tags.scenes.some((s) => scenes.includes(s)) || t.tags.moods.some((m) => moods.includes(m))));
     const track = similar.length ? pickAudio({ scene: scenes[0], moods, energy: energy ?? undefined }, similar, links, history)[0].track
       : candidates[0];
-    play(track, false, recovering);
+    play(track, false, recovering, by);
   }
+
+  // Голосовой режим включает трек по id и узнаёт отсюда, что играет и кто это выбрал.
+  useEffect(() => playerRemote.connect({
+    play: (id) => {
+      const track = available.find((t) => t.id === id);
+      if (track) play(track, false, false, "auto");
+    },
+  }), [available]);
+  useEffect(() => {
+    playerRemote.setState({ ...playerRemote.getState(), trackId: current?.id ?? null, playing, startedBy });
+  }, [current, playing, startedBy]);
+  useEffect(() => () => playerRemote.setState({ trackId: null, playing: false, startedBy: null, locked: false }), []);
 
   advance.current = (message) => {
     const track = selected.current;
     if (message && track) {
       failed.current.add(track.id);
       setError(message);
-      next(true);
+      next(true, "auto");
     } else if (repeat && track) {
       player.current?.seek(0);
       play(track, true);
-    } else next();
+    } else next(false, "auto");
   };
 
   async function suggest() {

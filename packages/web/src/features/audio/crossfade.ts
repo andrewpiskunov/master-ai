@@ -4,6 +4,9 @@ export class Crossfade {
   private timer?: ReturnType<typeof setInterval>;
   private revision = 0;
   private fraction = 1;
+  // Поправка громкости записи у текущего и уходящего трека.
+  private gain = 1;
+  private otherGain = 1;
 
   constructor(public current: Deck, private other: Deck, private volume: number) {
     this.setVolume(volume);
@@ -11,8 +14,8 @@ export class Crossfade {
 
   setVolume(volume: number) {
     this.volume = volume;
-    this.current.volume = volume * this.fraction;
-    this.other.volume = volume * (1 - this.fraction);
+    this.current.volume = Math.min(1, volume * this.gain) * this.fraction;
+    this.other.volume = Math.min(1, volume * this.otherGain) * (1 - this.fraction);
   }
 
   pause() {
@@ -24,12 +27,16 @@ export class Crossfade {
     this.setVolume(this.volume);
   }
 
-  async play(src?: string) {
+  async play(src?: string, gain = 1) {
     const revision = ++this.revision;
     clearInterval(this.timer);
     if (src) {
       // При повторном переключении сохраняем более громкий из двух треков.
-      if (this.fraction >= 0.5 || this.other.paused) [this.current, this.other] = [this.other, this.current];
+      if (this.fraction >= 0.5 || this.other.paused) {
+        [this.current, this.other] = [this.other, this.current];
+        this.otherGain = this.gain;
+      }
+      this.gain = gain;
       this.current.pause();
       this.current.src = src;
       this.fraction = this.other.paused ? 1 : 0;

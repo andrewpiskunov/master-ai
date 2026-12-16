@@ -77,11 +77,12 @@ export class AudioService {
     return { track: toTrack(row ?? find()!), created: !!row, needsTitle: !!row && !meta };
   }
 
-  upload(name: string, stream: Readable, signal: AbortSignal, energy?: number, kind: AudioTrack["kind"] = "music") {
+  upload(name: string, stream: Readable, signal: AbortSignal,
+    { kind = "music", energy, loudness }: { kind?: AudioTrack["kind"]; energy?: number; loudness?: number } = {}) {
     return saveAudio(this.dir, name, stream, signal, (file) => {
       const now = new Date().toISOString();
       return toTrack(this.db.insert(audioTracks).values({
-        ...file, source: "file", kind, fileName: file.id, createdAt: now, updatedAt: now,
+        ...file, source: "file", kind, loudness, fileName: file.id, createdAt: now, updatedAt: now,
         tags: JSON.stringify({ energy }),
       }).returning().get());
     });

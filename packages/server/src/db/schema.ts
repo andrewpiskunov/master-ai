@@ -1,4 +1,4 @@
-import { blob, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { blob, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const campaigns = sqliteTable("campaigns", {
   id: text("id").primaryKey(),
@@ -63,6 +63,7 @@ export const audioTracks = sqliteTable("audio_tracks", {
   sourceUrl: text("source_url"),
   kitRevision: text("kit_revision"),
   hidden: integer("hidden").notNull().default(0),
+  loudness: real("loudness"),
   mimeType: text("mime_type"),
   size: integer("size"),
   durationMs: integer("duration_ms"),

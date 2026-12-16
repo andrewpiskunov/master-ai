@@ -4,10 +4,13 @@ import { request } from "./client.js";
 const tracks = "/api/audio/tracks";
 const campaignAudio = (campaignId: string) => `/api/campaigns/${campaignId}/audio`;
 
-function upload(file: File, energy: number | null, progress: (percent: number) => void, kind: AudioTrack["kind"]) {
+type UploadInfo = { kind: AudioTrack["kind"]; energy: number | null; loudness: number | null };
+
+function upload(file: File, { kind, energy, loudness }: UploadInfo, progress: (percent: number) => void) {
   return new Promise<AudioTrack>((resolve, reject) => {
     const params = new URLSearchParams({ name: file.name, kind });
     if (energy !== null) params.set("energy", String(energy));
+    if (loudness !== null) params.set("loudness", loudness.toFixed(1));
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${tracks}?${params}`);
     xhr.responseType = "json";

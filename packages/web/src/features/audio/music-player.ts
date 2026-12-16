@@ -1,6 +1,7 @@
 import type { AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { Crossfade } from "./crossfade.js";
+import { trackGain } from "./energy.js";
 import { YouTubeDeck } from "./youtube.js";
 
 type Events = {
@@ -17,6 +18,7 @@ export class MusicPlayer {
   private loaded?: string;
   private transition?: ReturnType<typeof setInterval>;
   private gain = 1;
+  private videoGain = 1;
 
   constructor(first: HTMLAudioElement, second: HTMLAudioElement, private container: HTMLElement,
     private volume: number, private events: Events) {
@@ -30,7 +32,7 @@ export class MusicPlayer {
   setVolume(volume: number) {
     this.volume = volume;
     this.files.setVolume(volume * this.gain);
-    this.video?.setVolume(volume * this.gain);
+    this.video?.setVolume(Math.min(1, volume * this.videoGain) * this.gain);
   }
 
   seek(seconds: number) {
@@ -87,7 +89,7 @@ export class MusicPlayer {
     this.loaded = track.id;
     if (track.source !== "youtube") {
       this.files.setVolume(this.volume);
-      this.playFile(audioApi.file(track.id));
+      this.playFile(audioApi.file(track.id), trackGain(track));
       return;
     }
     this.files.pause();
@@ -98,12 +100,13 @@ export class MusicPlayer {
       error: (message) => { if (!this.transition) this.fail(message); },
       blocked: () => { if (!this.transition) this.events.blocked(); },
     });
-    this.video.setVolume(this.volume);
+    this.videoGain = trackGain(track);
+    this.setVolume(this.volume);
     void this.video.start(track.externalId!);
   }
 
-  private playFile(src?: string) {
-    void this.files.play(src).catch(() => this.fileError());
+  private playFile(src?: string, gain?: number) {
+    void this.files.play(src, gain).catch(() => this.fileError());
   }
 
   fileError() {

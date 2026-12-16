@@ -5,13 +5,14 @@ import { api } from "../../api/client.js";
 import { audioApi } from "../../api/audio.js";
 import { AudioPlayer } from "./AudioPlayer.js";
 import { MusicPage } from "./MusicPage.js";
+import { playerRemote } from "./player-remote.js";
 import { UploadTracks } from "./UploadTracks.js";
 
 function track(i: number): AudioTrack {
   return {
     id: crypto.randomUUID(), title: `Трек ${i}`, artist: null, album: null, kind: "music", source: "file",
     tags: AudioTagsSchema.parse({ scenes: i === 1 ? ["tavern"] : ["combat"] }),
-    size: null, attribution: null, sourceUrl: null, externalId: null, durationMs: 10000, mimeType: "audio/wav",
+    size: null, attribution: null, sourceUrl: null, externalId: null, durationMs: 10000, loudness: -24, mimeType: "audio/wav",
     tagsConfirmed: false, createdAt: "", updatedAt: "",
   };
 }
@@ -150,7 +151,7 @@ it("выбирает вид при загрузке, фильтрует, пок�
   expect(screen.getByText("Источник")).toHaveAttribute("href", song.sourceUrl);
   fireEvent.change(screen.getByLabelText("Вид загружаемых файлов"), { target: { value: "effect" } });
   fireEvent.change(screen.getByLabelText("Звуковые файлы"), { target: { files: [new File([""], "a.wav")] } });
-  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.any(File), null, expect.any(Function), "effect"));
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.any(File), { kind: "effect", energy: null, loudness: null }, expect.any(Function)));
   fireEvent.change(screen.getByLabelText("Вид трека"), { target: { value: "ambient" } });
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
   fireEvent.click(screen.getByLabelText("Удалить Трек 7"));
@@ -260,6 +261,23 @@ it("затухает файл → YouTube → файл, синхронизиру
   expect(yt.destroy).toHaveBeenCalledOnce();
   expect(container.querySelector("iframe")).toBeNull();
   expect(playing.size).toBe(1);
+});
+
+it("включает трек по просьбе голосового режима и отличает его от выбора мастера", async () => {
+  const songs = [track(1), track(2), { ...track(3), kind: "ambient" as const }];
+  const { unmount } = await game(songs);
+  expect(playerRemote.getState()).toMatchObject({ trackId: null, playing: false });
+  press("Воспроизвести");
+  expect(playerRemote.getState()).toMatchObject({ trackId: songs[0].id, playing: true, startedBy: "manual" });
+  act(() => { playerRemote.play(songs[1].id); });
+  expect(playerRemote.getState()).toMatchObject({ trackId: songs[1].id, startedBy: "auto" });
+  act(() => { playerRemote.play(songs[2].id); playerRemote.play("чужой"); });
+  expect(playerRemote.getState().trackId).toBe(songs[1].id);
+  press("Следующий трек");
+  expect(playerRemote.getState()).toMatchObject({ trackId: songs[0].id, startedBy: "manual" });
+  unmount();
+  expect(playerRemote.getState()).toMatchObject({ trackId: null, playing: false, startedBy: null });
+  expect(playerRemote.play(songs[0].id)).toBe(false);
 });
 
 it("не монтирует отменённое видео и игнорирует запоздалые ответы при быстром переключении", async () => {

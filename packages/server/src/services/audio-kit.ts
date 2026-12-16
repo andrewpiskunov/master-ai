@@ -10,7 +10,7 @@ import { audioTracks } from "../db/schema.js";
 export const audioKitDir = fileURLToPath(new URL("../../audio-kit/", import.meta.url));
 
 function syncEntry(db: BetterSQLite3Database, entry: AudioKitEntry) {
-  const { id, file, kind, title, artist, license, sourceUrl, tags, mimeType, size, durationMs } = entry;
+  const { id, file, kind, title, artist, license, sourceUrl, tags, mimeType, size, durationMs, loudness } = entry;
   const previous = db.select().from(audioTracks).where(eq(audioTracks.id, id)).get();
   if (previous && previous.source !== "bundle") throw Error("UUID занят другим треком.");
   // Хэш описания позволяет не сбрасывать правки мастера при каждом запуске.
@@ -18,7 +18,7 @@ function syncEntry(db: BetterSQLite3Database, entry: AudioKitEntry) {
   if (previous?.kitRevision === kitRevision) return;
   const now = new Date().toISOString();
   const values = {
-    fileName: file, kind, title, artist: artist || null, sourceUrl, mimeType, size, durationMs, kitRevision,
+    fileName: file, kind, title, artist: artist || null, sourceUrl, mimeType, size, durationMs, loudness, kitRevision,
     attribution: [title, artist, license].filter(Boolean).join(" · "),
     tags: previous?.tagsConfirmed ? previous.tags : JSON.stringify(tags), updatedAt: now,
   };

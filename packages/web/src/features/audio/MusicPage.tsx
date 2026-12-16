@@ -170,7 +170,7 @@ export function MusicPage() {
           <div className="audio-name">
             <strong>{title}</strong>{artist && " — " + artist}{album && <span className="muted"> · {album}</span>}
             <small className="muted">{kindNames[track.kind]}{track.source === "youtube" && " · YouTube"} · {!tagsConfirmed && <span className="audio-unchecked">Не проверено · </span>}{tagsText(track)}</small>
-            {track.attribution && <small>Комплект · {track.attribution} {track.sourceUrl &&
+            {track.attribution && <small className="muted">Комплект · {track.attribution.replace([title, artist].filter(Boolean).join(" · ") + " · ", "")} · {track.sourceUrl &&
               <a href={track.sourceUrl} target="_blank" rel="noopener noreferrer">Источник</a>}</small>}
           </div>
           <small className="muted">{durationMs ? clockTime(durationMs / 1000) : "—"}</small>

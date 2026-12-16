@@ -127,6 +127,13 @@
       "when": 1782760100000,
       "tag": "0017_system_books",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1782760200000,
+      "tag": "0018_audio_sources",
+      "breakpoints": true
     }
   ]
 }

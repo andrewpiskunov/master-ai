@@ -3,7 +3,8 @@ import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  AudioBatchSchema, AudioIdSchema, AudioIdsSchema, AudioKindSchema, AudioLinkSchema, AudioPatchSchema, pickAudio,
+  AudioBatchSchema, AudioIdSchema, AudioIdsSchema, AudioKindSchema, AudioLinkSchema, AudioLoudnessSchema, AudioPatchSchema,
+  pickAudio,
 } from "@master-ai/shared";
 import { AudioError, MAX_AUDIO_BYTES } from "../services/audio-files.js";
 import { suggestScene, suggestTags } from "../services/audio-ai.js";
@@ -18,6 +19,7 @@ const uploadQuery = z.object({
   kind: AudioKindSchema.optional(),
   name: z.string().trim().min(1).max(500),
   energy: z.coerce.number().int().min(1).max(5).optional(),
+  loudness: z.coerce.number().pipe(AudioLoudnessSchema).optional(),
 }).strict();
 const youtubeRequest = z.object({ url: z.string().trim().max(4096).transform(youtubeId) }).strict();
 const tagRequest = z.object({ ids: AudioIdsSchema, campaignId: AudioIdSchema.optional() }).strict();
@@ -104,10 +106,10 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
         const onClose = () => abort.abort();
         reply.raw.once("close", onClose);
         try {
-          const { name, energy, kind } = uploadQuery.parse(req.query);
+          const { name, ...info } = uploadQuery.parse(req.query);
           const length = z.coerce.number().int().nonnegative().optional().parse(req.headers["content-length"]);
           if (length && length > MAX_AUDIO_BYTES) throw new AudioError(413, "Выберите файл до 300 МБ.");
-          const track = await audioSvc.upload(name, stream.data, abort.signal, energy, kind);
+          const track = await audioSvc.upload(name, stream.data, abort.signal, info);
           return reply.code(201).send(track);
         } finally {
           reply.raw.off("close", onClose);

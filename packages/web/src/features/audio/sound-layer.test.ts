@@ -3,7 +3,7 @@ import type { AudioTrack } from "@master-ai/shared";
 import { SoundLayer } from "./sound-layer.js";
 
 function track(id: string, kind = "ambient", size = 11 * 1024 * 1024) {
-  return { id, title: id, kind, size, source: "bundle", durationMs: 2000 } as AudioTrack;
+  return { id, title: id, kind, size, source: "bundle", durationMs: 2000, loudness: -24 } as AudioTrack;
 }
 
 const changed = vi.fn();

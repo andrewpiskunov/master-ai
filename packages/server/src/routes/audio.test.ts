@@ -64,7 +64,7 @@ function setup(reply = "") {
   }
   async function upload() {
     const res = await app.inject({
-      method: "POST", url: path + "?name=" + encodeURIComponent("../Море.mp3") + "&energy=3",
+      method: "POST", url: path + "?name=" + encodeURIComponent("../Море.mp3") + "&energy=3&loudness=-31.2",
       headers: { "content-type": "audio/mpeg" }, payload: wav,
     });
     expect(res.statusCode, res.body).toBe(201);
@@ -77,7 +77,7 @@ function kitTrack(file: string) {
   return {
     id: randomUUID(), file, title: "Море", kind: "music", artist: "Ветер", license: "CC-BY-4.0",
     sourceUrl: "https://example.org/song", sha256: createHash("sha256").update(wav).digest("hex"),
-    durationMs: 1000, size: wav.length, mimeType: "audio/wav", tags: { scenes: ["travel"] },
+    durationMs: 1000, loudness: -20.5, size: wav.length, mimeType: "audio/wav", tags: { scenes: ["travel"] },
   };
 }
 
@@ -90,7 +90,7 @@ it("обновляет комплект без копирования, сохр�
   const url = path + "/" + a;
   const tracks = (await app.inject({ url: path })).json<AudioTrack[]>();
   expect(tracks).toHaveLength(3);
-  expect(tracks[0]).toMatchObject({ attribution: "Море · Ветер · CC-BY-4.0", sourceUrl: songs[0].sourceUrl, source: "bundle" });
+  expect(tracks[0]).toMatchObject({ attribution: "Море · Ветер · CC-BY-4.0", sourceUrl: songs[0].sourceUrl, source: "bundle", loudness: -20.5 });
   expect(readdirSync(dir)).toEqual([]);
   const range = await app.inject({ url: url + "/file", headers: { range: "bytes=0-3" } });
   expect([range.statusCode, range.body]).toEqual([206, "RIFF"]);
@@ -188,7 +188,7 @@ it("определяет WAV по байтам, сохраняет под id, о
   const { dir, app, upload } = setup();
   writeFileSync(join(dir, randomUUID() + ".tmp"), "old");
   const track = await upload();
-  expect(track).toMatchObject({ title: "Море", mimeType: "audio/wav", durationMs: 1000, tagsConfirmed: false, tags: { energy: 3 } });
+  expect(track).toMatchObject({ title: "Море", mimeType: "audio/wav", durationMs: 1000, loudness: -31.2, tagsConfirmed: false, tags: { energy: 3 } });
   expect(track).not.toHaveProperty("fileName");
   expect(readdirSync(dir)).toEqual([track.id]);
   const url = path + "/" + track.id + "/file";

@@ -33,6 +33,8 @@ export const AudioTagsSchema = z.object({
 export type AudioTags = z.infer<typeof AudioTagsSchema>;
 
 export const AudioKindSchema = z.enum(["music", "ambient", "effect"]);
+// Средняя громкость записи в дБ: по ней плеер выравнивает треки между собой.
+export const AudioLoudnessSchema = z.number().min(-100).max(0);
 export const YouTubeIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
 const sourceUrl = z.string().url().regex(/^https?:\/\//i);
 
@@ -51,6 +53,7 @@ export const AudioKitEntrySchema = z.object({
   size: z.number().int().positive().safe(),
   mimeType: z.enum(["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/flac", "audio/wav"]),
   durationMs: z.number().int().positive().safe(),
+  loudness: AudioLoudnessSchema,
   tags: AudioTagsSchema.strict(),
 }).strict().refine((entry) => entry.license === "CC0-1.0" || !!entry.artist, "Укажите автора для CC-BY.");
 export type AudioKitEntry = z.infer<typeof AudioKitEntrySchema>;
@@ -69,6 +72,7 @@ export const AudioTrackSchema = z.object({
   mimeType: z.string().nullable(),
   size: z.number().int().nullable(),
   durationMs: z.number().int().nullable(),
+  loudness: AudioLoudnessSchema.nullable(),
   // Автор и лицензия трека из комплекта.
   attribution: z.string().nullable(),
   tags: AudioTagsSchema,

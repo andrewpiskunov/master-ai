@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import type { AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
-import { measureEnergy } from "./energy.js";
+import { estimateEnergy, measureLoudness } from "./energy.js";
 import { kindNames } from "./track-info.js";
 
 type Job = { id: number; name: string; progress?: number; error?: string; done?: boolean };
@@ -31,8 +31,9 @@ export function UploadTracks({ onUpload }: { onUpload: (track: AudioTrack) => vo
     try {
       if (file.size > 300 * 1024 * 1024) throw new Error("Выберите файл до 300 МБ.");
       update(id, { progress: 0 });
-      const energy = await measureEnergy(file);
-      onUpload(await audioApi.upload(file, energy, (progress) => update(id, { progress }), kind));
+      const loudness = await measureLoudness(file);
+      const energy = loudness === null ? null : estimateEnergy(loudness);
+      onUpload(await audioApi.upload(file, { kind, energy, loudness }, (progress) => update(id, { progress })));
       update(id, { done: true });
     } catch (e) {
       update(id, { error: e instanceof Error ? e.message : "Не удалось загрузить. Повторите попытку." });

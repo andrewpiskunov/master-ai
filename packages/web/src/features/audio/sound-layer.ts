@@ -1,5 +1,6 @@
 import type { AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
+import { trackGain } from "./energy.js";
 
 type Sound = {
   id: string;
@@ -73,7 +74,7 @@ export class SoundLayer {
         source.connect(gain);
         gain.connect(context.destination);
         source.start();
-        sound.volume = (value) => { gain.gain.value = value; };
+        sound.volume = (value) => { gain.gain.value = value * trackGain(track); };
         sound.stop = () => { source.stop(); source.disconnect(); gain.disconnect(); };
       } else {
         const media = new Audio(url);
@@ -81,7 +82,7 @@ export class SoundLayer {
         media.volume = 0;
         media.onended = () => this.remove(sound);
         media.onerror = fail;
-        sound.volume = (value) => { media.volume = value; };
+        sound.volume = (value) => { media.volume = Math.min(1, value * trackGain(track)); };
         sound.stop = () => {
           media.onerror = media.onended = null;
           media.pause();

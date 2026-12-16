@@ -29,6 +29,19 @@ it("смешивает два трека 3 секунды с учётом изм
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("применяет поправку громкости к каждому треку отдельно и не превышает предел", async () => {
+  const a = deck(), b = deck();
+  const player = new Crossfade(a, b, 0.5);
+  await player.play("тихий", 4);
+  expect(b.volume).toBe(1);
+  await player.play("громкий", 0.4);
+  vi.advanceTimersByTime(1500);
+  expect([a.volume, b.volume]).toEqual([0.1, 0.5]);
+  vi.advanceTimersByTime(1500);
+  player.setVolume(1);
+  expect([a.volume, b.volume]).toEqual([0.4, 0]);
+});
+
 it("при быстрых переходах, паузе и возврате звучит только выбранный трек", async () => {
   const a = deck(), b = deck();
   const player = new Crossfade(a, b, 0.7);
