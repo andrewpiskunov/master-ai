@@ -75,9 +75,11 @@ describe("Лист в карточке", () => {
     await userEvent.selectOptions(screen.getByLabelText("Команда"), "Лес");
     await userEvent.click(screen.getByLabelText("Скрыт"));
     await waitFor(() => expect(screen.getByText("Сохранено")).toBeVisible(), { timeout: 2000 });
-    expect(api.updateDocument).toHaveBeenLastCalledWith("d", { fields: {
-      tags: ["лес"], gmOnly: true, sheet: { other: { str: 11 }, s: { str: 16, fear: 2, team: "Лес", hidden: true } },
-    } });
+    expect(api.updateDocument).toHaveBeenCalledWith("d", expect.objectContaining({ fields: { gmOnly: true } }));
+    expect(api.updateDocument).toHaveBeenLastCalledWith("d", {
+      expectedUpdatedAt: "y", expectedSystemId: "s", expectedFields: { sheet: { s: {} } },
+      fields: { sheet: { s: { str: 16, fear: 2, team: "Лес", hidden: true } } },
+    });
     fireEvent.change(strength, { target: { value: "" } });
     view.unmount();
     expect(vi.mocked(api.updateDocument).mock.calls.at(-1)?.[1].fields?.sheet).toMatchObject({ s: { fear: 2 } });

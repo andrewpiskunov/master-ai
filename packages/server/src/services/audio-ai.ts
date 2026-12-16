@@ -82,7 +82,7 @@ export async function suggestScene(deps: Dependencies, session: Document, messag
     ids.push(card.id);
   }
   const chat = recent.slice(-(11900 - plan.length - events.length - list.length));
-  const content = `Карточки с темами\n${list}План сессии\n${plan}\nПоследние события\n${events}\nПоследние сообщения\n${chat}`;
+  const content = `${list && "Карточки с темами\n" + list}План сессии\n${plan}\nПоследние события\n${events}\nПоследние сообщения\n${chat}`;
   const task = `Какая музыка подойдёт к текущей сцене? Ориентируйся на последние события и сообщения.
 В present укажи номера карточек из списка, которые сейчас в сцене. Не включай тех, о ком лишь говорят. Если неясно, оставь [].
 Верни {"scene":"ключ сцены","moods":[],"energy":3,"present":[],"reason":"обоснование одной фразой по-русски"}.`;

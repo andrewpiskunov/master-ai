@@ -27,7 +27,7 @@ function HintCard({ hint, systemId, addNote, hide }: {
 
   async function save(journal: boolean) {
     if (!addNote) return;
-    const text = [hint.title, hint.check, ...hint.outcomes.map((o) => `**${o.name}** — ${o.text}`)].filter(Boolean).join("\n\n");
+    const text = journal ? hint.title : [hint.title, hint.check, ...hint.outcomes.map((o) => `**${o.name}** — ${o.text}`)].filter(Boolean).join("\n\n");
     setBusy(true);
     const ok = await addNote(text, journal ? hint.title : undefined);
     setMessage(ok ? (journal ? "Добавлено в журнал" : "Добавлено в чат") : "Не удалось записать. Повторите попытку, когда чат свободен.");

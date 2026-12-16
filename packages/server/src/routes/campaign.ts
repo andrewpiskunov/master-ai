@@ -3,12 +3,15 @@ import { z } from "zod";
 import { NewCampaignSchema, CampaignPatchSchema, type LlmUsage } from "@master-ai/shared";
 import type { LLMProvider } from "../llm/provider.js";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
+import { DocumentConflictError } from "../services/documents.js";
 import { InvalidSystemError } from "../services/campaigns.js";
 import { buildSystemContext } from "../services/system-context.js";
 
 const campaignParams = z.object({ id: z.string().min(1) });
 
 function validationMessage(error: z.ZodError): string {
+  if (error.issues.some((issue) => issue.path[0] === "sheetTransfer")) return "Выберите систему заново и проверьте список карточек.";
+  if (error.issues.some((issue) => issue.path[1] === "cliModel")) return "Введите название модели без пробелов и дефиса в начале.";
   return error.issues.some((issue) => issue.path[0] === "systemId")
     ? "Выберите систему из списка или снимите выбор."
     : error.message;
@@ -91,6 +94,20 @@ export function registerCampaignRoutes(app: FastifyInstance, deps: Pick<RouteDep
     return campaign;
   });
 
+  app.get("/api/campaigns/:id/sheet-preview", (req, reply) => {
+    const params = campaignParams.safeParse(req.params);
+    const system = z.string().min(1).max(100);
+    const query = z.object({ sourceId: system, targetId: system }).safeParse(req.query);
+    if (!params.success || !query.success) return reply.code(400).send({ error: "Проверьте выбор кампании и системы." });
+    try {
+      return campaignsSvc.sheetPreview(params.data.id, query.data.sourceId, query.data.targetId);
+    } catch (error) {
+      if (error instanceof InvalidSystemError) return reply.code(400).send({ error: error.message });
+      if (error instanceof DocumentConflictError) return reply.code(409).send({ error: error.message });
+      throw error;
+    }
+  });
+
   app.patch<IdParams>("/api/campaigns/:id", (req, reply) => {
     const params = campaignParams.safeParse(req.params);
     if (!params.success) return reply.code(400).send({ error: "Проверьте адрес кампании." });
@@ -101,6 +118,7 @@ export function registerCampaignRoutes(app: FastifyInstance, deps: Pick<RouteDep
     try {
       updated = campaignsSvc.update(id, parsed.data);
     } catch (error) {
+      if (error instanceof DocumentConflictError) return reply.code(409).send({ error: error.message });
       if (error instanceof InvalidSystemError) return reply.code(400).send({ error: error.message });
       throw error;
     }

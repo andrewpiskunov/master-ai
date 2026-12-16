@@ -32,5 +32,6 @@ export const liveApi = {
   remove: (id: string, uid: string) => change(`${utterances(id)}/${encodeURIComponent(uid)}`, "DELETE"),
   clear: (id: string, scene = false) => request<{ epoch: number }>(utterances(id) + (scene ? "?scene=1" : ""), { method: "DELETE" }),
   important: (id: string, eventId: string, important: boolean) => change(event(id, eventId), "PATCH", { important }),
+  renameEvent: (id: string, eventId: string, title: string) => change(event(id, eventId), "PATCH", { title }),
   deleteEvent: (id: string, eventId: string) => change(event(id, eventId), "DELETE"),
 };

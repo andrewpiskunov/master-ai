@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { SystemTrackSchema, type GameSystem, type SystemTrack } from "../schemas/game-system.js";
+import { GameSystemFields, SystemTrackSchema, type GameSystem, type SystemTrack } from "../schemas/game-system.js";
 import type { Document } from "../schemas/document.js";
 import { readSheet, sheetSections, withSheet, type ActiveSystem, type Sheet } from "./sheet.js";
 
 export type TrackValue = { value: number; max: number | null };
 export type Combatant = {
+  systemId: string | null;
   id: string;
   name: string;
   documentId: string | null;
@@ -15,6 +16,7 @@ export type Combatant = {
   tracks: Record<string, TrackValue>;
 };
 export type CombatState = {
+  turnOrder: GameSystem["turnOrder"];
   systemId: string | null;
   round: number;
   // null — бой только собирают: ходит первый в списке, и новый участник с большей инициативой встаёт перед ним.
@@ -23,7 +25,7 @@ export type CombatState = {
   // Сохраняем подписи и вид шкал, даже если исходной системы уже нет.
   trackDefinitions: SystemTrack[];
 };
-export type CombatCard = Pick<Document, "id" | "title" | "type"> & Partial<Pick<Document, "fields">>;
+export type CombatCard = Pick<Document, "id" | "title" | "type"> & Partial<Pick<Document, "fields" | "campaignId" | "updatedAt">>;
 type Order = GameSystem["turnOrder"]["kind"];
 
 const hp: SystemTrack = { id: "hp", name: "Хиты", kind: "number", max: null, direction: "down", atLimit: "" };
@@ -55,6 +57,7 @@ const participant = z.object({
   tracks: z.record(z.unknown()).catch({}),
 });
 const savedCombat = z.object({
+  systemId: text.nullable(), turnOrder: GameSystemFields.shape.turnOrder.optional().catch(undefined),
   round: number, turn: number, turnId: text, combatants: z.array(z.unknown()).catch([]),
   trackDefinitions: z.array(z.unknown()).catch([]),
 });
@@ -92,12 +95,19 @@ function ordered(list: Combatant[], order: Order): Combatant[] {
 export function parseCombat(raw: unknown, system?: ActiveSystem): CombatState {
   const result = savedCombat.safeParse(raw);
   const data = result.success ? result.data : savedCombat.parse({});
-  const rules = combatRules(system);
-  const known = new Map<string, SystemTrack>([["hp", hp]]);
-  for (const item of data.trackDefinitions) {
+  const systemId = data.systemId === undefined ? system?.id ?? null : data.systemId;
+  const sameSystem = systemId === (system?.id ?? null);
+  const savedTracks = data.trackDefinitions.flatMap((item) => {
     const parsed = SystemTrackSchema.safeParse(item);
-    if (parsed.success) known.set(parsed.data.id, parsed.data);
-  }
+    return parsed.success ? [parsed.data] : [];
+  });
+  const known = new Map<string, SystemTrack>([["hp", hp]]);
+  for (const track of savedTracks) known.set(track.id, track);
+  // При смене системы даже одноимённая шкала может иметь другой предел.
+  const rules = sameSystem ? combatRules(system) : {
+    tracks: savedTracks,
+    turnOrder: data.turnOrder ?? fallback.turnOrder,
+  };
   const definitions = new Map(rules.tracks.map((t) => [t.id, t]));
   const used = new Set<string>();
   const list: Combatant[] = [];
@@ -120,12 +130,12 @@ export function parseCombat(raw: unknown, system?: ActiveSystem): CombatState {
       definitions.set(key, previous);
       tracks.push(previous);
     }
-    list.push({ id, name: p.name, documentId: p.documentId ?? null, init: p.init ?? 0,
+    list.push({ systemId, id, name: p.name, documentId: p.documentId ?? null, init: p.init ?? 0,
       side: p.side ?? "Противники", acted: p.acted, conditions: p.conditions, tracks: tracksOf(p, tracks) });
   });
   const combatants = ordered(list, rules.turnOrder.kind);
   return {
-    systemId: system?.id ?? null, round: Math.max(1, data.round ?? 1), combatants,
+    systemId, turnOrder: rules.turnOrder, round: Math.max(1, data.round ?? 1), combatants,
     turnId: turnId && used.has(turnId) ? turnId : null,
     trackDefinitions: [...definitions.values()],
   };
@@ -159,6 +169,7 @@ export function advanceTurn(state: CombatState, order: Order): CombatState {
 
 export function addCombatant(state: CombatState, id: string, input: { name: string; init?: number; side?: string; tracks?: Record<string, unknown>; hp?: number },
   system?: ActiveSystem, card?: CombatCard): CombatState {
+  if (state.systemId !== (system?.id ?? null)) return state;
   const parsed = participant.safeParse(input);
   if (!parsed.success) return state;
   const p = parsed.data;
@@ -174,15 +185,15 @@ export function addCombatant(state: CombatState, id: string, input: { name: stri
     numbered += " " + n;
   }
   const added = {
-    id, name: numbered, documentId: card?.id ?? null, init: p.init ?? 0,
+    systemId: state.systemId, id, name: numbered, documentId: card?.id ?? null, init: p.init ?? 0,
     side: p.side ?? (card?.type === "pc" ? "Герои" : "Противники"), acted: false,
     conditions: "", tracks: tracksOf(p, rules.tracks, sheet),
   };
   return { ...state, combatants: ordered([...list, added], rules.turnOrder.kind) };
 }
 
-export function combatSheetFields(doc: Document, c: Combatant, system: ActiveSystem) {
-  if (!sheetSections(doc.type, system.definition).length || doc.id !== c.documentId) return;
+export function combatSheetFields(doc: Pick<Document, "id" | "fields" | "type">, c: Combatant, system: ActiveSystem) {
+  if (c.systemId !== system.id || !sheetSections(doc.type, system.definition).length || doc.id !== c.documentId) return;
   const sheet = readSheet(doc.fields, system.id);
   for (const track of system.definition.tracks) {
     const data = c.tracks[track.id];
@@ -198,7 +209,7 @@ export function combatSheetFields(doc: Document, c: Combatant, system: ActiveSys
 export function combatPrompt(raw: unknown, system?: ActiveSystem) {
   const state = parseCombat(raw, system);
   if (!state.combatants.length) return "";
-  const order = combatRules(system).turnOrder.kind;
+  const order = state.turnOrder.kind;
   const current = currentTurn(state)!;
   const turn = order === "free" ? "свободный порядок" : "ход — " + (order === "sides" ? current.side : current.name);
   const rows = state.combatants.map((c) => {
@@ -221,12 +232,20 @@ export function combatRosterPrompt(system?: ActiveSystem) {
     `Верни только JSON ${JSON.stringify({ combatants: [example] })}. Неизвестные значения пропускай. Если боя нет, верни {"combatants":[]}.`;
 }
 
+export const MAX_COMBAT_REPLY = 64_000;
+export const MAX_CHAT_COMBATANTS = 50;
+const suggestedParticipant = participant.extend({
+  name: z.string().trim().min(1).max(120),
+  side: z.string().trim().max(80).optional(),
+});
+
 export function parseCombatReply(text: string) {
+  if (text.length > MAX_COMBAT_REPLY) return [];
   const raw = /```(?:json)?\s*([\s\S]*?)```/.exec(text)?.[1] ?? text;
   try {
     const data = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-    return savedCombat.parse(data).combatants.flatMap((item) => {
-      const parsed = participant.safeParse(item);
+    return savedCombat.parse(data).combatants.slice(0, MAX_CHAT_COMBATANTS).flatMap((item) => {
+      const parsed = suggestedParticipant.safeParse(item);
       if (!parsed.success) return [];
       const { name, init, side, tracks, hp } = parsed.data;
       return [{ name, init, side, tracks, hp }];

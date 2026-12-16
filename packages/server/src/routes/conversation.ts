@@ -3,7 +3,9 @@ import { z } from "zod";
 import { ImageIdsSchema } from "@master-ai/shared";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
 
-const NewMessageSchema = z.object({ role: z.enum(["user", "assistant"]), content: z.string(), imageIds: ImageIdsSchema.optional() })
+const NewMessageSchema = z.object({ role: z.enum(["user", "assistant"]), content: z.string(), imageIds: ImageIdsSchema.optional(), journal: z.boolean().optional() })
+  .refine((body) => !body.journal || (body.role === "user" && !body.imageIds?.length && body.content.length <= 160),
+    { message: "Для журнала нужен только заголовок до 160 символов." })
   .refine((body) => body.content.trim().length > 0 || (body.imageIds?.length ?? 0) > 0, { message: "Напишите сообщение или прикрепите изображение" });
 const MessageMetaPatchSchema = z.object({
   log: z.object({ title: z.string().min(1), important: z.boolean() }).optional(),
@@ -35,14 +37,18 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Pick<Rout
   });
 
   app.post<IdParams>("/api/documents/:id/conversation/messages", (req, reply) => {
-    const { id } = req.params;
+    const params = z.object({ id: z.string().min(1) }).safeParse(req.params);
     const parsed = NewMessageSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
+    if (!params.success) return reply.code(400).send({ error: "Проверьте адрес документа." });
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message });
+    const { id } = params.data;
     const doc = documentsSvc.get(id);
     if (!doc) return reply.code(404).send({ error: "документ не найден" });
     const images = mediaSvc.getForCampaign(doc.campaignId, parsed.data.imageIds ?? []);
     const conv = conversationsSvc.getOrCreateForDocument(doc.campaignId, id);
-    return reply.code(201).send(conversationsSvc.addMessage(conv.id, parsed.data.role, parsed.data.content, images.length ? { images } : undefined));
+    const meta = parsed.data.journal ? { log: { title: parsed.data.content.trim(), important: false } }
+      : images.length ? { images } : undefined;
+    return reply.code(201).send(conversationsSvc.addMessage(conv.id, parsed.data.role, parsed.data.journal ? parsed.data.content.trim() : parsed.data.content, meta));
   });
 
   // Точечное обновление меты сообщения — переключение важности записи лога в режиме игры.

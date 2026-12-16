@@ -18,11 +18,19 @@ export const FastLlmSettingsSchema = z.object({
 });
 export type FastLlmSettings = z.infer<typeof FastLlmSettingsSchema>;
 
+export function llmOrigin(baseUrl?: string): string | undefined {
+  try {
+    const url = new URL(baseUrl?.trim() || "https://api.openai.com/v1");
+    if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+  } catch { return undefined; }
+}
+
 // Настройки в том виде, в каком их хранит сервер. Ключ наружу не отдаётся.
 export const LlmSettingsSchema = z.object({
   // В патче: нет поля — сохранённый ключ остаётся, пустая строка — удаляется.
   apiKey: z.string().optional(),
   model: z.string().optional(),
+  cliModel: FastLlmSettingsSchema.shape.model,
   // Базовый URL для OpenAI-совместимых API (OpenRouter, локальные модели и т.п.).
   baseUrl: z.string().optional(),
   // Нет поля — быстрые задачи выполняет та же модель, что и остальные.
@@ -63,6 +71,11 @@ export const CampaignPatchSchema = z.object({
   name: z.string().min(1).optional(),
   system: z.string().nullable().optional(),
   systemId: NewCampaignSchema.shape.systemId,
+  sheetTransfer: z.object({
+    sourceId: z.string().min(1).max(100),
+    revision: z.string().regex(/^[0-9a-f]{64}$/),
+    selected: z.array(z.string().min(1).max(100)),
+  }).strict().optional(),
   description: z.string().nullable().optional(),
   realism: RealismSchema.optional(),
   llmProvider: LlmProviderSchema.optional(),

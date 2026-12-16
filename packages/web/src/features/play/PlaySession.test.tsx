@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PlaySession } from "./PlaySession.js";
+import { streamComplete } from "../../api/stream.js";
 import { api } from "../../api/client.js";
 import { systemsApi } from "../../api/systems.js";
 import { GameSystemSchema } from "@master-ai/shared";
@@ -68,7 +69,7 @@ it("показывает лист только мастеру, нумерует 
   const session = { ...sessionDoc, fields: { ...sessionDoc.fields, pins: [npc.id] } };
   vi.mocked(api.listCampaignDocuments).mockResolvedValue([npc]);
   vi.mocked(api.getDocument).mockImplementation(async (id) => id === "npc" ? npc : session);
-  vi.mocked(api.updateDocument).mockImplementation(async (id, patch) => ({ ...(id === "npc" ? npc : session), ...patch }));
+  vi.mocked(api.updateDocument).mockImplementation(async (id, patch) => ({ ...(id === "npc" ? npc : session), ...patch, fields: { ...(id === "npc" ? npc : session).fields, ...patch.fields } }));
   renderSession();
   await userEvent.click(await screen.findByText("Документы"));
   await userEvent.click(await screen.findByRole("button", { name: "Проводник" }));
@@ -84,12 +85,13 @@ it("показывает лист только мастеру, нумерует 
   await userEvent.selectOptions(add, "npc");
   expect(screen.getByRole("button", { name: "Проводник 1" })).toBeVisible();
   await userEvent.click(screen.getAllByRole("button", { name: "Хиты −1" })[1]);
-  expect(vi.mocked(api.updateDocument).mock.calls.every(([id, patch]) => id === "d1" && patch.fields?.pins)).toBe(true);
+  expect(vi.mocked(api.updateDocument).mock.calls.every(([id, patch]) => id === "d1" && Object.keys(patch.fields!).join() === "combat" && patch.expectedUpdatedAt === "x")).toBe(true);
   await userEvent.selectOptions(screen.getByLabelText("Чьи шкалы записать"), "Проводник 2");
   await userEvent.click(screen.getByRole("button", { name: "Записать в карточки" }));
   expect(await screen.findByText("Записано карточек: 1.")).toBeVisible();
   expect(api.updateDocument).toHaveBeenLastCalledWith("npc", {
-    expectedUpdatedAt: "x", fields: { sheet: { s: { hp: 5, hp_max: 9 } } },
+    combatSource: { sessionId: "d1", combatantId: expect.any(String) },
+    expectedUpdatedAt: "x", expectedSystemId: "s", fields: { sheet: { s: { hp: 5, hp_max: 9 } } },
   });
   await userEvent.click(screen.getByText("Документы"));
   expect(await screen.findByText("5 из 9")).toBeVisible();
@@ -150,7 +152,7 @@ describe("native entity links in play mode", () => {
     await userEvent.click(screen.getByRole("button", { name: "Сценарий" }));
     await userEvent.click(link);
     await userEvent.click(screen.getByRole("button", { name: "Закрепить" }));
-    expect(api.updateDocument).toHaveBeenCalledWith("d1", { fields: expect.objectContaining({ pins: ["npc2"] }) });
+    expect(api.updateDocument).toHaveBeenCalledWith("d1", { fields: { pins: ["npc2"] }, expectedUpdatedAt: "x", expectedFields: {} });
   });
 });
 
@@ -351,5 +353,66 @@ describe("editing existing campaign cards during play", () => {
     expect(document.querySelector(".play-viewer")).toHaveTextContent("Иван Проводник");
     expect(api.updateDocument).toHaveBeenCalledWith("npc", expect.objectContaining({ expectedUpdatedAt: "2026-01-01T00:00:00Z" }));
     expect(screen.queryByText("Изменяйте документы вне режима игры")).not.toBeInTheDocument();
+  });
+});
+
+describe("Параллельная игра", () => {
+  const combat = (hp: number) => ({ combatants: [{ id: "p", name: "Рита", hp, maxHp: 10 }] });
+  const start = { ...sessionDoc, fields: { combat: combat(10) } };
+  const latest = { ...sessionDoc, updatedAt: "y", fields: { combat: combat(3), pins: ["npc"] } };
+  const npc = { ...sessionDoc, id: "npc", title: "Барон", type: "npc" };
+
+  async function open() {
+    vi.mocked(api.getDocument).mockResolvedValueOnce(start).mockResolvedValue(latest);
+    vi.mocked(api.listCampaignDocuments).mockResolvedValue([npc, start]);
+    renderSession();
+    await userEvent.click(await screen.findByText("Бой"));
+    expect(await screen.findByRole("spinbutton", { name: "Хиты" })).toHaveValue(10);
+  }
+
+  it.each([true, false])("при конфликте даёт выбрать состояние боя, оставляем своё — %s", async (keep) => {
+    await open();
+    vi.mocked(api.updateDocument).mockRejectedValueOnce({ status: 409 }).mockImplementation(async (_, patch) =>
+      ({ ...latest, fields: { ...latest.fields, ...patch.fields } }));
+    await userEvent.click(screen.getByRole("button", { name: "Хиты −1" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(api.updateDocument).toHaveBeenCalledWith("d1", {
+      expectedUpdatedAt: "x", expectedFields: { combat: start.fields.combat }, fields: { combat: expect.any(Object) },
+    });
+    await userEvent.click(within(dialog).getByText(keep ? "Оставить мои" : "Взять свежие"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("spinbutton", { name: "Хиты" })).toHaveValue(keep ? 9 : 3);
+    expect(api.updateDocument).toHaveBeenCalledTimes(keep ? 2 : 1);
+    if (keep) expect(api.updateDocument).toHaveBeenLastCalledWith("d1", {
+      expectedUpdatedAt: "y", expectedFields: { combat: latest.fields.combat }, fields: { combat: expect.any(Object) },
+    });
+    await userEvent.click(screen.getByText("Документы"));
+    expect(screen.getByRole("button", { name: "Барон" })).toBeVisible();
+  });
+
+  it("при возврате фокуса обновляет бой и закрепления, ничего не записывая", async () => {
+    await open();
+    vi.mocked(api.listCampaignDocuments).mockResolvedValue([latest, npc]);
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Хиты" })).toHaveValue(3));
+    await userEvent.click(screen.getByText("Документы"));
+    expect(screen.getByRole("button", { name: "Барон" })).toBeVisible();
+    expect(api.updateDocument).not.toHaveBeenCalled();
+  });
+
+  it("отбрасывает запоздалый ответ «Из чата» после завершения боя", async () => {
+    await open();
+    let reply!: () => void;
+    vi.mocked(streamComplete).mockImplementation((_, chunk) => new Promise((resolve) => {
+      reply = () => { chunk('{"combatants":[{"name":"Поздний"}]}'); resolve(""); };
+    }));
+    vi.mocked(api.updateDocument).mockResolvedValue({ ...sessionDoc, fields: { combat: null } });
+    await userEvent.click(screen.getByRole("button", { name: "Из чата" }));
+    await waitFor(() => expect(streamComplete).toHaveBeenCalledOnce());
+    await userEvent.click(screen.getByText("Завершить"));
+    await act(async () => reply());
+    expect(screen.getByText("Бой ещё не начался")).toBeVisible();
+    expect(api.updateDocument).toHaveBeenCalledTimes(1);
+    expect(api.updateDocument).toHaveBeenCalledWith("d1", expect.objectContaining({ fields: { combat: null } }));
   });
 });

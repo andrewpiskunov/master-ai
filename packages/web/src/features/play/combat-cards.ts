@@ -1,7 +1,8 @@
 import {
-  addCombatant, combatSheetFields, parseCombatReply,
+  addCombatant, combatSheetFields, MAX_CHAT_COMBATANTS, parseCombatReply, readSheet,
   type ActiveSystem, type Combatant, type CombatCard, type CombatState, type Document,
 } from "@master-ai/shared";
+import { waitForFields } from "../documents/field-saves.js";
 import { api } from "../../api/client.js";
 
 export function addFromChat(state: CombatState, reply: string, cards: CombatCard[], system?: ActiveSystem) {
@@ -9,8 +10,10 @@ export function addFromChat(state: CombatState, reply: string, cards: CombatCard
   const existing = new Set(state.combatants.map((c) => c.name.toLowerCase()));
   let next = state;
   for (const item of found) {
+    if (next.combatants.length >= MAX_CHAT_COMBATANTS) break;
     const name = item.name.toLowerCase();
     if (existing.has(name)) continue;
+    existing.add(name);
     const matches = cards.filter((d) => d.title.trim().toLowerCase() === name);
     // По одному имени нельзя безопасно выбрать одну из двух разных карточек.
     const card = matches.length === 1 ? matches[0] : undefined;
@@ -20,24 +23,52 @@ export function addFromChat(state: CombatState, reply: string, cards: CombatCard
   return { next, found: found.length, added: next.combatants.length - state.combatants.length };
 }
 
-export async function saveCombatCards(campaignId: string, system: ActiveSystem, participants: Combatant[]) {
+export function cardChanges(card: CombatCard, c: Combatant, system: ActiveSystem) {
+  const fields = combatSheetFields({ ...card, fields: card.fields ?? {} }, c, system);
+  if (!fields) return [];
+  const before = readSheet(card.fields ?? {}, system.id);
+  const after = readSheet(fields, system.id);
+  return system.definition.tracks.flatMap(({ id, name }) => [id, id + "_max"].flatMap((key) => {
+    if (before[key] === after[key]) return [];
+    const label = (id === key ? "" : "макс. ") + name.toLowerCase();
+    return [label + " " + (before[key] ?? "—") + " → " + (after[key] ?? "—")];
+  }));
+}
+
+export async function saveCombatCards(campaignId: string, system: ActiveSystem, participants: Combatant[], cards: CombatCard[], sessionId?: string) {
   const saved: Document[] = [];
+  const refreshed: Document[] = [];
   const errors: string[] = [];
+  if (sessionId) {
+    try { await waitForFields(sessionId); }
+    catch { return { saved, refreshed, errors: ["Сначала сохраните бой и проверьте шкалы."] }; }
+  }
   for (const c of participants) {
-    if (!c.documentId) continue;
+    const current = cards.find((card) => card.id === c.documentId);
+    if (!current?.fields || current.campaignId !== campaignId || current.updatedAt === undefined || c.systemId !== system.id) {
+      errors.push(c.name + " — проверьте карточку и систему кампании.");
+      continue;
+    }
+    const fields = combatSheetFields({ ...current, fields: current.fields }, c, system);
+    if (!fields) {
+      errors.push(c.name + " — у карточки нет листа.");
+      continue;
+    }
     try {
-      const current = await api.getDocument(c.documentId);
-      const fields = combatSheetFields(current, c, system);
-      if (!fields || current.campaignId !== campaignId) {
-        errors.push(`${c.name} — проверьте карточку и систему кампании.`);
-        continue;
-      }
-      saved.push(await api.updateDocument(current.id, { fields, expectedUpdatedAt: current.updatedAt }));
+      saved.push(await api.updateDocument(current.id, {
+        ...(sessionId && { combatSource: { sessionId, combatantId: c.id } }),
+        fields: { sheet: { [system.id]: readSheet(fields, system.id) } }, expectedUpdatedAt: current.updatedAt, expectedSystemId: system.id,
+      }));
     } catch (error) {
-      errors.push(error && typeof error === "object" && "status" in error && error.status === 409
-        ? `${c.name} — карточка изменилась. Сверьте значения и повторите запись.`
-        : `${c.name} — не удалось записать. Проверьте доступность карточки.`);
+      if (error && typeof error === "object" && "status" in error && error.status === 409) {
+        const latest = await api.getDocument(current.id).catch(() => undefined);
+        if (latest?.campaignId === campaignId) refreshed.push(latest);
+        const reason = error instanceof Error ? error.message : "карточка изменилась. Сверьте значения и повторите запись.";
+        errors.push(c.name + " — " + reason);
+      } else {
+        errors.push(c.name + " — не удалось записать. Проверьте доступность карточки.");
+      }
     }
   }
-  return { saved, errors };
+  return { saved, refreshed, errors };
 }

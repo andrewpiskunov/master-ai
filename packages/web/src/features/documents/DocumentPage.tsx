@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Trash2, Bookmark as BookmarkIcon, Printer, EyeOff, MessageCircle, Layers, Link2, Plus, Check, Loader, Image as ImageIcon } from "lucide-react";
-import { getDocumentType, getTemplate, previousSession, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, sheetPrompt, withSheet, type Document, type RecapLog, type Sheet } from "@master-ai/shared";
+import { getDocumentType, getTemplate, previousSession, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, readSheet, sheetPrompt, withSheet, type Document, type RecapLog, type Sheet } from "@master-ai/shared";
 import { api, request } from "../../api/client.js";
 import { DocumentEditor, markdownToDoc, type DocumentEditorHandle } from "./editor/DocumentEditor.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
@@ -69,6 +69,8 @@ export function DocumentPage() {
   const [sheetStatus, setSheetStatus] = useState("");
   const pendingSheet = useRef<{ flush: (keepalive?: boolean) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
   const sheetRevision = useRef(0);
+  const sheetBase = useRef<Sheet>({});
+  const sheetDirty = useRef(false);
   useEffect(() => {
     const hide = () => pendingSheet.current?.flush(true);
     window.addEventListener("pagehide", hide);
@@ -133,6 +135,7 @@ export function DocumentPage() {
     if (!pageActive.current || currentDocumentId.current !== updated.id || started.visit !== documentVisit.current) return false;
     const retainAvatar = started.image !== imageRefreshVersion.current;
     const nextFields = { ...(!system || started.fields === fieldsRef.current ? updated.fields : fieldsRef.current) };
+    if (sheetDirty.current) nextFields.sheet = fieldsRef.current.sheet;
     if (retainAvatar) {
       delete nextFields.avatarImageId;
       if (typeof fieldsRef.current.avatarImageId === "string") nextFields.avatarImageId = fieldsRef.current.avatarImageId;
@@ -164,6 +167,8 @@ export function DocumentPage() {
       setStatus(d.status ?? "");
       setContentJson(d.contentJson);
       fieldsRef.current = d.fields ?? {};
+      sheetBase.current = {};
+      sheetDirty.current = false;
       setFields(fieldsRef.current);
       savedRef.current = { title: d.title, content: JSON.stringify(d.contentJson) };
     }).catch(() => { if (active) showToast("Не удалось загрузить документ"); });
@@ -186,19 +191,24 @@ export function DocumentPage() {
 
   // Мгновенно сохраняет «тег» (статус, отношение, пометку) — как в Arks, без кнопки «Сохранить».
   async function patchDoc(p: { status?: string | null; fields?: Record<string, unknown> }) {
-    if (!documentId) return;
+    if (!documentId || !doc) return;
     const previous = fieldsRef.current;
+    const patch = p.fields ? {
+      ...p, expectedUpdatedAt: doc.updatedAt,
+      expectedFields: Object.fromEntries(Object.keys(p.fields).map((key) => [key, previous[key]])),
+    } : p;
+    const draft = { ...previous, ...p.fields };
     if (p.fields && system) {
-      fieldsRef.current = p.fields;
-      setFields(p.fields);
+      fieldsRef.current = draft;
+      setFields(draft);
     }
     const started = mutationVersion();
     try {
-      const updated = await (system ? saveFields(documentId, p) : api.updateDocument(documentId, p));
+      const updated = await saveFields(documentId, patch);
       if (!applySavedDocument(updated, started)) return;
       campaignCtx?.reload();
     } catch {
-      if (p.fields === fieldsRef.current) {
+      if (draft === fieldsRef.current) {
         fieldsRef.current = previous;
         setFields(previous);
       }
@@ -208,6 +218,8 @@ export function DocumentPage() {
 
   function changeSheet(sheet: Sheet) {
     if (!doc || !system) return;
+    if (!sheetDirty.current) sheetBase.current = readSheet(fieldsRef.current, system.id);
+    sheetDirty.current = true;
     const next = withSheet(fieldsRef.current, system.id, sheet);
     fieldsRef.current = next;
     setFields(next);
@@ -219,12 +231,24 @@ export function DocumentPage() {
       if (!pendingSheet.current) return;
       clearTimeout(pendingSheet.current.timer);
       pendingSheet.current = null;
-      void saveFields(doc.id, { fields: fieldsRef.current }, keepalive).then(() => {
-        if (visit === documentVisit.current && revision === sheetRevision.current) setSheetStatus("Сохранено");
+      const base = sheetBase.current;
+      sheetBase.current = sheet;
+      void saveFields(doc.id, {
+        fields: { sheet: { [system.id]: sheet } }, expectedFields: { sheet: { [system.id]: base } },
+        expectedUpdatedAt: doc.updatedAt, expectedSystemId: system.id,
+      }, keepalive).then((updated) => {
+        if (visit === documentVisit.current && revision === sheetRevision.current) {
+          fieldsRef.current = withSheet(fieldsRef.current, system.id, readSheet(updated.fields, system.id));
+          setFields(fieldsRef.current);
+          sheetDirty.current = false;
+          setSheetStatus("Сохранено");
+        }
         campaignCtx?.reload();
-      }).catch(() => {
+      }).catch((error) => {
+        if (visit === documentVisit.current && sheetBase.current === sheet) sheetBase.current = base;
         if (visit === documentVisit.current && revision === sheetRevision.current) setSheetStatus("Не сохранено");
-        showToast("Не удалось сохранить лист. Проверьте соединение и повторите правку.");
+        showToast(error?.status === 409 ? "Лист или система изменились. Скопируйте правки и обновите страницу." :
+          "Не удалось сохранить лист. Проверьте соединение и повторите правку.");
       });
     };
     pendingSheet.current = { flush, timer: setTimeout(flush, 700) };
@@ -237,11 +261,11 @@ export function DocumentPage() {
     setAddingTag(false);
     setTagInput("");
     if (!v || cur.includes(v)) return;
-    patchDoc({ fields: { ...fields, tags: [...cur, v] } });
+    patchDoc({ fields: { tags: [...cur, v] } });
   }
   function removeTag(t: string) {
     const cur = Array.isArray(fields.tags) ? (fields.tags as string[]) : [];
-    patchDoc({ fields: { ...fields, tags: cur.filter((x) => x !== t) } });
+    patchDoc({ fields: { tags: cur.filter((x) => x !== t) } });
   }
 
   // Применяет блок ```doc``` от ассистента: контент и персистентная отметка «применено»
@@ -259,7 +283,7 @@ export function DocumentPage() {
     setFields(nextFields);
     showToast("Текст применён");
     try {
-      const updated = await saveFields(documentId, { contentJson: markdownToDoc(text), fields: nextFields });
+      const updated = await saveFields(documentId, { contentJson: markdownToDoc(text), fields: { appliedDocBlocks: nextFields.appliedDocBlocks } });
       if (!applySavedDocument(updated, started)) return;
       savedRef.current = { title: updated.title, content: JSON.stringify(updated.contentJson) };
       setSaveState("saved");
@@ -462,7 +486,7 @@ export function DocumentPage() {
                   <Select
                     ariaLabel="Отношение к партии"
                     value={disposition}
-                    onChange={(v) => patchDoc({ fields: { ...fields, disposition: v } })}
+                    onChange={(v) => patchDoc({ fields: { disposition: v } })}
                     placeholder="Отношение"
                     tag
                     dotColor={dispDef?.color}
@@ -484,7 +508,7 @@ export function DocumentPage() {
                     type="date"
                     className="session-date-input"
                     value={typeof fields.sessionDate === "string" ? fields.sessionDate : ""}
-                    onChange={(e) => patchDoc({ fields: { ...fields, sessionDate: e.target.value || undefined } })}
+                    onChange={(e) => patchDoc({ fields: { sessionDate: e.target.value || null } })}
                     aria-label="Дата сессии"
                     title="Дата сессии"
                   />
@@ -493,7 +517,7 @@ export function DocumentPage() {
                   <button
                     type="button"
                     className={`tag-toggle${gmOnly ? " active" : ""}`}
-                    onClick={() => patchDoc({ fields: { ...fields, gmOnly: !gmOnly } })}
+                    onClick={() => patchDoc({ fields: { gmOnly: !gmOnly } })}
                     title="Скрыто от игроков — пометка для мастера"
                     aria-pressed={gmOnly}
                   >

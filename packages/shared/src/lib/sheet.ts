@@ -59,3 +59,59 @@ export function sheetPrompt(doc: Pick<Document, "type" | "fields">, system?: Act
   const result = "\n\nЛист персонажа: " + parts.join("; ");
   return result.length > 2000 ? result.slice(0, 1999) + "…" : result;
 }
+
+export type SheetPreview = {
+  sourceId: string;
+  targetId: string;
+  revision: string;
+  cards: { id: string; title: string; pairs: string[]; skipped: string[] }[];
+};
+
+function transferFields(type: string, system: ActiveSystem) {
+  const fields = new Map(sheetSections(type, system.definition).flatMap((s) => s.fields.map((f) => [f.id, f] as const)));
+  for (const track of system.definition.tracks) {
+    const id = track.id + "_max";
+    if (fields.has(track.id) && track.max === null && !fields.has(id)) {
+      fields.set(id, { id, label: "Максимум · " + track.name, type: "number" });
+    }
+  }
+  return fields;
+}
+
+export function sheetTransfer(doc: Pick<Document, "type" | "fields">, from: ActiveSystem, to: ActiveSystem) {
+  const source = readSheet(doc.fields, from.id);
+  const target = readSheet(doc.fields, to.id);
+  const oldFields = transferFields(doc.type, from);
+  const newFields = transferFields(doc.type, to);
+  const pairs: string[] = [];
+  const skipped: string[] = [];
+  const values: Sheet = {};
+  for (const [id, value] of Object.entries(source)) {
+    const old = oldFields.get(id);
+    const field = newFields.get(id);
+    const track = from.definition.tracks.find((t) => t.id === id || t.id + "_max" === id);
+    const next = to.definition.tracks.find((t) => t.id === id || t.id + "_max" === id);
+    let reason = "";
+    if (!old || !field) reason = "нет соответствующего поля";
+    else if (target[id] !== undefined || (track && (target[track.id] !== undefined || target[track.id + "_max"] !== undefined))) {
+      reason = "уже заполнено";
+    } else if (old.type !== field.type || !!track !== !!next ||
+        typeof value !== (field.type === "number" ? "number" : field.type === "checkbox" ? "boolean" : "string")) {
+      reason = "разные типы";
+    } else if (field.type === "select" && !field.options?.includes(String(value))) reason = "нет такого варианта";
+    else if (track && next) {
+      const current = source[track.id];
+      const max = track.max ?? source[track.id + "_max"];
+      if (track.kind !== next.kind || track.direction !== next.direction || track.id !== next.id) reason = "разные шкалы";
+      else if (track.max !== next.max || (max !== undefined && (typeof max !== "number" || max < 1)) ||
+          (typeof current === "number" && (current < 0 || (typeof max === "number" && current > max)))) reason = "несовместимые пределы";
+    }
+    const label = (old?.label ?? id) + " → " + (field?.label ?? "—");
+    if (reason) skipped.push(label + " · " + reason);
+    else {
+      values[id] = value;
+      pairs.push(label + " · " + (typeof value === "boolean" ? value ? "да" : "нет" : value));
+    }
+  }
+  return { pairs, skipped, values: { ...target, ...values } };
+}

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GameSystemSchema } from "../schemas/game-system.js";
 import { darkness, root } from "../schemas/system-fixtures.js";
-import { addCombatant, advanceTurn, atLimit, changeCombatant, clampTrack, combatPrompt, combatRosterPrompt, currentTurn, parseCombat, parseCombatReply } from "./combat.js";
+import { addCombatant, advanceTurn, atLimit, changeCombatant, clampTrack, combatPrompt, combatSheetFields, combatRosterPrompt, currentTurn, parseCombat, parseCombatReply } from "./combat.js";
 import { readSheet, sheetPrompt, withSheet } from "./sheet.js";
 
 const dnd = { id: "dnd5e", definition: GameSystemSchema.parse(JSON.parse(readFileSync(new URL("../../../server/systems/dnd5e/system.json", import.meta.url), "utf8"))) };
@@ -25,13 +25,26 @@ describe("Перенос боя", () => {
     expect(parseCombat(JSON.parse(JSON.stringify(state)), system)).toEqual(state);
   });
 
-  it("оставляет шкалы только у прежних участников при смене системы в обе стороны", () => {
+  it("не смешивает шкалы и участников при смене системы в обе стороны", () => {
     const state = parseCombat(old, wod);
     state.combatants[1].tracks.health.value = 6;
     const next = addCombatant(parseCombat(state, forest), "x", { name: "Лис" }, forest);
     expect(next.trackDefinitions.find((t) => t.id === "health")).toMatchObject({ kind: "boxes", name: "Здоровье" });
-    expect(next.combatants.at(-1)?.tracks).not.toHaveProperty("hp");
-    expect(parseCombat(next, wod).combatants[1].tracks).toMatchObject({ health: { value: 6 }, hp: { value: 4 }, fear: { value: 0 } });
+    expect(next.systemId).toBe(wod.id);
+    expect(next.combatants).toHaveLength(3);
+    expect(parseCombat(next, wod).combatants[1].tracks).toMatchObject({ health: { value: 6 }, hp: { value: 4 } });
+  });
+
+  it("не переносит старые хиты в другой лист даже при совпадении ключей", () => {
+    const card = { id: "n", type: "pc", title: "Рита", fields: { sheet: { dnd5e: { hp: 1, hp_max: 20 }, next: { hp: 4 } } } };
+    const battle = addCombatant(parseCombat(null, dnd), "id", { name: card.title }, dnd, card);
+    const copy = { id: "next", definition: { ...dnd.definition, tracks: dnd.definition.tracks.map((t) => ({ ...t, max: 5 })) } };
+    const reloaded = parseCombat(JSON.parse(JSON.stringify(battle)), copy);
+    expect(reloaded.systemId).toBe("dnd5e");
+    expect(reloaded.combatants[0].tracks.hp).toEqual({ value: 1, max: 20 });
+    expect(combatSheetFields(card, reloaded.combatants[0], copy)).toBeUndefined();
+    expect(parseCombat(reloaded, dnd)).toEqual(battle);
+    expect(parseCombat({ systemId: null, combatants: old.combatants }, dnd).systemId).toBeNull();
   });
 
   it("не теряет ход и исправные поля из-за битых записей, повторов id и пропусков", () => {
@@ -90,6 +103,17 @@ describe("Перенос боя", () => {
     const [c] = addCombatant(parseCombat(null, dnd), "id", input, dnd, card).combatants;
     expect(c.tracks.hp).toEqual({ value: 18, max: null });
     expect(c.tracks.exhaustion).toEqual({ value: 6, max: 6 });
+  });
+
+  it("ограничивает только предложения ИИ, не обрезая сохранённый бой", () => {
+    const combatants = Array.from({ length: 120 }, (_, i) => ({ name: "Лис " + i }));
+    expect(parseCombatReply(JSON.stringify({ combatants }))).toHaveLength(50);
+    expect(parseCombat({ combatants }).combatants).toHaveLength(120);
+    const reply = JSON.stringify({ combatants: [
+      { name: "я".repeat(121) }, { name: "Лис", side: "а".repeat(81) }, { name: "Рита", side: "Свои" },
+    ] });
+    expect(parseCombatReply(reply)).toMatchObject([{ name: "Рита", side: "Свои" }]);
+    expect(parseCombatReply(" ".repeat(64000) + reply)).toEqual([]);
   });
 
   it("собирает участников из ответа, пропускает мусор и принимает старый hp", () => {

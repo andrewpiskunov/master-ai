@@ -5,74 +5,147 @@ import {
   type ActiveSystem, type Combatant, type CombatCard, type CombatState, type Document,
 } from "@master-ai/shared";
 import { TrackControl } from "../documents/TrackControl.js";
-import { saveCombatCards } from "./combat-cards.js";
+import { cardChanges, saveCombatCards } from "./combat-cards.js";
 import { rollDice, type DiceResult } from "./dice.js";
 import "./combat.css";
 
 const QUICK_DICE = ["d20", "d100", "d12", "d10", "d8", "d6", "d4"];
 
-function WriteCards({ groups, campaignId, system, onSaved }: {
-  groups: Map<string, Combatant[]>;
-  campaignId: string;
-  system: ActiveSystem;
-  onSaved: (saved: Document[]) => void;
+function compareCards(list: Combatant[], cards: CombatCard[], system?: ActiveSystem) {
+  const groups = new Map<string, { card: CombatCard; group: Combatant[] }>();
+  const missing: string[] = [];
+  if (!system?.definition.tracks.length) return { rows: [], missing };
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  for (const c of list) {
+    if (!c.documentId) continue;
+    const card = byId.get(c.documentId);
+    if (!card) {
+      missing.push(c.name);
+      continue;
+    }
+    if (!sheetSections(card.type, system.definition).length) continue;
+    const group = groups.get(card.id) ?? { card, group: [] as Combatant[] };
+    group.group.push(c);
+    groups.set(card.id, group);
+  }
+  const rows = [...groups.values()].flatMap(({ card, group }) => {
+    const changes = group.map((c) => ({ c, changes: cardChanges(card, c, system) }));
+    return changes.some((row) => row.changes.length) ? [{ id: card.id, title: card.title, group, changes }] : [];
+  });
+  return { rows, missing };
+}
+
+function WriteCards({ comparison, cards, campaignId, sessionId, system, onSaved, ending, onEnd, onBack }: {
+  comparison: ReturnType<typeof compareCards>;
+  cards: CombatCard[];
+  campaignId?: string;
+  sessionId?: string;
+  system?: ActiveSystem;
+  onSaved?: (saved: Document[]) => void;
+  ending: boolean;
+  onEnd: () => void;
+  onBack: () => void;
 }) {
   const [choices, setChoices] = useState<Record<string, string>>({});
+  const [skipped, setSkipped] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const selected = (id: string, group: Combatant[]) => group.find((c) => c.id === choices[id]) ?? group[0];
+  const rows = comparison.rows.map((row) => ({
+    ...row, selected: row.group.length === 1 ? row.group[0] : row.group.find((c) => c.id === choices[row.id]),
+  }));
+  const included = rows.filter(({ id }) => !skipped.includes(id));
+  const roster = included.flatMap(({ selected, changes }) =>
+    selected && changes.some((row) => row.c === selected && row.changes.length) ? [selected] : []);
   async function save() {
+    if (!system || !campaignId || !onSaved) return;
     setBusy(true);
-    const roster = [...groups].map(([id, group]) => selected(id, group));
-    const { saved, errors } = await saveCombatCards(campaignId, system, roster);
-    onSaved(saved);
-    setMessage([`Записано карточек: ${saved.length}.`, ...errors].join(" "));
+    const { saved, errors, refreshed } = await saveCombatCards(campaignId, system, roster, cards, sessionId);
+    onSaved([...saved, ...refreshed]);
+    setMessage(["Записано карточек: " + saved.length + ".", ...errors].join(" "));
     setBusy(false);
+    if (ending && !errors.length && !comparison.missing.length) onEnd();
   }
-  return <div className="combat-section">
-    {[...groups].map(([id, group]) => group.length > 1 && <label key={id}>
-      Чьи шкалы записать
-      <select className="combat-pick" value={selected(id, group).id} onChange={(e) => setChoices({ ...choices, [id]: e.target.value })}>
-        {group.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select>
-    </label>)}
-    <button type="button" className="btn-ghost" disabled={busy} onClick={save}>{busy ? "Запись…" : "Записать в карточки"}</button>
+  if (!ending && !rows.length && !message) return null;
+  return <div className="combat-section combat-review">
+    {ending && <strong>Завершить бой?</strong>}
+    {ending && comparison.missing.length > 0 && <span role="alert">
+      Не удалось найти карточки — {comparison.missing.join(", ")}. Проверьте их перед завершением.
+    </span>}
+    {rows.map(({ id, group, selected, changes, title }) => <div key={id}>
+      <label className="checkbox">
+        <input type="checkbox" checked={!skipped.includes(id)} disabled={busy} onChange={(e) =>
+          setSkipped(e.target.checked ? skipped.filter((key) => key !== id) : [...skipped, id])} />
+        {title}
+      </label>
+      {group.length > 1 && <label>
+        Чьи шкалы записать
+        <select className="combat-pick" value={selected?.id ?? ""} disabled={busy || skipped.includes(id)}
+          onChange={(e) => setChoices({ ...choices, [id]: e.target.value })}>
+          <option value="">Выберите участника</option>
+          {group.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </label>}
+      {changes.filter(({ c }) => !selected || c === selected).map(({ c, changes: values }) =>
+        <div key={c.id}>{c.name} · {values.join(", ") || "без изменений"}</div>)}
+    </div>)}
+    {rows.length > 0 && <button type="button" className="btn-ghost"
+      disabled={busy || !onSaved || !campaignId || !roster.length || included.some((row) => !row.selected)} onClick={save}>
+      {busy ? "Запись…" : ending ? "Записать выбранное и завершить" : "Записать в карточки"}
+    </button>}
     {message && <span role="status">{message}</span>}
+    {ending && <>
+      <span className="muted">Состояния не переносятся в листы и исчезнут после завершения.</span>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={onEnd}>Завершить без записи</button>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={onBack}>Вернуться</button>
+    </>}
   </div>;
 }
 
 export function CombatTracker({
-  combat, system, onChange, candidates = [], onAiFill, aiBusy = false, campaignId, onSaved,
+  combat, system, onChange, candidates = [], onAiFill, onBeginEnd, aiBusy = false, campaignId, sessionId, onSaved,
 }: {
   combat: unknown;
   system?: ActiveSystem;
   onChange: (c: CombatState | null) => void;
   candidates?: CombatCard[];
   onAiFill?: () => void;
+  onBeginEnd?: () => void;
   aiBusy?: boolean;
   campaignId?: string;
+  sessionId?: string;
   onSaved?: (saved: Document[]) => void;
 }) {
+  const [reviewed, setReviewed] = useState<string>();
+  const ending = reviewed !== undefined && reviewed === JSON.stringify(combat);
   const [name, setName] = useState("");
   const [init, setInit] = useState("");
   const [side, setSide] = useState("Противники");
   const [expanded, setExpanded] = useState<string[]>([]);
   const [formula, setFormula] = useState("d20");
   const [roll, setRoll] = useState<DiceResult | null>(null);
-  const state = useMemo(() => parseCombat(combat, system), [combat, system]);
+  const state = useMemo(() => {
+    const parsed = parseCombat(combat, system);
+    return parsed.combatants.length ? parsed : parseCombat(null, system);
+  }, [combat, system]);
   const list = state.combatants;
-  const { tracks, turnOrder } = combatRules(system);
+  const mismatch = state.systemId !== (system?.id ?? null);
+  const tracks = mismatch ? state.trackDefinitions : combatRules(system).tracks;
+  const { turnOrder } = state;
   const order = turnOrder.kind;
   const current = currentTurn(state);
   const sides = new Set(["Герои", "Противники", ...list.map((c) => c.side)]);
-  const groups = new Map<string, Combatant[]>();
-  if (system && tracks.length) {
-    for (const c of list) {
-      const card = candidates.find((d) => d.id === c.documentId);
-      if (card && sheetSections(card.type, system.definition).length) {
-        groups.set(card.id, [...(groups.get(card.id) ?? []), c]);
-      }
-    }
+  const comparison = compareCards(list, candidates, mismatch ? undefined : system);
+
+  function finish() {
+    setReviewed(undefined);
+    onChange(null);
+  }
+
+  function review() {
+    onBeginEnd?.();
+    if (mismatch || comparison.rows.length || comparison.missing.length || list.some((c) => c.conditions.trim())) {
+      setReviewed(JSON.stringify(combat));
+    } else finish();
   }
 
   function patch(id: string, changes: Partial<Combatant> | null) {
@@ -89,7 +162,8 @@ export function CombatTracker({
 
   return (
     <div className="combat">
-      {list.length === 0 ? (
+      {mismatch && <p role="alert">Бой собран по другой системе. Для записи в листы верните прежнюю систему кампании.</p>}
+      {!ending && (list.length === 0 ? (
         <div className="combat-empty">
           <Swords size={22} strokeWidth={1.8} />
           <p>Бой ещё не начался</p>
@@ -101,15 +175,15 @@ export function CombatTracker({
           <button type="button" className="combat-next" title={turnOrder.description} onClick={() => onChange(advanceTurn(state, order))}>
             <ChevronRight size={15} /> {order === "free" ? "Новый раунд" : order === "sides" ? "Другая сторона" : "Ход"}
           </button>
-          <button type="button" className="combat-end" onClick={() => onChange(null)}>Завершить</button>
+          <button type="button" className="combat-end" onClick={review}>Завершить</button>
         </div>
-      )}
-      {turnOrder.description && <details className="combat-hint">
+      ))}
+      {!ending && turnOrder.description && <details className="combat-hint">
         <summary>{order === "initiative" ? "По инициативе" : order === "free" ? "Свободный порядок" : "По сторонам"}</summary>
         {turnOrder.description}
       </details>}
       <datalist id="combat-sides">{[...sides].map((s) => <option key={s}>{s}</option>)}</datalist>
-      <ul className="combat-list">
+      {!ending && <ul className="combat-list">
         {list.map((c, i) => {
           const open = expanded.includes(c.id);
           const active = order === "sides" ? c.side === current?.side : order === "initiative" && c === current;
@@ -154,11 +228,11 @@ export function CombatTracker({
             </div>
           </li>;
         })}
-      </ul>
-      {groups.size > 0 && system && campaignId && onSaved &&
-        <WriteCards groups={groups} campaignId={campaignId} system={system} onSaved={onSaved} />}
+      </ul>}
+      {list.length > 0 && <WriteCards comparison={comparison} cards={candidates} campaignId={campaignId} sessionId={sessionId} system={system} onSaved={onSaved}
+        ending={ending} onEnd={finish} onBack={() => setReviewed(undefined)} />}
 
-      <div className="combat-section">
+      {!ending && !mismatch && <div className="combat-section">
         <div className="combat-section-head">Участники</div>
         <form className="combat-add" onSubmit={add}>
           <input className="combat-add-name" placeholder="Имя участника" aria-label="Имя участника" value={name} onChange={(e) => setName(e.target.value)} />
@@ -186,7 +260,7 @@ export function CombatTracker({
             </button>
           )}
         </div>
-      </div>
+      </div>}
 
       <div className="combat-dice">
         <div className="combat-section-head">Кубы</div>

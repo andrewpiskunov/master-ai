@@ -14,8 +14,10 @@ export function providerForCampaign(campaign: CampaignLlmConfig | undefined, fal
   if ((fast?.provider ?? campaign?.llmProvider) === "openai" && apiKey?.trim()) {
     return new OpenAIProvider({ apiKey: apiKey.trim(), model: fast?.model || model, baseUrl });
   }
-  if (task !== "fast") return fallback;
-  return fallback.forFastTasks?.(fast?.provider === "cli" ? fast : { provider: "cli" }) ?? fallback;
+  const cliModel = campaign?.llmSettings.cliModel;
+  const cli = (cliModel && fallback.withModel?.(cliModel)) || fallback;
+  if (task !== "fast") return cli;
+  return cli.forFastTasks?.(fast?.provider === "cli" ? fast : { provider: "cli" }) ?? cli;
 }
 
 // Сводки и проверки: обычная модель с её уровнем рассуждений, но без инструментов CLI.

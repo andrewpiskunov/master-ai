@@ -33,18 +33,18 @@ describe("Связанные участники", () => {
     next.combatants[1].tracks = { life: { value: 0, max: 7 }, hp: { value: 5, max: 5 } };
     vi.mocked(api.getDocument).mockResolvedValueOnce(card).mockResolvedValueOnce(fresh);
     vi.mocked(api.updateDocument).mockRejectedValueOnce({ status: 409 }).mockResolvedValueOnce(fresh);
-    const result = await saveCombatCards("c", system, next.combatants);
+    const result = await saveCombatCards("c", system, next.combatants, [card, fresh]);
     expect(result.saved).toHaveLength(1);
     expect(result.errors[0]).toContain("Страж — карточка изменилась");
     expect(api.updateDocument).toHaveBeenLastCalledWith("b", { expectedUpdatedAt: "now",
-      fields: { tags: ["лес"], sheet: { s: { life: 0, life_max: 7, power: 9 }, other: { life: 1 } } } });
+      expectedSystemId: "s", fields: { sheet: { s: { life: 0, life_max: 7, power: 9 } } } });
   });
 
   it("не пишет в карточку другой кампании даже при совпадении id", async () => {
     const { next } = addFromChat(parseCombat(null, system), '{"combatants":[{"name":"Страж"}]}', [card], system);
     vi.mocked(api.getDocument).mockResolvedValueOnce(card);
     vi.mocked(api.updateDocument).mockClear();
-    expect((await saveCombatCards("другая", system, next.combatants)).errors).toHaveLength(1);
+    expect((await saveCombatCards("другая", system, next.combatants, [card])).errors).toHaveLength(1);
     expect(api.updateDocument).not.toHaveBeenCalled();
   });
 });

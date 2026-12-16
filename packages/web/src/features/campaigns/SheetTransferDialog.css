@@ -1,0 +1,3 @@
+.modal.sheet-transfer { max-width: 680px; max-height: 90vh; overflow-y: auto; overflow-wrap: anywhere; }
+.sheet-transfer section { padding: 10px 0; border-top: 1px solid var(--border); }
+.sheet-transfer .modal-actions { flex-wrap: wrap; }

@@ -43,6 +43,14 @@ export function withoutPlugins(launch: CliLaunch): CliLaunch {
   }
 }
 
+export function withMainModel(launch: CliLaunch, model: string): CliLaunch {
+  const configured = launch.args.some((arg, i, args) =>
+    /^(--model(?:=|$)|-m|--config=model=|-cmodel=)/.test(arg) ||
+    ((arg === "--config" || arg === "-c") && /^model\s*=/.test(args[i + 1] ?? "")));
+  if (!model || configured || !cliSupportsModel(launch.command)) return launch;
+  return { ...launch, args: insertArgs(launch.args, ["--model", model]) };
+}
+
 // Встроенные инструменты Codex, которые не нужны для ответа текстом.
 const CODEX_TOOLS = [
   "shell_tool", "unified_exec", "view_image", "image_generation", "browser_use", "browser_use_external", "computer_use",

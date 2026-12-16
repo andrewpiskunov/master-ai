@@ -21,3 +21,6 @@ button.combat-name[aria-expanded=true] svg { transform: rotate(90deg); }
 .combat .track-line input.track-input { width: 2.8rem; padding: 2px; }
 .combat .track-line .combat-dmg, .combat .track-line .combat-heal { padding: 3px 6px; }
 .combat .track-line .combat-dmg:first-of-type { margin-left: auto; }
+.combat-review { overflow-wrap: anywhere; }
+.combat-review label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.combat-review input[type=checkbox] { width: auto; }

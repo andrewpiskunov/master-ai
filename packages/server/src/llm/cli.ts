@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { CompleteInput, FastLlmSettings } from "@master-ai/shared";
 import { type CompleteOptions, type LLMProvider, LlmError, estimateTokens } from "./provider.js";
-import { cliExecutable, cliSupportsModel, forFastTasks, usageArgs, withKnownFeatures, withoutMcpServers, withoutTools, type CliLaunch } from "./cli-args.js";
+import { cliExecutable, cliSupportsModel, forFastTasks, usageArgs, withKnownFeatures, withMainModel, withoutMcpServers, withoutTools, type CliLaunch } from "./cli-args.js";
 import { CliOutput } from "./cli-output.js";
 import { prepareCliImages, renderPrompt } from "./cli-images.js";
 export { renderPrompt } from "./cli-images.js";
@@ -46,6 +46,11 @@ export async function codexArgs(command: string, args: string[], textOnly = fals
 
 export class CliProvider implements LLMProvider {
   constructor(private config: CliProviderConfig) {}
+
+  withModel(model: string): LLMProvider {
+    const launch = withMainModel(this.config, model);
+    return launch === this.config ? this : new CliProvider({ ...this.config, ...launch, model });
+  }
 
   forFastTasks(settings: FastLlmSettings): LLMProvider {
     if (!cliSupportsModel(this.config.command)) return this;
