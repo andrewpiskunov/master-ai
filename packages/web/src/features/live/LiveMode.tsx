@@ -53,7 +53,8 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   const active = phase === "live" || phase === "starting";
   const paused = phase === "paused";
   const fault = sources.some((source) => !!voice.inputs[source]?.message);
-  const recipient = voice.speech.view?.settings && speechServer(voice.speech.view.settings.baseUrl)?.host;
+  const server = voice.speech.view;
+  const recipient = server?.managed ? "этот компьютер" : server?.settings && speechServer(server.settings.baseUrl)?.host;
 
   function choose(next: Devices) {
     setDevices(next);
@@ -101,7 +102,8 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
 
   const indicator = (active || preview || (playerView && voice.error && !paused)) && <div className="live-indicator">
     {fault || voice.error ? <TriangleAlert size={18} role="img" aria-label="Сбой записи" /> : <Mic size={16} />}
-    {phase === "off" ? "Запись остановлена" : phase === "starting" || phase === "checking" ? "Включаем микрофоны…"
+    {phase === "off" ? "Запись остановлена" : phase === "starting" || phase === "checking"
+      ? phase === "starting" && server?.managed ? "Готовим распознавание, до минуты…" : "Включаем микрофоны…"
       : fault ? "Проверьте микрофоны" : "Микрофоны включены"}
     {phase !== "off" && <button type="button" className="btn-ghost" onClick={() => stop(phase === "live" ? "paused" : "off")}>
       <Pause size={13} /> {phase === "live" ? "Пауза" : "Отмена"}
@@ -146,7 +148,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
       </button>
       {paused && <button type="button" disabled={!voice.ready} onClick={() => void voice.start(devices)}>Продолжить</button>}
       {paused && !voice.ready && (!open || tab !== "setup") &&
-        <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>Сохранить и проверить</button>}
+        <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>{server?.managed ? "Настроить распознавание" : "Сохранить и проверить"}</button>}
       {(active || paused) && recipient && <span className="muted">Звук → {recipient}</span>}
       {(active || preview || paused) && sources.map((source) => {
         const status = voice.inputs[source];

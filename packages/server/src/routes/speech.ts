@@ -3,7 +3,6 @@ import { z } from "zod";
 import { SpeechSourceSchema, SpeechUpdateSchema, UtteranceSchema } from "@master-ai/shared";
 import { SpeechClient, SpeechError } from "../services/speech.js";
 import { isSpeechNoise } from "../services/speech-filter.js";
-import { speechFingerprint } from "../services/speech-store.js";
 import { bytesPerSecond, makeWav, maxSpeechBytes, readPcm, wavError } from "../services/speech-wav.js";
 import type { RouteDependencies } from "./dependencies.js";
 
@@ -56,6 +55,7 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
 
   app.get("/api/speech", () => speechStore.view());
   app.put("/api/speech", (req, reply) => {
+    if (speechStore.localSpeech?.managed) return reply.code(409).send({ error: "Для изменения адреса выберите «Другой сервер»." });
     const result = SpeechUpdateSchema.safeParse(req.body);
     if (!result.success) return reply.code(400).send({ error: "Проверьте адрес HTTP или HTTPS, путь с /, модель, язык и ключ API." });
     return speechStore.save(result.data);
@@ -64,15 +64,18 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
   app.post("/api/speech/test", async (req, reply) => {
     const probe = z.object({ fingerprint: fingerprintSchema }).strict().optional().safeParse(req.body);
     if (!probe.success) return reply.code(400).send({ error: "Обновите настройки речи и повторите проверку." });
-    const config = speechStore.config();
-    if (!config) return { ok: false, ms: 0, message: noSettings };
-    if (probe.data && probe.data.fingerprint !== speechFingerprint(config)) {
+    const current = speechStore.fingerprint();
+    if (current && probe.data && probe.data.fingerprint !== current) {
       return reply.code(409).send({ error: "Получатель звука изменился. Проверьте адрес." });
     }
-    const start = performance.now();
+    const { signal } = connection(reply);
+    let start = performance.now();
     const ms = () => Math.round(performance.now() - start);
     try {
-      await client.transcribe(config, makeWav(Buffer.alloc(bytesPerSecond)), "", connection(reply).signal);
+      const config = await speechStore.ensureRunning(signal);
+      if (!config) return { ok: false, ms: 0, message: noSettings };
+      start = performance.now();
+      await client.transcribe(config, makeWav(Buffer.alloc(bytesPerSecond)), "", signal);
       return { ok: true, ms: ms(), message: "Сервер распознавания ответил." };
     } catch (error) {
       return { ok: false, ms: ms(), message: errorMessage(error) };
@@ -93,9 +96,9 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     const { epoch, fragmentId, fingerprint, ...phrase } = query.data;
     const previous = liveSvc.fragmentResult(session.id, epoch, fragmentId);
     if (previous?.skipped === "cleared") return previous;
-    const config = speechStore.config();
-    if (!config) return reply.code(400).send({ error: noSettings });
-    if (speechFingerprint(config) !== fingerprint) {
+    const current = speechStore.fingerprint();
+    if (!current) return reply.code(400).send({ error: noSettings });
+    if (current !== fingerprint) {
       return reply.code(409).send({ error: "Получатель звука изменился. Запись остановлена. Проверьте адрес и включите голос заново." });
     }
     if (previous) return previous;
@@ -105,6 +108,8 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     pending.set(controller, session.id);
     let text: string;
     try {
+      const config = await speechStore.ensureRunning(controller.signal);
+      if (!config) return reply.code(400).send({ error: noSettings });
       text = await client.transcribe(config, makeWav(pcm.data), prompt, controller.signal);
       controller.signal.throwIfAborted();
     } catch (error) {

@@ -1,0 +1,5 @@
+.local-speech, .local-speech fieldset { display: grid; gap: 8px; min-width: 0; }
+.local-speech fieldset label { display: grid; gap: 4px; margin: 0; }
+.local-speech button[aria-pressed=true] { color: var(--text-strong); background: var(--accent-soft); opacity: 1; cursor: default; }
+.local-speech progress { width: 100%; accent-color: var(--accent); }
+.local-speech .speech-destination { margin: 0; }

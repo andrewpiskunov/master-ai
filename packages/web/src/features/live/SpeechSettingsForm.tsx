@@ -5,6 +5,7 @@ import {
 import { ApiError } from "../../api/client.js";
 import { speechApi } from "../../api/speech.js";
 import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
+import { LocalSpeech } from "./LocalSpeech.js";
 import "./speech.css";
 
 // whisper.cpp берёт модель из файла при запуске, другие локальные серверы — из этого поля.
@@ -51,8 +52,11 @@ export function useSpeechSettings() {
     setRevision((n) => n + 1);
   }
 
-  const dirty = !view?.settings || Object.entries(settings).some(([field, value]) =>
-    view.settings?.[field as keyof typeof settings] !== value) || !!key || remove;
+  // Установка распознавания меняет готовность к записи, но панель при этом остаётся на месте.
+  function refresh() { speechApi.get().then(setView).catch(reload); }
+
+  const dirty = !view?.managed && (!view?.settings || Object.entries(settings).some(([field, value]) =>
+    view.settings?.[field as keyof typeof settings] !== value) || !!key || remove);
   const ready = !busy && !dirty && !!view?.fingerprint && !error;
 
   async function submit() {
@@ -87,7 +91,7 @@ export function useSpeechSettings() {
 
   return {
     view, settings, setSettings, configured, key, setKey, remove, setRemove, busy, error, setError, message, setMessage,
-    dirty, ready, reload, submit,
+    dirty, ready, reload, refresh, submit,
   };
 }
 
@@ -118,7 +122,7 @@ function WhisperHelp({ url, path }: { url: URL; path: string }) {
 export function SpeechSettingsForm({ form }: { form: SpeechForm }) {
   const {
     view, settings, setSettings, configured, key, setKey, remove, setRemove, busy, error, setError, message, setMessage,
-    dirty, reload, submit,
+    dirty, reload, refresh, submit,
   } = form;
   if (!view) return <>
     {error ? <p role="alert">{error} <button type="button" onClick={reload}>Повторить загрузку</button></p>
@@ -130,6 +134,7 @@ export function SpeechSettingsForm({ form }: { form: SpeechForm }) {
   const saved = view.settings && speechServer(view.settings.baseUrl);
 
   return (
+    <LocalSpeech view={view} onSwitch={reload} onInstalled={refresh}>
     <form className="speech-settings" aria-label="Распознавание речи"
       onChange={() => { setError(""); setMessage(""); }}
       onSubmit={(e) => { e.preventDefault(); void submit(); }}>
@@ -178,5 +183,6 @@ export function SpeechSettingsForm({ form }: { form: SpeechForm }) {
       {error && <p role="alert">{error}</p>}
       <div role="status" className="muted">{busy ? "Подождите…" : message || (dirty && "До сохранения запись недоступна. Проверка отправит секунду тишины.")}</div>
     </form>
+    </LocalSpeech>
   );
 }

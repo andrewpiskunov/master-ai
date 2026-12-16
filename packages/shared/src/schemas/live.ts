@@ -46,6 +46,8 @@ export type SpeechSettings = z.infer<typeof SpeechSettingsSchema>;
 // Ключ в браузер не возвращается, только признак, что он задан.
 export type SpeechSettingsView = {
   settings: SpeechSettings | null; hasApiKey: boolean; local: boolean; fingerprint: string | null;
+  // Есть только там, где приложение умеет само запускать распознавание.
+  managed?: boolean;
 };
 
 export function isLocalSpeechServer(url: URL): boolean {

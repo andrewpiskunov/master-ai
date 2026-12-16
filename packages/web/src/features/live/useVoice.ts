@@ -209,6 +209,9 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
           setError(changed);
           return;
         }
+        // Модель загружается до минуты. Ждём её до включения микрофонов, чтобы не потерять первые фразы.
+        if (saved.managed) await speechApi.startLocal();
+        if (capture.current !== current) return;
       }
       await mic.start((fragment) => queues[fragment.source].enqueue(fragment));
       if (capture.current !== current) return;
@@ -217,10 +220,10 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
         const pending = lines.filter((u) => u.relevant === null && !u.missed);
         if (pending.length) loop.received(Math.max(...pending.map((u) => Date.parse(u.endedAt))));
       }
-    } catch {
+    } catch (reason) {
       if (capture.current !== current) return;
       stop();
-      setError("Не удалось проверить получателя звука и начать запись. Повторите попытку.");
+      setError(reason instanceof ApiError ? reason.message : "Не удалось проверить получателя звука и начать запись. Повторите попытку.");
     }
   }
 

@@ -36,9 +36,11 @@ import { registerSystemRoutes } from "./routes/systems.js";
 import { registerAudioRoutes } from "./routes/audio.js";
 import { registerLiveRoutes } from "./routes/live.js";
 import { registerSpeechRoutes } from "./routes/speech.js";
+import { registerLocalSpeechRoutes } from "./routes/local-speech.js";
+import type { LocalSpeech } from "./services/local-speech.js";
 import { loadImageGenerator, type ImageGenerator } from "./llm/image-generation.js";
 
-export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string; audioDir?: string; audioKitDir?: string }): FastifyInstance {
+export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string; audioDir?: string; audioKitDir?: string; localSpeech?: LocalSpeech }): FastifyInstance {
   const app = Fastify();
   registerLocalOnly(app);
 
@@ -73,7 +75,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     systemsSvc: campaignsSvc.systems,
     audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
     liveSvc,
-    speechStore: new SpeechStore(deps.db),
+    speechStore: new SpeechStore(deps.db, deps.localSpeech),
     brainstormSvc,
     linksSvc: new LinkService(deps.db),
     searchSvc: new SearchService(deps.db),
@@ -97,6 +99,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   app.addHook("onReady", async () => { routes.audioSvc.syncKit(deps.audioKitDir); });
   registerAudioRoutes(app, routes);
   registerSpeechRoutes(app, routes);
+  if (deps.localSpeech) registerLocalSpeechRoutes(app, deps.localSpeech);
   registerLiveRoutes(app, routes);
   registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc });
 

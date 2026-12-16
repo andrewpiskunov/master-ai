@@ -6,18 +6,29 @@ import {
   isLocalSpeechServer, SpeechUpdateSchema, type Document, type SpeechSettingsView, type SpeechUpdate,
 } from "@master-ai/shared";
 import { appSettings, conversations, documents, links, messages } from "../db/schema.js";
+import type { LocalSpeech } from "./local-speech.js";
 
 const combatSchema = z.object({ combatants: z.array(z.object({ name: z.string() })) });
 
-// Только публичные поля. Отпечаток остаётся тем же после перезапуска приложения.
-export function speechFingerprint({ settings }: SpeechUpdate): string {
-  return createHash("sha256").update(JSON.stringify(settings)).digest("hex");
-}
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export class SpeechStore {
-  constructor(private db: BetterSQLite3Database) {}
+  constructor(private db: BetterSQLite3Database, readonly localSpeech?: LocalSpeech) {}
+
+  async ensureRunning(signal: AbortSignal) {
+    return this.localSpeech?.managed ? this.localSpeech.ensureRunning(signal) : this.config();
+  }
+
+  // По отпечатку запись узнаёт, что звук пойдёт другому получателю. Берём только публичные поля.
+  // Встроенный сервер после сбоя занимает новый порт, но получатель прежний, и игру прерывать нельзя.
+  fingerprint(): string | null {
+    if (this.localSpeech?.managed) return this.localSpeech.installed ? hash("local-speech") : null;
+    const config = this.config();
+    return config && hash(JSON.stringify(config.settings));
+  }
 
   config(): SpeechUpdate | null {
+    if (this.localSpeech?.managed) return this.localSpeech.config();
     const row = this.db.select().from(appSettings).where(eq(appSettings.key, "speech")).get();
     return row ? SpeechUpdateSchema.parse(JSON.parse(row.value)) : null;
   }
@@ -25,9 +36,10 @@ export class SpeechStore {
   view(): SpeechSettingsView {
     const config = this.config();
     return {
+      ...(this.localSpeech && { managed: this.localSpeech.managed }),
       settings: config?.settings ?? null,
-      fingerprint: config ? speechFingerprint(config) : null,
-      local: !!config && isLocalSpeechServer(new URL(config.settings.baseUrl)),
+      fingerprint: this.fingerprint(),
+      local: this.localSpeech?.managed || (!!config && isLocalSpeechServer(new URL(config.settings.baseUrl))),
       hasApiKey: !!config?.apiKey,
     };
   }

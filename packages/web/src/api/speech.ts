@@ -9,4 +9,5 @@ export const speechApi = {
   test: (fingerprint: string) => request<{ ok: boolean; ms: number; message: string }>(path + "/test", {
     method: "POST", body: JSON.stringify({ fingerprint }),
   }),
+  startLocal: () => request<unknown>("/api/local-speech/start", { method: "POST" }),
 };

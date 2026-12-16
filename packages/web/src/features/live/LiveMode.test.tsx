@@ -237,6 +237,28 @@ it("проверяет адрес после паузы и не запускае
   expect(liveApi.recognize).not.toHaveBeenCalled();
 });
 
+it("ждёт загрузку модели до включения микрофонов, отмена и сбой запуска их не включают", async () => {
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, settings: null, managed: true });
+  let loaded!: (value: unknown) => void;
+  vi.mocked(speechApi.startLocal).mockReturnValueOnce(new Promise((resolve) => { loaded = resolve; }))
+    .mockRejectedValueOnce(new ApiError(409, "Недостаточно памяти. Выберите быструю модель.")).mockResolvedValue({});
+  await setup();
+  fireEvent.click(button("Включить голос"));
+  expect(await screen.findByText("Готовим распознавание, до минуты…")).toBeVisible();
+  await waitFor(() => expect(speechApi.startLocal).toHaveBeenCalledOnce());
+  fireEvent.click(button("Отмена"));
+  await act(async () => loaded({}));
+  expect(audio.getUserMedia).not.toHaveBeenCalled();
+  fireEvent.click(button("Настройки"));
+  fireEvent.click(button("Включить голос"));
+  await waitFor(() => expect(screen.getByText("Недостаточно памяти. Выберите быструю модель.")).toBeVisible());
+  expect(audio.getUserMedia).not.toHaveBeenCalled();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  expect(screen.getByText("Звук → этот компьютер")).toBeVisible();
+});
+
 it("при 409 выключает захват и передаёт с каждой попыткой исходный отпечаток и поколение", async () => {
   const stream = fakeStream();
   audio.getUserMedia.mockResolvedValue(stream.stream);
