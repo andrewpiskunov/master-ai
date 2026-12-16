@@ -28,7 +28,7 @@ it("использует общий журнал для сбора участн�
   }]);
   vi.mocked(liveApi.state).mockResolvedValue({
     settings: { hints: true, music: false, intervalSec: 20, journal: true },
-    scene: { summary: "", scene: null, moods: [], energy: null },
+    scene: { summary: "", scene: null, moods: [], energy: null, documents: [] },
     events: [{ sessionId: "s", id: "e", at, title: "Лада позвала на помощь", important: true }],
     utterances: [{ sessionId: "s", id: "u", startedAt: at, endedAt: at, relevant: true, speaker: null, source: "gm", text: "СЕКРЕТ" }],
   });

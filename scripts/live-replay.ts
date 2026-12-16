@@ -13,6 +13,7 @@ import { ConversationService } from "../packages/server/src/services/conversatio
 import { DocumentService } from "../packages/server/src/services/documents.js";
 import { LiveService } from "../packages/server/src/services/live.js";
 import { LiveAnalysisService } from "../packages/server/src/services/live-analysis.js";
+import { textToDoc } from "../packages/server/src/services/proposals.js";
 import { UsageService } from "../packages/server/src/services/usage.js";
 
 type Line = { at: number; source: SpeechSource; text: string };
@@ -59,7 +60,7 @@ function sample(batch: Line[], previous: LiveScene) {
     }
   }
   return JSON.stringify({ summary, scene, moods: [scene === "combat" ? "tense" : "calm"],
-    energy: scene === "combat" ? 5 : 2, confidence: 1, moment, events, hints, utterances });
+    energy: scene === "combat" ? 5 : 2, confidence: 1, moment, present: scene === "rest" ? ["Три цапли"] : ["Три цапли", "Лада"], events, hints, utterances });
 }
 
 function track(scene: AudioScene, title: string): AudioTrack {
@@ -78,6 +79,15 @@ try {
   if (real) campaignsSvc.update(campaign.id, { llmSettings: { fast: { provider: "cli", ...(model && { model }) } } });
   const documentsSvc = new DocumentService(db);
   const session = documentsSvc.create({ campaignId: campaign.id, type: "session", title: "Пропавший лодочник" });
+  // У Лады есть своя тема: она должна зазвучать, когда хозяйка подойдёт к столу, а не когда её упомянут.
+  const card = (type: string, title: string, text: string) =>
+    documentsSvc.create({ campaignId: campaign.id, type, title, contentJson: textToDoc(text) });
+  const lada = card("npc", "Лада", "Хозяйка таверны «Три цапли». Боится людей сборщика пошлин.");
+  const boatman = card("npc", "Лодочник Савва", "Пропал три дня назад.");
+  card("location", "Три цапли", "Людная таверна у пристани.");
+  const links = [lada, boatman].map((doc) => ({
+    id: doc.id, campaignId: campaign.id, documentId: doc.id, trackId: doc.id, relation: "pinned" as const,
+  }));
   const liveSvc = new LiveService(db);
   const usage = new UsageService(db);
   const chunks = [""];
@@ -87,7 +97,8 @@ try {
     llmFor: (_, task) => providerForCampaign(campaignsSvc.llmConfig(campaign.id), provider, task),
     trackUsage: (_, feature) => ({ onUsage: (u) => usage.record(campaign.id, feature, u) }),
   });
-  const tracks = [track("tavern", "Три цапли"), track("combat", "Переполох"), track("rest", "Тихий вечер")];
+  const tracks = [track("tavern", "Три цапли"), track("combat", "Переполох"), track("rest", "Тихий вечер"),
+    { ...track("dialogue", "Тема Лады"), id: lada.id }, { ...track("dialogue", "Тема лодочника"), id: boatman.id }];
   const player: Parameters<typeof autoMusic>[0]["player"] = { trackId: null, playing: false, startedBy: null };
   let state: AutoMusicState | undefined;
   const start = Date.now();
@@ -113,7 +124,9 @@ try {
       for (const outcome of hint.outcomes) console.log("   ", outcome.name, "·", outcome.text);
     }
     for (const event of result.events) console.log("  Журнал ·", event.important ? "★" : "", event.title);
-    const decision = autoMusic({ state, now, player, tracks, scene: result.scene });
+    const names = documentsSvc.listByCampaign(campaign.id).filter((d) => result.scene.documents.includes(d.id)).map((d) => d.title);
+    console.log("  Сцена ·", result.scene.scene, "·", result.moment ?? "—", "·", names.join(", ") || "карточек нет");
+    const decision = autoMusic({ state, now, player, tracks, links, scene: result.scene, moment: result.moment });
     state = decision.state;
     if (decision.action === "switch") {
       Object.assign(player, { trackId: decision.trackId, playing: true, startedBy: "auto" });

@@ -40,7 +40,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
       }
       if (options.current?.hints && result.hints.length) setHints((prev) => [...result.hints, ...prev].slice(0, 30));
       if (result.events.length) onEvents?.((prev) => [...prev, ...result.events.filter((e) => !prev.some((p) => p.id === e.id))]);
-      if (options.current?.music) musicScene.send(result.scene);
+      if (options.current?.music) musicScene.send(result.scene, result.moment);
     },
     (busy, error) => setAnalysis({ busy, error }),
   ));

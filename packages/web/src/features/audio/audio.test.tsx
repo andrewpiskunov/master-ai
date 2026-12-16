@@ -272,7 +272,7 @@ it("меняет музыку по сцене голосового режима,
   });
   twice("tavern");
   expect(name()).toHaveTextContent("Трек 1");
-  expect(name()).toHaveAttribute("title", expect.stringContaining("выбрано по сцене"));
+  expect(name()).toHaveAttribute("title", expect.stringContaining("по сцене: таверна"));
   press("Пауза");
   twice("combat");
   expect(name()).toHaveTextContent("Трек 1");

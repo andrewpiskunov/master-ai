@@ -11,7 +11,7 @@ const MAX_CONTEXT = 12_000;
 
 function instructions({ hints, journal }: LiveSettings) {
   const example = {
-    summary: "Герои у ворот", scene: "city", moods: ["tense"], energy: 3, confidence: 0.8,
+    summary: "Герои у ворот", scene: "city", moods: ["tense"], energy: 3, confidence: 0.8, present: ["Имя карточки"],
     moment: "check", utterances: [{ n: 1, relevant: true, speaker: null }],
     ...(journal && { events: [{ n: 1, title: "Прибыл дозор", important: false }] }),
     ...(hints && { hints: [{ title: "Пройти без шума", check: "…", outcomes: [{ name: "…", text: "…" }, { name: "…", text: "…" }], rule: 1 }] }),
@@ -21,6 +21,7 @@ function instructions({ hints, journal }: LiveSettings) {
     "Для каждой реплики укажи её номер n, относится ли к игре и кто говорит (имя, если ясно, иначе null). Посторонним разговорам ставь relevant=false, исключи их из сводки и событий.",
     "Обнови прежнюю сводку до 600 символов, сохрани важные факты. План и возможные исходы ещё не произошли. Домашние правила брифа приоритетны.",
     `scene: ${AudioSceneSchema.options.join("|")} или null. moods: до 3 из ${AudioMoodSchema.options.join("|")}. energy 1–5, confidence 0–1.`,
+    "present: точные названия карточек из контекста, которые сейчас в сцене: персонажи рядом с героями, место, сцена плана. Тех, о ком только говорят, не указывай.",
     `Ключевой момент: ${LiveMomentSchema.options.join("|")} или null.`,
     journal && "events: 0–2 новых факта по 3–7 слов с номером реплики, important только для поворотов сюжета.",
     hints && "hints: 0–2 подсказки только в ключевой момент. Проверка и названия 2–3 исходов строго по системе, только возможные для этой проверки. Для трёх диапазонов укажи все три. rule — номер переданного раздела или null.",
@@ -55,7 +56,11 @@ export function buildLiveContext(
   const definition = active?.definition;
   const checks = definition?.checks ?? [];
   const rules: SystemRule[] = [];
-  const scene = "Сцена " + JSON.stringify({ ...previous, summary: previous.summary.slice(0, 600) }) + "\n" +
+  // Модель видит названия карточек, а не их id.
+  const named = documents.filter((d) => ["npc", "pc", "location", "scene"].includes(d.type));
+  const { documents: ids, summary, ...mood } = previous;
+  const present = named.filter((d) => ids.includes(d.id)).map((d) => d.title);
+  const scene = "Сцена " + JSON.stringify({ summary: summary.slice(0, 600), ...mood, present }) + "\n" +
     combatPrompt(session.fields.combat, active).slice(0, 800) + "\n";
   let left = MAX_CONTEXT - system.length - scene.length;
   // Сводка и свежая речь обязательны. Сначала жертвуем планом, затем карточками,
@@ -95,7 +100,7 @@ export function buildLiveContext(
   const included = speech.slice(speech.length - lines.length);
   context += lines.map((line, i) => `${i + 1}. ${line}`).join("");
   const words = stems(included.map((u) => u.text + " " + (u.speaker ?? "")).join(" "));
-  const cards = matching(documents.filter((d) => ["npc", "pc", "location"].includes(d.type)), words);
+  const cards = matching(named.filter((d) => d.type !== "scene"), words);
   for (const doc of cards) {
     if (left < 100) break;
     const body = proseMirrorToText(doc.contentJson).slice(0, 350) + sheetPrompt(doc, active);
@@ -105,5 +110,5 @@ export function buildLiveContext(
   }
   if (left > 30) context += ("План сцены\n" + plan(session, documents, recent, previous.summary)).slice(0, left);
   const input: CompleteInput = { system, messages: [{ role: "user", content: context }] };
-  return { input, rules, checks, included };
+  return { input, rules, checks, included, named };
 }

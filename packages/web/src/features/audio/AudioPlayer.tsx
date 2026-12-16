@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ListMusic, Pause, Play, Repeat, SkipForward, Sparkles, Volume2 } from "lucide-react";
-import { autoMusic, pickAudio, type AudioLink, type AudioSuggestion, type AudioTrack, type AutoMusicState, type Document, type LiveScene } from "@master-ai/shared";
+import { autoMusic, pickAudio, type AudioLink, type AudioSuggestion, type AudioTrack, type AutoMusicState, type Document, type LiveMoment, type LiveScene } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { MusicPlayer } from "./music-player.js";
 import { musicScene } from "./music-scene.js";
@@ -29,7 +29,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
   const selected = useRef<AudioTrack>();
   const advance = useRef<(error?: string) => void>();
   const auto = useRef<AutoMusicState>();
-  const onScene = useRef<(scene: LiveScene) => void>();
+  const onScene = useRef<(scene: LiveScene, moment?: LiveMoment | null) => void>();
   const [tracks, setTracks] = useState<AudioTrack[]>([]);
   const [links, setLinks] = useState<AudioLink[]>([]);
   const [history, setHistory] = useState<string[]>([]);
@@ -119,16 +119,18 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
     play(track, false, recovering, by);
   }
 
-  onScene.current = (scene) => {
+  onScene.current = (scene, moment) => {
     const decision = autoMusic({
-      state: auto.current, now: Date.now(), scene, tracks, links, history,
+      state: auto.current, now: Date.now(), scene, moment, tracks, links, history,
       player: { trackId: current?.id ?? null, playing, startedBy },
     });
     auto.current = decision.state;
-    const track = decision.action === "switch" && tracks.find((t) => t.id === decision.trackId);
-    if (track) play(track, false, false, "auto", decision.reason);
+    if (decision.action === "keep") return;
+    const track = tracks.find((t) => t.id === decision.trackId);
+    const card = documents.find((d) => d.id === decision.documentId);
+    if (track) play(track, false, false, "auto", card ? `тема «${card.title}»` : `по сцене: ${decision.reason}`);
   };
-  useEffect(() => musicScene.connect((scene) => onScene.current?.(scene)), []);
+  useEffect(() => musicScene.connect((scene, moment) => onScene.current?.(scene, moment)), []);
 
   advance.current = (message) => {
     const track = selected.current;
@@ -169,7 +171,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [] }: {
         onEnded={(e) => { if (player.current?.isCurrent(e.currentTarget)) advance.current?.(); }}
         onError={(e) => { if (player.current?.isCurrent(e.currentTarget)) player.current.fileError(); }} />)}
       <button className="btn-ghost" onClick={() => { setSuggestion(undefined); setPicker(true); }}><ListMusic size={16} /> Выбрать трек</button>
-      <strong className="audio-name" title={current && [current.title, reason && `выбрано по сцене: ${reason}`].filter(Boolean).join(" · ")}>{current?.title ?? (available.length ? "Музыка" : "Нет музыки")}</strong>
+      <strong className="audio-name" title={current && [current.title, reason && `выбрано само, ${reason}`].filter(Boolean).join(" · ")}>{current?.title ?? (available.length ? "Музыка" : "Нет музыки")}</strong>
       <button aria-label={playing ? "Пауза" : "Воспроизвести"} disabled={!current && !available.length}
         onClick={() => playing ? pause() : current ? play(current, true) : next()}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
       <button aria-label="Следующий трек" disabled={!available.length} className="btn-ghost" onClick={() => next()}><SkipForward size={15} /></button>

@@ -31,3 +31,13 @@ it("учитывает близость энергии, вокал, давнос
   expect(ids(["f", "z"])).toEqual(["a", "v", "z", "f"]);
   expect(ids(["1", "2", "3", "4", "5", "f"])).toEqual(["f", "a", "z", "v"]);
 });
+
+it("ставит тему карточки первой, только если карточка в сцене", () => {
+  const tracks = [track("тема"), track("зал", { scenes: ["tavern"], moods: ["calm"] })];
+  const link: AudioLink = { ...pin, trackId: "тема", documentId: "барон" };
+  const first = (documents?: string[]) => pickAudio({ scene: "tavern", moods: ["calm"], documents }, tracks, [link])[0];
+  expect(first(["барон"])).toMatchObject({ track: { id: "тема" }, reason: "закреплён за карточкой" });
+  expect(first([]).track.id).toBe("зал");
+  expect(pickAudio({ documents: [] }, tracks, [link])[0].reason).toBe("без совпадений");
+  expect(first().track.id).toBe("зал");
+});

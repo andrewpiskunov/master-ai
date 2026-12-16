@@ -16,6 +16,7 @@ const answer = z.object({
   energy: z.number().int().min(1).max(5).nullable().catch(null),
   confidence: z.number().min(0).max(1).optional().catch(undefined),
   moment: LiveMomentSchema.nullable().catch(null),
+  present: z.array(z.string()).optional().catch(undefined),
   utterances: items, events: items, hints: items,
 });
 const classification = z.object({ n: number, relevant: z.boolean(), speaker: short(120).nullable().catch(null) });
@@ -53,10 +54,12 @@ export function sameEvent(left: string, right: string): boolean {
   return common * 2 / (a.size + b.size) >= 0.7;
 }
 
-type Context = { included: Utterance[]; rules: SystemRule[]; checks: SystemCheck[] };
+type Context = { included: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string; title: string }[] };
+
+const sameTitle = (title: string) => title.toLowerCase().replace(/ё/g, "е").replace(/[«»"\s]+/g, " ").trim();
 
 export function parseLiveResponse(
-  text: string, { included, rules, checks }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
+  text: string, { included, rules, checks, named }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
 ) {
   const wrapped = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
   const raw = wrapped.slice(wrapped.indexOf("{"), wrapped.lastIndexOf("}") + 1);
@@ -77,10 +80,12 @@ export function parseLiveResponse(
     const mood = AudioMoodSchema.safeParse(value);
     return mood.success ? [mood.data] : [];
   });
+  const here = data.present && new Set(data.present.map(sameTitle));
   const scene: LiveScene = inGame ? {
     summary: data.summary ?? previous.summary,
     scene: data.scene === undefined ? previous.scene : data.scene,
     moods: [...new Set(moods)].slice(0, 3), energy: data.energy, confidence: data.confidence,
+    documents: here ? named.filter((d) => here.has(sameTitle(d.title))).map((d) => d.id).slice(0, 20) : previous.documents,
   } : previous;
   const events: Omit<LiveEvent, "id">[] = [];
   if (settings.journal) for (const item of data.events) {

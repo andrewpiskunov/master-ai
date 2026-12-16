@@ -82,6 +82,8 @@ export const LiveSceneSchema = z.object({
   scene: AudioSceneSchema.nullable().default(null),
   moods: z.array(AudioMoodSchema).max(3).default([]),
   energy: z.number().int().min(1).max(5).nullable().default(null),
+  // Карточки, которые сейчас в сцене: персонажи, место, сама сцена. По ним включаются закреплённые темы.
+  documents: z.array(z.string()).max(20).default([]),
 });
 export type LiveScene = z.infer<typeof LiveSceneSchema>;
 

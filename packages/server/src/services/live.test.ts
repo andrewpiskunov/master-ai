@@ -21,14 +21,14 @@ describe("LiveService", () => {
     const { live, session } = setup();
     expect(live.state(session.id)).toEqual({
       settings: { hints: true, journal: true, music: false, intervalSec: 20 },
-      scene: { summary: "", scene: null, moods: [], energy: null }, utterances: [], events: [],
+      scene: { summary: "", scene: null, moods: [], energy: null, documents: [] }, utterances: [], events: [],
     });
   });
 
   it("настройки и сцена сохраняются независимо", () => {
     const { live, session } = setup();
     live.saveSettings(session.id, { hints: false, journal: true, music: true, intervalSec: 30 });
-    live.saveScene(session.id, { summary: "Бой у ворот", scene: "combat", moods: ["tense"], energy: 5 });
+    live.saveScene(session.id, { summary: "Бой у ворот", scene: "combat", moods: ["tense"], energy: 5, documents: [] });
     expect(live.settings(session.id)).toMatchObject({ hints: false, intervalSec: 30 });
     expect(live.scene(session.id).summary).toBe("Бой у ворот");
   });
@@ -47,7 +47,7 @@ describe("LiveService", () => {
     const { live, documents, session, sqlite } = setup();
     live.addUtterance(phrase(session.id, 1, "текст"));
     live.addEvent({ sessionId: session.id, at: "2026-12-16T18:00:00.000Z", title: "Находка", important: true });
-    live.saveScene(session.id, { summary: "x", scene: null, moods: [], energy: null });
+    live.saveScene(session.id, { summary: "x", scene: null, moods: [], energy: null, documents: [] });
     documents.delete(session.id);
     for (const table of ["utterances", "live_events", "live_scenes"]) {
       expect(sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });

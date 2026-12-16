@@ -137,7 +137,7 @@ it("передаёт сцену плееру только после включ�
     fireEvent.click(screen.getByLabelText("Музыка сама"));
     await waitFor(() => expect(screen.getByLabelText("Музыка сама")).toBeChecked());
     click("Подскажи сейчас");
-    await waitFor(() => expect(onScene).toHaveBeenCalledWith(result.scene));
+    await waitFor(() => expect(onScene).toHaveBeenCalledWith(result.scene, result.moment));
     expect(liveApi.settings).toHaveBeenCalledWith("s", { ...state.settings, music: true });
     fireEvent.click(screen.getAllByRole("button", { name: "Скрыть" })[0]);
     expect(screen.queryByText("Секретная подсказка")).toBeNull();

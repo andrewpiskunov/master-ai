@@ -247,7 +247,7 @@ describe("общий журнал в промптах", () => {
   it("передаёт события в музыку, итоги и игровой чат без расшифровки и без записи в беседу", async () => {
     const f = journal();
     f.say("ПРИВАТНАЯ_РЕЧЬ");
-    f.live.saveScene(f.session.id, { summary: "Идёт снег", scene: "city", moods: [], energy: null });
+    f.live.saveScene(f.session.id, { summary: "Идёт снег", scene: "city", moods: [], energy: null, documents: [] });
     f.live.addEvent({ sessionId: f.session.id, title: "Переход", important: false, at: new Date(0).toISOString() });
     expect((await f.suggest()).statusCode).toBe(200);
     expect((await f.next()).statusCode).toBe(201);

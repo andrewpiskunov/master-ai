@@ -52,6 +52,11 @@ it("бюджет включает инструкции, выжимку, пров
     expect(content).not.toContain("Лишняя карточка");
     expect(normal.rules.length).toBeGreaterThan(0);
     expect(normal.rules.length).toBeLessThanOrEqual(3);
+    const lada = docs.listByCampaign(campaign.id).find((d) => d.title === "Лада")!;
+    const known = buildLiveContext(svc.systems, campaign, session, docs.listByCampaign(campaign.id),
+      { ...scene, documents: [lada.id, "удалённая"] }, settings, [say("Ход")]).input.messages[0].content;
+    expect(known).toContain('"present":["Лада"]');
+    expect(known).not.toContain(lada.id);
     const response = parseLiveResponse(JSON.stringify({ ...base, hints: [{
       ...hint, outcomes: [{ name: "Успех", text: "Схватил" }, { name: "Провал", text: "Вырвался" }],
     }] }), normal, scene, settings, now);
@@ -78,7 +83,8 @@ const checks = GameSystemSchema.parse({
     bands: [{ min: null, max: 6, outcome: "loss" }, { min: 7, max: 9, outcome: "cost" }, { min: 10, max: null, outcome: "win" }],
   }],
 }).checks;
-const context = { included: [say("Речь")], rules: [rule], checks };
+const named = [{ id: "n1", title: "Старый «Зелёный» маяк" }, { id: "n2", title: "Лада" }];
+const context = { included: [say("Речь")], rules: [rule], checks, named };
 const hint = {
   title: "Торги", check: "2d6", rule: 1, page: 3,
   outcomes: ["УСПЕХ", "cost", "Провал", "Лишний"].map((name) => ({ name, text: "т".repeat(700) })),
@@ -113,6 +119,15 @@ describe("проверка ответа модели", () => {
     expect(result.hints[1].rule).toBeNull();
     expect(result.hints[0].outcomes.map((o) => o.name)).toEqual(["Успех", "Частичный успех", "Провал"]);
     expect(result.hints[0].outcomes[0].text).toHaveLength(600);
+  });
+
+  it("узнаёт карточки в сцене по названию, без ответа о них оставляет прежних", () => {
+    const here = (present?: unknown) => parseLiveResponse(JSON.stringify({ ...base, present }), context,
+      { ...scene, documents: ["n2"] }, settings, now).scene.documents;
+    expect(here(["старый \"зеленый\" маяк", "Незнакомец"])).toEqual(["n1"]);
+    expect(here([])).toEqual([]);
+    expect(here()).toEqual(["n2"]);
+    expect(here("Лада")).toEqual(["n2"]);
   });
 
   it("игнорирует подсказки вне ключевого момента, болтовню не переносит в сцену и журнал", () => {
