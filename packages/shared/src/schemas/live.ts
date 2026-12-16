@@ -1,0 +1,111 @@
+import { z } from "zod";
+import { AudioMoodSchema, AudioSceneSchema } from "./audio.js";
+
+// Голосовой режим сессии. Звук сервер не хранит: после распознавания остаётся только текст.
+
+// gm — микрофон мастера, table — общий микрофон. Позже сюда добавятся дорожки игроков из Discord.
+export const SpeechSourceSchema = z.enum(["gm", "table"]);
+export type SpeechSource = z.infer<typeof SpeechSourceSchema>;
+
+// Одна реплика: фрагмент речи между паузами.
+export const UtteranceSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  source: SpeechSourceSchema,
+  // Кто говорит: персонаж или игрок. null — подпись по источнику («Мастер», «Игроки»).
+  speaker: z.string().max(120).nullable(),
+  startedAt: z.string().datetime(),
+  endedAt: z.string().datetime(),
+  text: z.string().max(4_000),
+  // Относится ли к игре. null — реплику ещё не анализировали.
+  relevant: z.boolean().nullable(),
+});
+export type Utterance = z.infer<typeof UtteranceSchema>;
+
+// Ответ на отправленный фрагмент: реплика или причина, по которой она не сохранена.
+export const UtteranceResultSchema = z.object({
+  utterance: UtteranceSchema.nullable(),
+  // noise — тишина или выдумка распознавания, echo — речь мастера в общем микрофоне.
+  skipped: z.enum(["noise", "echo"]).nullable(),
+});
+export type UtteranceResult = z.infer<typeof UtteranceResultSchema>;
+
+// Сервер распознавания с API вида /v1/audio/transcriptions: облачный или локальный.
+export const SpeechSettingsSchema = z.object({
+  baseUrl: z.string().url().max(500),
+  path: z.string().regex(/^\//, "Путь начинается с /").max(200).default("/v1/audio/transcriptions"),
+  model: z.string().max(200).default(""),
+  language: z.string().max(10).default("ru"),
+});
+export type SpeechSettings = z.infer<typeof SpeechSettingsSchema>;
+// Ключ в браузер не возвращается, только признак, что он задан.
+export type SpeechSettingsView = { settings: SpeechSettings | null; hasApiKey: boolean; local: boolean };
+
+// Настройки живого режима для одной сессии.
+export const LiveSettingsSchema = z.object({
+  hints: z.boolean().default(true),
+  journal: z.boolean().default(true),
+  // Автоматическая музыка включается отдельно: она меняет то, что слышат игроки.
+  music: z.boolean().default(false),
+  // Не чаще одного анализа за это время, секунды.
+  intervalSec: z.number().int().min(10).max(300).default(20),
+});
+export type LiveSettings = z.infer<typeof LiveSettingsSchema>;
+
+// Что сейчас происходит за столом: обновляется после каждого анализа.
+export const LiveSceneSchema = z.object({
+  summary: z.string().max(2_000).default(""),
+  scene: AudioSceneSchema.nullable().default(null),
+  moods: z.array(AudioMoodSchema).max(3).default([]),
+  energy: z.number().int().min(1).max(5).nullable().default(null),
+});
+export type LiveScene = z.infer<typeof LiveSceneSchema>;
+
+export const LiveMomentSchema = z.enum(["action", "check", "combat_start", "combat_end", "scene_change"]);
+export type LiveMoment = z.infer<typeof LiveMomentSchema>;
+
+// Подсказка мастеру: что происходит, какая проверка подходит и чем может кончиться.
+export const LiveHintSchema = z.object({
+  id: z.string(),
+  moment: LiveMomentSchema,
+  title: z.string().min(1).max(160),
+  // Проверка в терминах системы: «Сила (Атлетика), СЛ 13».
+  check: z.string().max(300).default(""),
+  outcomes: z.array(z.object({ name: z.string().min(1).max(80), text: z.string().min(1).max(600) })).max(4).default([]),
+  // Раздел правил, на который опирается подсказка. Название и страницу берём из базы, а не из ответа ИИ.
+  rule: z.object({ id: z.string(), title: z.string(), page: z.number().int().nullable() }).nullable().default(null),
+  createdAt: z.string().datetime(),
+});
+export type LiveHint = z.infer<typeof LiveHintSchema>;
+
+// Событие журнала, найденное по речи. Дополняет события игрового чата.
+export const LiveEventSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  at: z.string().datetime(),
+  title: z.string().min(1).max(200),
+  important: z.boolean(),
+});
+export type LiveEvent = z.infer<typeof LiveEventSchema>;
+
+// Состояние при открытии сессии.
+export const LiveStateSchema = z.object({
+  settings: LiveSettingsSchema,
+  scene: LiveSceneSchema,
+  utterances: z.array(UtteranceSchema),
+  events: z.array(LiveEventSchema),
+});
+export type LiveState = z.infer<typeof LiveStateSchema>;
+
+// Итог одного анализа. status: done — сцена обновлена, idle — новой речи нет,
+// busy — предыдущий анализ ещё идёт, failed — ИИ не ответил или ответ не разобрался.
+export const LiveAnalysisSchema = z.object({
+  status: z.enum(["done", "idle", "busy", "failed"]),
+  message: z.string().default(""),
+  scene: LiveSceneSchema,
+  hints: z.array(LiveHintSchema).max(3).default([]),
+  events: z.array(LiveEventSchema).default([]),
+  // Реплики, у которых изменились relevant или speaker.
+  utterances: z.array(UtteranceSchema).default([]),
+});
+export type LiveAnalysis = z.infer<typeof LiveAnalysisSchema>;

@@ -113,6 +113,20 @@
       "when": 1782759900000,
       "tag": "0015_audio_library",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1782760000000,
+      "tag": "0016_live_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1782760100000,
+      "tag": "0017_system_books",
+      "breakpoints": true
     }
   ]
 }

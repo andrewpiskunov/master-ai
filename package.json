@@ -31,7 +31,7 @@
     "url": "https://github.com/andrewpiskunov/master-ai.git"
   },
   "engines": {
-    "node": ">=22.9.0 <23",
+    "node": ">=22.13.0 <23",
     "pnpm": ">=9.15.9 <10"
   }
 }

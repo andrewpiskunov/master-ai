@@ -1,9 +1,9 @@
-import { activeWorkshopHistory, DOCUMENT_TEMPLATES, gameLogText, realismHint, type BrainstormResponse, type ConsistencyIssue, type ImageAttachment, type LlmMessage, type Proposal } from "@master-ai/shared";
+import { activeWorkshopHistory, DOCUMENT_TEMPLATES, gameLogText, realismHint, sheetPrompt, type BrainstormResponse, type ConsistencyIssue, type ImageAttachment, type LlmMessage, type Proposal } from "@master-ai/shared";
 import type { LLMProvider } from "../llm/provider.js";
 import { parseProposals } from "../llm/parse-proposals.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { buildWorkshopContext } from "./workshop-context.js";
-import { buildSystemContext } from "./system-context.js";
+import { activeSystem, buildSystemContext } from "./system-context.js";
 import { buildImageActionsContext, IMAGE_ACTIONS_PROMPT } from "./image-actions-context.js";
 
 // Разбор JSON-ответа с противоречиями (терпим к обрамлению текстом/фенсами).
@@ -113,7 +113,7 @@ export class BrainstormService {
     const existing = documents.listByCampaign(campaignId);
     const pending = this.deps.proposals.listByCampaign(campaignId, "pending");
     const documentImages = this.deps.media ? Object.fromEntries(existing.map((doc) => [doc.id, this.deps.media!.listForDocument(doc.id)])) : {};
-    const context = buildWorkshopContext(existing, pending, userMessage, documentImages);
+    const context = buildWorkshopContext(existing, pending, userMessage, documentImages, "workshop", activeSystem(campaigns.systems, campaign?.systemId));
     const imageContext = this.deps.media ? `\n\n${buildImageActionsContext(existing, this.deps.media, storedHistory)}` : "";
     const rules = buildSystemContext(campaigns.systems, campaign?.systemId, history);
     const system = `${SYSTEM_PROMPT}${brief}${tone}${rules}${imageContext}\n\n${context}`;
@@ -188,13 +188,15 @@ export class BrainstormService {
     const docs = documents.listByCampaign(campaignId);
     if (docs.length < 2) return { issues: [] };
     // Хэш содержимого — если ничего не менялось, отдаём кэш без тяжёлого запроса к ИИ.
-    const hash = docs.map((d) => `${d.id}:${d.updatedAt}:${d.status ?? ""}`).sort().join("|");
+    const { campaigns } = this.deps;
+    const selected = activeSystem(campaigns.systems, campaigns.get(campaignId)?.systemId);
+    const hash = (selected?.id ?? "") + "|" + docs.map((d) => `${d.id}:${d.updatedAt}:${d.status ?? ""}`).sort().join("|");
     const cached = this.consistencyCache.get(campaignId);
     if (cached && cached.hash === hash) return cached.result;
     const digest = docs.slice(0, 80).map((d) => {
       const body = proseMirrorToText(d.contentJson).replace(/\s+/g, " ").trim().slice(0, 300);
       const status = d.status ? `, статус: ${d.status}` : "";
-      return `«${d.title}» (${d.type}${status}) — ${body || "(пусто)"}`;
+      return `«${d.title}» (${d.type}${status}) — ${body || "(пусто)"}` + sheetPrompt(d, selected).slice(0, 500);
     }).join("\n");
 
     let out = "";
@@ -232,7 +234,13 @@ export class BrainstormService {
       .slice(0, 4000);
     const text = proseMirrorToText(sess.contentJson).trim().slice(0, 4000);
     const { campaigns } = this.deps;
-    const rules = buildSystemContext(campaigns.systems, campaigns.get(sess.campaignId)?.systemId);
+    const systemId = campaigns.get(sess.campaignId)?.systemId;
+    const rules = buildSystemContext(campaigns.systems, systemId);
+    const selected = activeSystem(campaigns.systems, systemId);
+    const characters = selected && documents.listByCampaign(sess.campaignId).flatMap((doc) => {
+      const sheet = sheetPrompt(doc, selected);
+      return sheet ? [doc.title + sheet.replace(/^\s+/, " — ")] : [];
+    }).join("\n").slice(0, 4000);
 
     let out = "";
     for await (const chunk of llm.complete({
@@ -240,7 +248,8 @@ export class BrainstormService {
         "Ты — ассистент мастера НРИ. По логу и заметкам СЫГРАННОЙ сессии составь два блока по-русски. " +
         "(1) Блок ИТОГИ: 2–4 предложения — что произошло, ключевые решения игроков, изменения статусов, добыча. Живым языком, без списков. " +
         "(2) С новой строки, начиная строго со слова «ЗАДЕЛ:», дай 2–4 зацепки для следующей сессии — незакрытые нити, реакции мира, назревающие угрозы. Каждую с новой строки как «- …»." + rules,
-      messages: [{ role: "user", content: `Лог сессии:\n${log || "(пусто)"}\n\nХод игры (чат с ИИ-мастером):\n${chatTail || "(пусто)"}\n\nЗаметки сессии:\n${text || "(пусто)"}` }],
+      messages: [{ role: "user", content: `Лог сессии:\n${log || "(пусто)"}\n\nХод игры (чат с ИИ-мастером):\n${chatTail || "(пусто)"}\n\nЗаметки сессии:\n${text || "(пусто)"}` +
+        (characters ? "\n\nПерсонажи:\n" + characters : "") }],
     }, this.track(sess.campaignId, "session-summary"))) {
       out += chunk;
     }

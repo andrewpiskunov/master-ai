@@ -1,0 +1,128 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, expect, it, vi } from "vitest";
+import { GameSystemSchema, type BookDetails } from "@master-ai/shared";
+import { systemsApi } from "../../api/systems.js";
+import { SystemsPage } from "./SystemsPage.js";
+import { SystemView } from "./SystemView.js";
+
+vi.mock("../../api/systems.js");
+const definition = GameSystemSchema.parse({ meta: { name: "Остров" }, core: "", turnOrder: { kind: "free" } });
+const system = { id: "s", definition, builtin: true, books: [], toc: [] };
+const base = { bookId: "b", bookTitle: "Паруса", systemId: "s", page: 19 };
+const draft: BookDetails = {
+  systemId: "s", id: "b", title: "Паруса", fileName: "Паруса.md", format: "md", pageCount: null,
+  createdAt: "", status: "draft", ruleCount: 3,
+  toc: [
+    { ...base, id: "a", path: ["Море", "Туман"] },
+    { ...base, id: "b", path: ["Море", "Ветер"] },
+    { ...base, id: "c", path: ["Содержание"], suggestedExclude: true },
+  ],
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(systemsApi.list).mockResolvedValue([{ id: "s", key: "s", builtin: true, status: "ready", name: "Остров", edition: "", ruleCount: 0, updatedAt: "" }]);
+  vi.mocked(systemsApi.get).mockResolvedValue(system);
+});
+
+async function select() {
+  render(<MemoryRouter><SystemsPage /></MemoryRouter>);
+  await userEvent.click(await screen.findByRole("button", { name: /Остров/ }));
+  await screen.findByText("Добавить книгу");
+}
+
+it("проверяет черновик по главам, показывает таблицу, не запрашивает внешние картинки и подтверждает выбор", async () => {
+  vi.mocked(systemsApi.upload).mockResolvedValue(draft);
+  vi.mocked(systemsApi.saveBook).mockResolvedValue({ ...draft, status: "ready" });
+  vi.mocked(systemsApi.rule).mockResolvedValue({ ...draft.toc[0],
+    text: "| Свет | Видимость |\n| --- | --- |\n| **Фонарь** | 4 \\| 5 |\n\n![Карта](https://example.org/map.png)" });
+  await select();
+  await userEvent.click(screen.getByText("Вставить текст"));
+  await userEvent.type(screen.getByLabelText("Название книги"), "Паруса");
+  await userEvent.type(screen.getByLabelText("Текст книги"), "Облака");
+  await userEvent.click(screen.getByText("Найти разделы"));
+  expect(systemsApi.upload).toHaveBeenCalledWith("s", expect.objectContaining({ name: "Паруса.md" }), expect.anything());
+  expect(await screen.findByText("Выбрано разделов 2 из 3")).toBeInTheDocument();
+  expect(screen.getByLabelText("Содержание")).not.toBeChecked();
+  const chapter = screen.getByLabelText("Глава «Море»");
+  expect(chapter).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: /Море/ }));
+  await userEvent.click(screen.getByLabelText("Ветер"));
+  expect(chapter).toBePartiallyChecked();
+  await userEvent.click(chapter);
+  expect(screen.getByLabelText("Ветер")).toBeChecked();
+  await userEvent.click(chapter);
+  expect(screen.getByText("Добавить в систему")).toBeDisabled();
+  await userEvent.click(screen.getByLabelText("Туман"));
+  await userEvent.click(screen.getByRole("button", { name: /^Туман/ }));
+  expect(await screen.findByRole("cell", { name: "4 | 5" })).toBeInTheDocument();
+  expect(screen.getByText("Фонарь").tagName).toBe("STRONG");
+  expect(screen.queryByRole("img")).toBeNull();
+  await userEvent.click(screen.getByText("Добавить в систему"));
+  expect(systemsApi.saveBook).toHaveBeenCalledWith("s", "b", "Паруса", expect.arrayContaining(["b", "c"]));
+});
+
+it("открывает сохранённый черновик и требует подтверждения удаления", async () => {
+  vi.mocked(systemsApi.get).mockResolvedValue({ ...system, books: [draft] });
+  vi.mocked(systemsApi.book).mockResolvedValue(draft);
+  await select();
+  await userEvent.click(screen.getByText("Проверьте разделы"));
+  await userEvent.click(await screen.findByText("Удалить черновик"));
+  expect(systemsApi.deleteBook).not.toHaveBeenCalled();
+  await userEvent.click(within(screen.getByRole("dialog")).getByText("Удалить"));
+  expect(systemsApi.deleteBook).toHaveBeenCalledWith("s", "b");
+});
+
+it("отменяет загрузку без ошибки, при повторе объясняет отказ", async () => {
+  vi.mocked(systemsApi.upload).mockImplementationOnce((_id, _file, signal) =>
+    new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("отмена")))))
+    .mockRejectedValueOnce(new Error("Выберите PDF без пароля."));
+  await select();
+  const choose = () => fireEvent.change(screen.getByLabelText("Файл книги"), { target: { files: [new File([""], "Дом.pdf")] } });
+  choose();
+  expect(screen.getByRole("status")).toHaveTextContent("Читаем книгу");
+  await userEvent.click(screen.getByText("Отменить загрузку"));
+  expect(vi.mocked(systemsApi.upload).mock.calls[0][2].aborted).toBe(true);
+  await screen.findByText("Добавить книгу");
+  expect(screen.queryByRole("alert")).toBeNull();
+  choose();
+  expect(await screen.findByRole("alert")).toHaveTextContent("без пароля");
+});
+
+it("создаёт оглавление только при открытии книги и главы, выводит источник в поиске", async () => {
+  vi.mocked(systemsApi.get).mockResolvedValue({ ...system, toc: draft.toc.slice(0, 2) });
+  vi.mocked(systemsApi.search).mockResolvedValue([{ ...draft.toc[0], snippet: "Видимость" }]);
+  render(<MemoryRouter><SystemView id="s" play /></MemoryRouter>);
+  await screen.findByText("Оглавление");
+  expect(screen.queryByText("Море")).toBeNull();
+  await userEvent.click(screen.getByText("Паруса"));
+  expect(screen.queryByText("Туман")).toBeNull();
+  await userEvent.click(screen.getByText("Море"));
+  expect(screen.getByText("Туман")).toBeInTheDocument();
+  expect(systemsApi.rule).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "видимость" } });
+  await screen.findByText("Видимость");
+  expect(screen.getByRole("button")).toHaveTextContent(/Паруса.*Туман.*стр. 19/);
+});
+
+it("открывает созданную систему, ограничивает выжимку, показывает кампании при запрете удаления", async () => {
+  const custom = { ...system, builtin: false, id: "custom" };
+  vi.mocked(systemsApi.create).mockResolvedValue(custom);
+  vi.mocked(systemsApi.get).mockResolvedValue(custom);
+  vi.mocked(systemsApi.delete).mockRejectedValue(new Error("Смените систему в кампании «Гроза»."));
+  render(<MemoryRouter><SystemsPage /></MemoryRouter>);
+  await userEvent.click(screen.getByText("Создать систему"));
+  await userEvent.type(screen.getByLabelText("Название системы"), "Остров");
+  await userEvent.click(screen.getByText("Создать"));
+  await userEvent.click(await screen.findByText("Изменить систему"));
+  const input = screen.getByLabelText(/Выжимка для ИИ/);
+  expect(input).toHaveAttribute("maxlength", "6000");
+  await userEvent.type(input, "Маяк");
+  expect(screen.getByText("4 / 6000")).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Отмена"));
+  await userEvent.click(screen.getByText("Удалить систему"));
+  await userEvent.click(screen.getByText("Удалить"));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Гроза"));
+});

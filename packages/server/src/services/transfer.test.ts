@@ -17,7 +17,7 @@ describe("Экспорт/импорт кампании (JSON)", () => {
     const npc = (await app.inject({ method: "POST", url: "/api/documents", payload: { campaignId: c.id, type: "npc", title: "Барон Кройц" } })).json();
     const sess = (await app.inject({
       method: "POST", url: "/api/documents",
-      payload: { campaignId: c.id, type: "session", title: "Сессия 1", fields: { sessionNumber: 1, sessionLog: "лог" } },
+      payload: { campaignId: c.id, type: "session", title: "Сессия 1", fields: { sessionNumber: 1, sessionLog: "лог", combat: { combatants: [{ documentId: npc.id }, { hp: 4 }] } } },
     })).json();
     const next = (await app.inject({ method: "POST", url: `/api/documents/${sess.id}/next-session` })).json();
     await app.inject({ method: "POST", url: `/api/campaigns/${c.id}/links`, payload: { campaignId: c.id, fromDocId: sess.id, toDocId: npc.id, kind: "упоминает" } });
@@ -47,6 +47,8 @@ describe("Экспорт/импорт кампании (JSON)", () => {
     // Ссылки prev/next перевязаны на НОВЫЕ id, а не на старые из файла.
     expect(iSess.fields.nextSessionId).toBe(iNext.id);
     expect(iNext.fields.prevSessionId).toBe(iSess.id);
+    const importedNpc = docs.find((d: { type: string }) => d.type === "npc");
+    expect(iSess.fields.combat.combatants).toEqual([{ documentId: importedNpc.id }, { hp: 4 }]);
 
     const conv = (await app.inject({ method: "GET", url: `/api/campaigns/${imported.id}/conversation` })).json();
     expect(conv.length).toBe(data.messages.length);

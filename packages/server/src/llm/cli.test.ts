@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { CliProvider, renderPrompt } from "./cli.js";
 import { LlmError } from "./provider.js";
 
@@ -64,7 +64,7 @@ describe("CliProvider", () => {
     const run = (async () => {
       for await (const c of provider.complete(input, { signal: abort.signal })) out += c;
     })();
-    await new Promise((r) => setTimeout(r, 150)); // дождались первого чанка
+    await vi.waitFor(() => expect(out).toBe("Начало"), 5_000); // дождались первого чанка
     abort.abort();
     await run; // завершилось без LlmError
     expect(out).toBe("Начало");

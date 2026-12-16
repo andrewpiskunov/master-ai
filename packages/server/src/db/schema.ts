@@ -27,10 +27,22 @@ export const gameSystems = sqliteTable("game_systems", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const systemBooks = sqliteTable("system_books", {
+  id: text("id").primaryKey(),
+  systemId: text("system_id").notNull(),
+  title: text("title").notNull(),
+  fileName: text("file_name").notNull(),
+  format: text("format", { enum: ["pdf", "md", "txt"] }).notNull(),
+  pageCount: integer("page_count"),
+  status: text("status", { enum: ["draft", "ready"] }).notNull().default("draft"),
+  createdAt: text("created_at").notNull(),
+});
+
 // Разделы правил; path — JSON-массив заголовков. Индекс поиска — таблица system_rules_fts.
 export const systemRules = sqliteTable("system_rules", {
   id: text("id").primaryKey(),
   systemId: text("system_id").notNull(),
+  bookId: text("book_id"),
   position: integer("position").notNull(),
   path: text("path").notNull(),
   page: integer("page"),
@@ -158,4 +170,39 @@ export const llmUsage = sqliteTable("llm_usage", {
   provider: text("provider"),
   durationMs: integer("duration_ms"),
   createdAt: text("created_at").notNull(),
+});
+
+// Настройки всего приложения, не привязанные к кампании. value — JSON.
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+// Голосовой режим сессии: настройки (LiveSettings) и сводка сцены (LiveScene) — JSON.
+export const liveScenes = sqliteTable("live_scenes", {
+  sessionId: text("session_id").primaryKey().references(() => documents.id, { onDelete: "cascade" }),
+  settings: text("settings").notNull().default("{}"),
+  scene: text("scene").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const utterances = sqliteTable("utterances", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id").notNull().references(() => documents.id, { onDelete: "cascade" }),
+  source: text("source").notNull(),
+  speaker: text("speaker"),
+  startedAt: text("started_at").notNull(),
+  endedAt: text("ended_at").notNull(),
+  text: text("text").notNull(),
+  // null — реплику ещё не анализировали.
+  relevant: integer("relevant", { mode: "boolean" }),
+});
+
+export const liveEvents = sqliteTable("live_events", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id").notNull().references(() => documents.id, { onDelete: "cascade" }),
+  at: text("at").notNull(),
+  title: text("title").notNull(),
+  important: integer("important", { mode: "boolean" }).notNull().default(false),
 });

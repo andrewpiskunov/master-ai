@@ -1,14 +1,26 @@
-import type { LlmMessage, SystemCheck, SystemRule } from "@master-ai/shared";
+import { sheetPrompt, type Document, type LlmMessage, type SystemCheck, type SystemRule } from "@master-ai/shared";
+import type { CampaignService } from "./campaigns.js";
+import { proseMirrorToText } from "./prosemirror-text.js";
 import type { GameSystemService } from "./game-systems.js";
 
 const MAX_DESCRIPTION = 15_000;
 const MAX_RULES = 10_000;
 
+export function activeSystem(systems: GameSystemService, id?: string | null) {
+  const definition = id && systems.ready(id);
+  return id && definition ? { id, definition } : undefined;
+}
+
+export function imageDocumentText(doc: Document, campaigns?: CampaignService) {
+  const system = campaigns && doc.fields?.sheet ? activeSystem(campaigns.systems, campaigns.get(doc.campaignId)?.systemId) : undefined;
+  return proseMirrorToText(doc.contentJson) + sheetPrompt(doc, system);
+}
+
 // Разделы передаём целиком: оборванное правило ИИ может дополнить выдумкой.
 // Не поместившийся раздел пропускаем, следующий может оказаться короче.
 function fitRules(rules: SystemRule[]): string[] {
   let left = MAX_RULES;
-  const texts = rules.map((r) => `${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`);
+  const texts = rules.map((r) => `${r.bookTitle ? r.bookTitle + ": " : ""}${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`);
   const fitted = texts.filter((text) => text.length <= left && ((left -= text.length), true));
   return fitted.length || !texts.length ? fitted : [`${texts[0].slice(0, MAX_RULES)}…\n(раздел показан не полностью)`];
 }
@@ -42,7 +54,7 @@ export function buildSystemContext(systems: GameSystemService, systemId?: string
     rules = systems.search(systemId, last + " " + questions[0].content, 5);
   }
 
-  const instructions = "По вопросам механики называй раздел и страницу источника, если она указана. Если подходящего раздела нет, скажи об этом прямо и не выдумывай правило. В игре оставляй механику и ссылки в скрытой части ответа на заявку.";
+  const instructions = "По вопросам механики называй книгу, раздел и страницу, если они указаны. Если подходящего раздела нет, скажи об этом прямо и не выдумывай правило. В игре оставляй механику и ссылки в скрытой части ответа на заявку.";
   const description = [
     intro + instructions,
     core,

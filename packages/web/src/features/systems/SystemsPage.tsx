@@ -2,16 +2,23 @@ import { useState } from "react";
 import { BookOpen } from "lucide-react";
 import { useSystems } from "./SystemSelect.js";
 import { SystemView } from "./SystemView.js";
+import { SystemEditor } from "./SystemEditor.js";
 import { plural } from "../../lib/format.js";
 import "./systems.css";
 
 export function SystemsPage() {
-  const systems = useSystems();
+  const [revision, setRevision] = useState(0);
+  const systems = useSystems(revision);
   const [selected, setSelected] = useState("");
+  function changed(id: string) {
+    setSelected(id);
+    setRevision((value) => value + 1);
+  }
   return (
     <main className="home systems-page">
       <h1 className="page-title">Игровые системы</h1>
       <p className="muted">Выберите систему при создании кампании или в её настройках.</p>
+      <SystemEditor onChange={changed} />
       {systems === undefined && <p role="status">Загружаем системы…</p>}
       {systems === null && <p role="alert">Не удалось загрузить системы. Обновите страницу.</p>}
       {systems?.length === 0 && <p className="muted">Нет доступных систем.</p>}
@@ -25,7 +32,7 @@ export function SystemsPage() {
           </button>
         ))}
       </div>
-      {selected && <div className="panel"><SystemView key={selected} id={selected} /></div>}
+      {selected && <div className="panel"><SystemView key={selected} id={selected} revision={revision} onChange={changed} /></div>}
     </main>
   );
 }

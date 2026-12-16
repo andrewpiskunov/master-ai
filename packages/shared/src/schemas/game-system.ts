@@ -56,6 +56,7 @@ export const SystemTrackSchema = z.object({
 export type SystemTrack = z.infer<typeof SystemTrackSchema>;
 
 export const SheetFieldSchema = z.object({
+  // Поле с id шкалы хранит её текущее значение, поле <id>_max — личный максимум.
   id: Key,
   label: z.string().min(1).max(80),
   type: z.enum(["number", "text", "longtext", "checkbox", "select"]),
@@ -126,6 +127,8 @@ export type GameSystemSummary = z.infer<typeof GameSystemSummarySchema>;
 export const SystemRuleSchema = z.object({
   id: z.string(),
   systemId: z.string(),
+  bookId: z.string().nullable(),
+  bookTitle: z.string().nullable(),
   path: z.array(z.string()).min(1),
   // Страница источника, если она известна.
   page: z.number().int().nullable(),
@@ -133,6 +136,18 @@ export const SystemRuleSchema = z.object({
 });
 export type SystemRule = z.infer<typeof SystemRuleSchema>;
 
-export type RuleHeading = Omit<SystemRule, "text">;
+export type RuleHeading = Omit<SystemRule, "text"> & { suggestedExclude?: boolean };
 export type RuleHit = RuleHeading & { snippet: string };
-export type GameSystemDetails = { id: string; definition: GameSystem; toc: RuleHeading[] };
+export type SystemBook = {
+  id: string;
+  systemId: string;
+  title: string;
+  fileName: string;
+  format: "pdf" | "md" | "txt";
+  pageCount: number | null;
+  status: "draft" | "ready";
+  createdAt: string;
+  ruleCount: number;
+};
+export type BookDetails = SystemBook & { toc: RuleHeading[] };
+export type GameSystemDetails = { id: string; builtin: boolean; definition: GameSystem; toc: RuleHeading[]; books: SystemBook[] };
