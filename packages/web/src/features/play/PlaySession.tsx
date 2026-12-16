@@ -22,6 +22,7 @@ import { usePlayerScreen } from "./usePlayerScreen.js";
 import { useGameEntityEdits } from "./GameEntityEdits.js";
 import { RulesPanel } from "../systems/RulesPanel.js";
 import { AudioPlayer } from "../audio/AudioPlayer.js";
+import { LiveMode } from "../live/LiveMode.js";
 
 // Делает названия упоминаемых документов кликабельными прямо в тексте сессии.
 function linkifyMentions(container: HTMLElement, prepared: MentionItem[]) {
@@ -427,6 +428,7 @@ export function PlaySession() {
 
       {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
       <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} />
+      <LiveMode key={documentId} sessionId={documentId!} campaignId={campaignId!} documents={docs} playerView={playerView} />
 
       {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
 

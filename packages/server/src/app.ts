@@ -14,6 +14,7 @@ import { MediaService } from "./services/media.js";
 import { WorkshopImageService } from "./services/workshop-images.js";
 import { AudioService } from "./services/audio.js";
 import { prepareAudioDir } from "./services/audio-files.js";
+import { LiveService } from "./services/live.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
 import { providerForCampaign } from "./llm/resolve.js";
@@ -32,6 +33,8 @@ import { registerImageRoutes } from "./routes/images.js";
 import { registerImageGenerationRoutes } from "./routes/image-generation.js";
 import { registerSystemRoutes } from "./routes/systems.js";
 import { registerAudioRoutes } from "./routes/audio.js";
+import { registerLiveRoutes } from "./routes/live.js";
+import { registerSpeechRoutes } from "./routes/speech.js";
 import { loadImageGenerator, type ImageGenerator } from "./llm/image-generation.js";
 
 export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; sqlite?: SqliteDatabase; imageGenerator?: ImageGenerator; generatedImagesDir?: string; audioDir?: string }): FastifyInstance {
@@ -67,6 +70,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     workshopImagesSvc,
     systemsSvc: campaignsSvc.systems,
     audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
+    liveSvc: new LiveService(deps.db),
     brainstormSvc,
     linksSvc: new LinkService(deps.db),
     searchSvc: new SearchService(deps.db),
@@ -88,6 +92,8 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerSystemRoutes(app, routes);
   if (deps.audioDir) app.addHook("onReady", () => prepareAudioDir(routes.audioSvc.dir));
   registerAudioRoutes(app, routes);
+  registerSpeechRoutes(app, routes);
+  registerLiveRoutes(app, routes);
   registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator });
 
   return app;

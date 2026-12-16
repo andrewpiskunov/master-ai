@@ -10,6 +10,7 @@ export * from "./schemas/search.js";
 export * from "./schemas/consistency.js";
 export * from "./schemas/game-system.js";
 export * from "./schemas/audio.js";
+export * from "./schemas/live.js";
 export * from "./lib/audio-pick.js";
 export * from "./lib/game.js";
 export * from "./lib/entity-blocks.js";
