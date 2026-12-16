@@ -96,8 +96,13 @@ export const api = {
     fetch(`/api/documents/${id}`, { method: "DELETE" }).then((res) => {
       if (!res.ok) throw new ApiError(res.status, res.statusText);
     }),
-  updateDocument: (id: string, patch: DocumentPatch) =>
-    request<Document>(`/api/documents/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  updateDocument: (id: string, patch: DocumentPatch, keepalive = false) => {
+    const body = JSON.stringify(patch);
+    // У fetch с keepalive общий лимит 64 КиБ на незавершённые запросы.
+    return request<Document>(`/api/documents/${id}`, {
+      method: "PATCH", body, keepalive: keepalive && new TextEncoder().encode(body).length < 64 * 1024,
+    });
+  },
   brainstorm: (campaignId: string, message: string) =>
     request<BrainstormResponse>(`/api/campaigns/${campaignId}/brainstorm`, { method: "POST", body: JSON.stringify({ message }) }),
   // Серверная фоновая генерация мастерской: старт / статус.

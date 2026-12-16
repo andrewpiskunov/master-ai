@@ -52,7 +52,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   const usageSvc = new UsageService(deps.db);
   const mediaSvc = new MediaService(deps.db);
   const imageGenerator = deps.imageGenerator ?? loadImageGenerator();
-  const workshopImagesSvc = new WorkshopImageService(documentsSvc, mediaSvc, deps.generatedImagesDir, imageGenerator);
+  const workshopImagesSvc = new WorkshopImageService(documentsSvc, mediaSvc, deps.generatedImagesDir, imageGenerator, campaignsSvc);
   // Колбэк учёта токенов; кампании без id (нет контекста) не учитываем.
   const trackUsage: RouteDependencies["trackUsage"] = (campaignId, feature) => ({
     onUsage: (u) => { if (campaignId) usageSvc.record(campaignId, feature, u); },
@@ -94,7 +94,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerAudioRoutes(app, routes);
   registerSpeechRoutes(app, routes);
   registerLiveRoutes(app, routes);
-  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator });
+  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc });
 
   return app;
 }

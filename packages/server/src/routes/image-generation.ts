@@ -4,12 +4,14 @@ import type { ImageAttachment, LlmImage } from "@master-ai/shared";
 import type { ImageGenerator } from "../llm/image-generation.js";
 import type { DocumentService } from "../services/documents.js";
 import { ImageGenerationJobService } from "../services/image-generation-jobs.js";
-import { proseMirrorToText } from "../services/prosemirror-text.js";
+import type { CampaignService } from "../services/campaigns.js";
+import { imageDocumentText } from "../services/system-context.js";
 import type { IdParams } from "./dependencies.js";
 
 const StartSchema = z.object({ prompt: z.string().trim().min(1).max(10_000) });
 
 export interface ImageGenerationRouteDependencies {
+  campaignsSvc?: CampaignService;
   documentsSvc: Pick<DocumentService, "get">;
   mediaSvc: {
     importForDocument(documentId: string, image: LlmImage): ImageAttachment;
@@ -32,7 +34,7 @@ export function registerImageGenerationRoutes(app: FastifyInstance, deps: ImageG
     const started = jobs.start(
       document.id,
       (signal) => imageGenerator.generate({
-        document: { title: document.title, type: document.type, text: proseMirrorToText(document.contentJson) },
+        document: { title: document.title, type: document.type, text: imageDocumentText(document, deps.campaignsSvc) },
         prompt: parsed.data.prompt,
       }, { signal }),
       (image) => {

@@ -1,70 +1,90 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, X, Dices, ChevronRight, Swords, Sparkles } from "lucide-react";
+import {
+  addCombatant, advanceTurn, atLimit, changeCombatant, combatRules, currentTurn, initialValue, parseCombat, sheetSections,
+  type ActiveSystem, type Combatant, type CombatCard, type CombatState, type Document,
+} from "@master-ai/shared";
+import { TrackControl } from "../documents/TrackControl.js";
+import { saveCombatCards } from "./combat-cards.js";
 import { rollDice, type DiceResult } from "./dice.js";
-
-export interface Combatant {
-  id: string;
-  name: string;
-  init: number;
-  hp: number;
-  maxHp: number;
-  conditions: string;
-}
-export interface CombatState {
-  round: number;
-  turn: number;
-  combatants: Combatant[];
-}
+import "./combat.css";
 
 const QUICK_DICE = ["d20", "d100", "d12", "d10", "d8", "d6", "d4"];
 
-// Боевой трекер за столом: инициатива, раунды, HP/состояния и бросок кубов.
-// Состояние боя персистентно (хранится в fields.combat), броски — эфемерны.
+function WriteCards({ groups, campaignId, system, onSaved }: {
+  groups: Map<string, Combatant[]>;
+  campaignId: string;
+  system: ActiveSystem;
+  onSaved: (saved: Document[]) => void;
+}) {
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const selected = (id: string, group: Combatant[]) => group.find((c) => c.id === choices[id]) ?? group[0];
+  async function save() {
+    setBusy(true);
+    const roster = [...groups].map(([id, group]) => selected(id, group));
+    const { saved, errors } = await saveCombatCards(campaignId, system, roster);
+    onSaved(saved);
+    setMessage([`Записано карточек: ${saved.length}.`, ...errors].join(" "));
+    setBusy(false);
+  }
+  return <div className="combat-section">
+    {[...groups].map(([id, group]) => group.length > 1 && <label key={id}>
+      Чьи шкалы записать
+      <select className="combat-pick" value={selected(id, group).id} onChange={(e) => setChoices({ ...choices, [id]: e.target.value })}>
+        {group.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
+    </label>)}
+    <button type="button" className="btn-ghost" disabled={busy} onClick={save}>{busy ? "Запись…" : "Записать в карточки"}</button>
+    {message && <span role="status">{message}</span>}
+  </div>;
+}
+
 export function CombatTracker({
-  combat, onChange, candidates = [], onAiFill, aiBusy = false,
+  combat, system, onChange, candidates = [], onAiFill, aiBusy = false, campaignId, onSaved,
 }: {
-  combat: CombatState | null;
+  combat: unknown;
+  system?: ActiveSystem;
   onChange: (c: CombatState | null) => void;
-  candidates?: { id: string; title: string; type: string }[];
+  candidates?: CombatCard[];
   onAiFill?: () => void;
   aiBusy?: boolean;
+  campaignId?: string;
+  onSaved?: (saved: Document[]) => void;
 }) {
   const [name, setName] = useState("");
   const [init, setInit] = useState("");
+  const [side, setSide] = useState("Противники");
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [formula, setFormula] = useState("d20");
   const [roll, setRoll] = useState<DiceResult | null>(null);
-
-  const state: CombatState = combat ?? { round: 1, turn: 0, combatants: [] };
+  const state = useMemo(() => parseCombat(combat, system), [combat, system]);
   const list = state.combatants;
-
-  const update = (next: CombatState) => onChange(next);
-  const sortByInit = (cs: Combatant[]) => [...cs].sort((a, b) => b.init - a.init);
-
-  function addNamed(rawName: string, initVal = 0) {
-    const n = rawName.trim();
-    if (!n) return;
-    const c: Combatant = { id: crypto.randomUUID(), name: n, init: initVal, hp: 10, maxHp: 10, conditions: "" };
-    update({ ...state, combatants: sortByInit([...list, c]) });
+  const { tracks, turnOrder } = combatRules(system);
+  const order = turnOrder.kind;
+  const current = currentTurn(state);
+  const sides = new Set(["Герои", "Противники", ...list.map((c) => c.side)]);
+  const groups = new Map<string, Combatant[]>();
+  if (system && tracks.length) {
+    for (const c of list) {
+      const card = candidates.find((d) => d.id === c.documentId);
+      if (card && sheetSections(card.type, system.definition).length) {
+        groups.set(card.id, [...(groups.get(card.id) ?? []), c]);
+      }
+    }
   }
-  function addCombatant(e: { preventDefault: () => void }) {
+
+  function patch(id: string, changes: Partial<Combatant> | null) {
+    onChange(changeCombatant(state, id, changes, order));
+  }
+
+  function add(e: { preventDefault: () => void }) {
     e.preventDefault();
-    addNamed(name, Number(init) || 0);
+    if (!name.trim()) return;
+    onChange(addCombatant(state, crypto.randomUUID(), { name, init: Number(init) || 0, side }, system));
     setName("");
     setInit("");
-  }
-
-  function patchCombatant(id: string, patch: Partial<Combatant>) {
-    update({ ...state, combatants: sortByInit(list.map((c) => (c.id === id ? { ...c, ...patch } : c))) });
-  }
-  function removeCombatant(id: string) {
-    const combatants = list.filter((c) => c.id !== id);
-    update({ ...state, combatants, turn: Math.min(state.turn, Math.max(0, combatants.length - 1)) });
-  }
-  function nextTurn() {
-    if (list.length === 0) return;
-    const t = state.turn + 1;
-    if (t >= list.length) update({ ...state, turn: 0, round: state.round + 1 });
-    else update({ ...state, turn: t });
   }
 
   return (
@@ -73,57 +93,87 @@ export function CombatTracker({
         <div className="combat-empty">
           <Swords size={22} strokeWidth={1.8} />
           <p>Бой ещё не начался</p>
-          <span>Добавьте участников — вручную, из персонажей кампании или соберите из чата с ИИ-мастером.</span>
+          <span>Добавьте участников вручную, из кампании или из чата.</span>
         </div>
       ) : (
         <div className="combat-head">
           <span className="combat-round">Раунд {state.round}</span>
-          <button type="button" className="combat-next" onClick={nextTurn}><ChevronRight size={15} /> Ход</button>
+          <button type="button" className="combat-next" title={turnOrder.description} onClick={() => onChange(advanceTurn(state, order))}>
+            <ChevronRight size={15} /> {order === "free" ? "Новый раунд" : order === "sides" ? "Другая сторона" : "Ход"}
+          </button>
           <button type="button" className="combat-end" onClick={() => onChange(null)}>Завершить</button>
         </div>
       )}
-
+      {turnOrder.description && <details className="combat-hint">
+        <summary>{order === "initiative" ? "По инициативе" : order === "free" ? "Свободный порядок" : "По сторонам"}</summary>
+        {turnOrder.description}
+      </details>}
+      <datalist id="combat-sides">{[...sides].map((s) => <option key={s}>{s}</option>)}</datalist>
       <ul className="combat-list">
         {list.map((c, i) => {
-          const pct = c.maxHp > 0 ? Math.max(0, Math.min(1, c.hp / c.maxHp)) * 100 : 0;
-          const hpColor = pct > 50 ? "#4ade80" : pct > 25 ? "#fbbf24" : "#f87171";
-          return (
-          <li key={c.id} className={`combat-row${i === state.turn ? " active" : ""}${c.hp <= 0 ? " down" : ""}`}>
-            <input className="combat-init" value={c.init} onChange={(e) => patchCombatant(c.id, { init: Number(e.target.value) || 0 })} title="Инициатива" />
-            <div className="combat-main">
-              <span className="combat-name">{c.name}</span>
-              <span className="combat-hp">
-                HP
-                <input className="combat-hp-in" value={c.hp} onChange={(e) => patchCombatant(c.id, { hp: Number(e.target.value) || 0 })} />
-                /
-                <input className="combat-hp-in" value={c.maxHp} onChange={(e) => patchCombatant(c.id, { maxHp: Number(e.target.value) || 0 })} />
-                <button type="button" className="combat-dmg" title="−5 урона" onClick={() => patchCombatant(c.id, { hp: c.hp - 5 })}>−5</button>
-                <button type="button" className="combat-dmg" title="−1 урона" onClick={() => patchCombatant(c.id, { hp: c.hp - 1 })}>−1</button>
-                <button type="button" className="combat-heal" title="+1 лечения" onClick={() => patchCombatant(c.id, { hp: Math.min(c.maxHp, c.hp + 1) })}>+1</button>
-              </span>
-              <span className="combat-hpbar"><span className="combat-hpbar-fill" style={{ width: `${pct}%`, background: hpColor }} /></span>
-              <input className="combat-cond" placeholder="состояния…" value={c.conditions} onChange={(e) => patchCombatant(c.id, { conditions: e.target.value })} />
+          const open = expanded.includes(c.id);
+          const active = order === "sides" ? c.side === current?.side : order === "initiative" && c === current;
+          const [first] = tracks;
+          const down = first?.direction === "down" && !!c.tracks[first.id] && atLimit(first, c.tracks[first.id]);
+          const showSide = order === "sides" && list[i - 1]?.side !== c.side;
+          return <li key={c.id}>
+            {showSide && <strong className="combat-side">{active ? "Ход · " : ""}{c.side}</strong>}
+            <div className={`combat-row${active ? " active" : ""}${down ? " down" : ""}`} aria-current={active ? "step" : undefined}>
+              {order === "initiative" && <input className="combat-init" value={c.init} inputMode="numeric"
+                onChange={(e) => patch(c.id, { init: Math.trunc(Number(e.target.value)) || 0 })} aria-label={`Инициатива · ${c.name}`} />}
+              <div className="combat-main">
+                <div className="combat-identity">
+                  <button className="combat-name" type="button" aria-expanded={open} onClick={() =>
+                    setExpanded(open ? expanded.filter((id) => id !== c.id) : [...expanded, c.id])}>
+                    <ChevronRight size={14} /><span>{c.name}</span>
+                  </button>
+                  {order === "free" && <label className="combat-acted">
+                    <input type="checkbox" checked={c.acted} onChange={(e) => patch(c.id, { acted: e.target.checked })} />Сходил
+                  </label>}
+                  {!open && c.conditions && <span className="combat-status" title={c.conditions}>{c.conditions}</span>}
+                </div>
+                {open && order === "sides" && <input key={c.side} list="combat-sides" defaultValue={c.side}
+                  aria-label={`Сторона · ${c.name}`} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                  onBlur={(e) => {
+                    const value = e.currentTarget.value.trim();
+                    if (value && value !== c.side) patch(c.id, { side: value });
+                    else e.currentTarget.value = c.side;
+                  }} />}
+                {state.trackDefinitions.map((track, index) => {
+                  const value = c.tracks[track.id];
+                  if (!value) return null;
+                  const previous = !tracks.some((t) => t.id === track.id);
+                  if (!open && index > 0 && !previous && value.value === initialValue(track, value.max)) return null;
+                  return <TrackControl key={track.id} track={track} {...value} combat editableMax={track.max === null}
+                    onChange={(v) => patch(c.id, { tracks: { ...c.tracks, [track.id]: { value: v.value ?? 0, max: v.max } } })} />;
+                })}
+                {open && <input className="combat-cond" placeholder="Состояния…" aria-label={`Состояния · ${c.name}`}
+                  value={c.conditions} onChange={(e) => patch(c.id, { conditions: e.target.value })} />}
+              </div>
+              <button type="button" className="combat-x" onClick={() => patch(c.id, null)} aria-label={`Убрать · ${c.name}`}><X size={14} /></button>
             </div>
-            <button type="button" className="combat-x" onClick={() => removeCombatant(c.id)} aria-label="Убрать"><X size={14} /></button>
-          </li>
-          );
+          </li>;
         })}
       </ul>
+      {groups.size > 0 && system && campaignId && onSaved &&
+        <WriteCards groups={groups} campaignId={campaignId} system={system} onSaved={onSaved} />}
 
       <div className="combat-section">
         <div className="combat-section-head">Участники</div>
-        <form className="combat-add" onSubmit={addCombatant}>
+        <form className="combat-add" onSubmit={add}>
           <input className="combat-add-name" placeholder="Имя участника" aria-label="Имя участника" value={name} onChange={(e) => setName(e.target.value)} />
-          <input className="combat-add-init" placeholder="Иниц." aria-label="Инициатива" inputMode="numeric" value={init} onChange={(e) => setInit(e.target.value)} />
+          {order === "initiative" && <input className="combat-add-init" placeholder="Иниц." aria-label="Инициатива" inputMode="numeric" value={init} onChange={(e) => setInit(e.target.value)} />}
+          {order === "sides" && <input className="combat-add-side" list="combat-sides" aria-label="Сторона" value={side} onChange={(e) => setSide(e.target.value)} />}
           <button type="submit" className="combat-add-btn" aria-label="Добавить"><Plus size={16} /></button>
         </form>
 
         <div className="combat-sources">
           {candidates.length > 0 && (
-            <select
-              className="combat-pick"
-              value=""
-              onChange={(e) => { const c = candidates.find((x) => x.id === e.target.value); if (c) addNamed(c.title); e.currentTarget.value = ""; }}
+            <select className="combat-pick" value="" aria-label="Добавить из кампании"
+              onChange={(e) => {
+                const card = candidates.find((d) => d.id === e.target.value);
+                if (card) onChange(addCombatant(state, crypto.randomUUID(), { name: card.title }, system, card));
+              }}
               title="Добавить из существующих персонажей кампании"
             >
               <option value="">+ Из кампании…</option>

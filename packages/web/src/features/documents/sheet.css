@@ -1,0 +1,51 @@
+.character-sheet {
+  flex: none;
+  margin-bottom: 12px;
+  max-height: 46vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.character-sheet summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--text-strong);
+  padding: 10px 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.character-sheet summary span { margin-left: 12px; font-size: .78rem; font-weight: 400; }
+.character-sheet fieldset { margin: 0 12px 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.character-sheet legend { padding: 0 6px; color: var(--accent-hover); font-size: .85rem; font-weight: 600; }
+.sheet-fields, .sheet-summary dl { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.sheet-fields label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: 4px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.sheet-fields .sheet-check { flex-direction: row; align-items: center; }
+.sheet-check input { width: auto; }
+.sheet-fields :is(input:not([type=checkbox]), select, textarea) { width: 100%; padding: 5px 8px; min-width: 0; color: var(--text-strong); }
+.sheet-fields textarea { resize: vertical; }
+.sheet-number { width: 5.375rem; }
+.sheet-text, .sheet-select { flex: 1 1 12rem; }
+.sheet-wide { flex-basis: 100%; }
+.sheet-summary { margin: 8px 0 16px; font-size: .9rem; overflow-wrap: anywhere; }
+.sheet-summary dl { align-items: start; margin: 8px 0; }
+.sheet-summary dt { font-size: .8rem; color: var(--muted); }
+.sheet-summary dd { margin: 0; white-space: pre-wrap; }
+
+.track-control { min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: .8rem; }
+.track-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.track-name { color: var(--muted); overflow-wrap: anywhere; }
+.track-line input.track-input { width: 3rem; padding: 3px 4px; text-align: center; appearance: textfield; }
+.track-input::-webkit-inner-spin-button, .track-input::-webkit-outer-spin-button { appearance: none; }
+.track-clear { border: 0; padding: 2px 6px; background: transparent; color: var(--muted); }
+.track-cells { display: flex; gap: 3px; flex-wrap: wrap; }
+.track-cells button { background: var(--surface-2); border: 1px solid var(--muted); padding: 0; width: 18px; height: 18px; border-radius: 4px; }
+.track-clock button { width: 12px; height: 22px; border-radius: 2px; }
+.track-cells button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); }
+.track-limit { color: var(--text-strong); font-size: .78rem; line-height: 1.35; overflow-wrap: anywhere; }
+@media print {
+  .sheet-summary dt { color: inherit; }
+  .sheet-summary dl > div { break-inside: avoid; }
+}

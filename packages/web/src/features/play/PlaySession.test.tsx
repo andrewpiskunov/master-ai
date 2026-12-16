@@ -4,9 +4,12 @@ import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PlaySession } from "./PlaySession.js";
 import { api } from "../../api/client.js";
+import { systemsApi } from "../../api/systems.js";
+import { GameSystemSchema } from "@master-ai/shared";
 import { ToastProvider } from "../../ui/toast.js";
 
 vi.mock("../../api/client.js");
+vi.mock("../../api/systems.js");
 vi.mock("../../api/stream.js");
 const playerScreen = vi.hoisted(() => ({ image: null, captionVisible: false, error: "", open: vi.fn(), show: vi.fn(), clear: vi.fn() }));
 vi.mock("./usePlayerScreen.js", () => ({ usePlayerScreen: () => playerScreen }));
@@ -51,6 +54,46 @@ function renderSession() {
     <Routes><Route path="/campaigns/:campaignId/sessions/:documentId/play" element={<PlaySession />} /></Routes>
   </MemoryRouter></ToastProvider>);
 }
+
+it("показывает лист только мастеру, нумерует копии и записывает выбранную после нажатия", async () => {
+  const definition = GameSystemSchema.parse({
+    meta: { name: "Остров" }, core: "", turnOrder: { kind: "initiative" },
+    sheets: { npc: [{ title: "Бой", fields: [{ id: "hp", type: "number", label: "Хиты" }] }] },
+    tracks: [{ id: "hp", name: "Хиты", kind: "number", direction: "down", max: null }],
+  });
+  vi.mocked(systemsApi.definition).mockResolvedValue(definition);
+  vi.mocked(api.getCampaign).mockResolvedValue({ ...await api.getCampaign("c1"), systemId: "s" });
+  const npc = { ...sessionDoc, id: "npc", title: "Проводник", type: "npc", fields: { sheet: { s: { hp: 6, hp_max: 9 } } } };
+  const session = { ...sessionDoc, fields: { ...sessionDoc.fields, pins: [npc.id] } };
+  vi.mocked(api.listCampaignDocuments).mockResolvedValue([npc]);
+  vi.mocked(api.getDocument).mockImplementation(async (id) => id === "npc" ? npc : session);
+  vi.mocked(api.updateDocument).mockImplementation(async (id, patch) => ({ ...(id === "npc" ? npc : session), ...patch }));
+  renderSession();
+  await userEvent.click(await screen.findByText("Документы"));
+  await userEvent.click(await screen.findByRole("button", { name: "Проводник" }));
+  expect(await screen.findByText("6 из 9")).toBeVisible();
+  expect(systemsApi.get).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByText("Всё видно"));
+  expect(screen.queryByText("6 из 9")).toBeNull();
+  expect(screen.queryByText("Бой")).toBeNull();
+  await userEvent.click(screen.getByText("Показ игрокам"));
+  await userEvent.click(screen.getByText("Бой"));
+  const add = screen.getByLabelText("Добавить из кампании");
+  await userEvent.selectOptions(add, "npc");
+  await userEvent.selectOptions(add, "npc");
+  expect(screen.getByRole("button", { name: "Проводник 1" })).toBeVisible();
+  await userEvent.click(screen.getAllByRole("button", { name: "Хиты −1" })[1]);
+  expect(vi.mocked(api.updateDocument).mock.calls.every(([id, patch]) => id === "d1" && patch.fields?.pins)).toBe(true);
+  await userEvent.selectOptions(screen.getByLabelText("Чьи шкалы записать"), "Проводник 2");
+  await userEvent.click(screen.getByRole("button", { name: "Записать в карточки" }));
+  expect(await screen.findByText("Записано карточек: 1.")).toBeVisible();
+  expect(api.updateDocument).toHaveBeenLastCalledWith("npc", {
+    expectedUpdatedAt: "x", fields: { sheet: { s: { hp: 5, hp_max: 9 } } },
+  });
+  await userEvent.click(screen.getByText("Документы"));
+  expect(await screen.findByText("5 из 9")).toBeVisible();
+  expect(playerScreen.show).not.toHaveBeenCalled();
+});
 
 describe("native entity links in play mode", () => {
   const npc = { ...sessionDoc, id: "npc", type: "npc", title: "Проводник" };
