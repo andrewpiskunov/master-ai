@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, statfs } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -73,22 +74,25 @@ export type Installer = {
   unpack: typeof extract;
 };
 
-export function downloadSizes(files: Manifest, previous: Installed | null, { server, model }: Choice) {
-  // При смене одного компонента второй проверяем на диске. При переустановке заменяем оба.
+export const hasModel = (dir: string, model: Choice["model"]) => existsSync(join(dir, model + ".bin"));
+
+export function downloadSizes(dir: string, files: Manifest, previous: Installed | null, { server, model }: Choice) {
+  // Скачанное раньше не загружаем снова, только сверяем. При переустановке заменяем сервер и модель.
+  const same = previous?.server === server && previous.model === model;
   return {
-    zipSize: previous?.server === server && previous.model !== model ? 0 : files[server].size,
-    modelSize: previous?.model === model && previous.server !== server ? 0 : files[model].size,
+    zipSize: previous?.server === server && !same ? 0 : files[server].size,
+    modelSize: hasModel(dir, model) && !same ? 0 : files[model].size,
   };
 }
 
 export async function installFiles(
   dir: string, options: Installer, previous: Installed | null, progress: Progress, signal: AbortSignal,
-  commit: (installed: Installed) => void,
+  commit: (installed: Installed) => void, stopServer: () => Promise<void>,
 ) {
   await mkdir(dir, { recursive: true });
   const { files, fetchFile, space, unpack } = options;
   const { server, model } = progress;
-  const { zipSize, modelSize } = downloadSizes(files, previous, progress);
+  const { zipSize, modelSize } = downloadSizes(dir, files, previous, progress);
   const archive = join(dir, server + ".zip.part");
   const temp = join(dir, model + ".bin.part");
   const target = join(dir, model + ".bin");
@@ -127,14 +131,13 @@ export async function installFiles(
     const { digest } = await inspect(folder, signal);
     if (reuse && digest !== reuse.digest) throw reinstall();
     signal.throwIfAborted();
+    await stopServer();
     if (modelSize) await rename(temp, target);
     signal.throwIfAborted();
     commit({ server, model, folder: basename(folder), digest });
     committed = true;
-    if (previous) {
-      if (!reuse) await rm(join(dir, previous.folder), { recursive: true, force: true });
-      if (previous.model !== model) await rm(join(dir, previous.model + ".bin"), { force: true });
-    }
+    // Прежняя модель остаётся на диске, чтобы к ней можно было вернуться без загрузки.
+    if (previous && !reuse) await rm(join(dir, previous.folder), { recursive: true, force: true });
   } finally {
     if (!committed && !reuse) await rm(folder, { recursive: true, force: true });
   }

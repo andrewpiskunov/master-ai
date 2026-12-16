@@ -1,7 +1,7 @@
 import type { FastifyError, FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { LocalSpeech } from "../services/local-speech.js";
-import { choiceSchema } from "../services/local-speech-manifest.js";
+import { choiceSchema, modelSchema } from "../services/local-speech-manifest.js";
 import { SpeechError } from "../services/speech.js";
 
 const path = "/api/local-speech";
@@ -27,6 +27,12 @@ export function registerLocalSpeechRoutes(app: FastifyInstance, service: LocalSp
     });
     local.post(path + "/install", async (req) => {
       service.install(choiceSchema.parse(req.body));
+      return service.status();
+    });
+    local.delete(path + "/models/:model", async (req) => {
+      const { model } = z.object({ model: modelSchema }).strict().parse(req.params);
+      empty.optional().parse(req.body);
+      await service.removeModel(model);
       return service.status();
     });
     const actions = [

@@ -6,12 +6,14 @@ import { ApiError, request } from "../../api/client.js";
 import { speechApi } from "../../api/speech.js";
 import "./LocalSpeech.css";
 
-type Choice = { server: "cpu" | "cuda"; model: "turbo" | "small" };
+type Model = "base" | "small" | "turbo" | "large";
+type Choice = { server: "cpu" | "cuda"; model: Model };
 type Status = {
   supported: boolean;
   gpu: string | null;
   managed: boolean;
   sizes: Record<Choice["server"] | Choice["model"], number>;
+  models: Model[];
   installed: Choice | null;
   selected: Choice | null;
   hasFiles: boolean;
@@ -23,6 +25,12 @@ type Status = {
 
 const path = "/api/local-speech";
 const mb = (size: number) => (size / 1e6).toLocaleString("ru", { maximumFractionDigits: 1 }) + " МБ";
+const models: Record<Model, { name: string; id: string; note: string }> = {
+  turbo: { name: "Точная", id: "large-v3-turbo", note: "Рекомендуем начать с неё." },
+  large: { name: "Самая точная", id: "large-v3", note: "Отвечает медленнее «Точной». Лучше с видеокартой NVIDIA." },
+  small: { name: "Быстрая", id: "small", note: "Для компьютера без видеокарты. Чаще ошибается в именах." },
+  base: { name: "Лёгкая", id: "base", note: "Для слабого компьютера. Ошибок больше, чем у остальных." },
+};
 const phases = { download: "Скачивание", check: "Проверка SHA-256", unpack: "Распаковка" };
 const states = {
   stopped: "Установлено", starting: "Загрузка модели, до минуты…", running: "Работает",
@@ -47,6 +55,7 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
   const [error, setError] = useState("");
   const [ms, setMs] = useState<number>();
   const [confirm, setConfirm] = useState(false);
+  const [extra, setExtra] = useState<Model>();
   const action = useRef(0);
 
   const polling = status?.progress || status?.state === "starting" || status?.state === "restarting";
@@ -67,12 +76,13 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
   const changed = !!status && status.managed && !status.progress && !!status.installed !== !!fingerprint;
   useEffect(() => { if (changed) onInstalled(); }, [changed]);
 
-  async function run(name: string, payload?: object) {
+  async function run(name: string, payload?: object, unused?: Model) {
     const id = ++action.current;
     setError("");
     setMs(undefined);
     setBusy(name);
     setConfirm(false);
+    setExtra(undefined);
     try {
       if (name === "test") {
         if (status?.state === "failed") await speechApi.startLocal();
@@ -87,14 +97,14 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
       } else {
         const mode = name === "mode";
         const remove = name === "remove";
-        const data = await request<Status>(mode || remove ? path : path + "/" + name, {
+        const data = await request<Status>(mode || remove ? path + (unused ? "/models/" + unused : "") : path + "/" + name, {
           method: mode ? "PUT" : remove ? "DELETE" : "POST", body: payload && JSON.stringify(payload),
         });
         if (id !== action.current) return;
         if (mode) onSwitch();
         else {
           setStatus(data);
-          if (remove) setChoice(undefined);
+          if (remove || name === "install") setChoice(undefined);
         }
       }
     } catch (reason) {
@@ -118,7 +128,7 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
   const server = gpu ? selected?.server ?? "cuda" : "cpu";
   const model = selected?.model ?? "turbo";
   const same = installed?.server === server && installed.model === model;
-  const reuseModel = installed?.model === model && installed.server !== server;
+  const reuseModel = status.models.includes(model) && !same;
   const reuseServer = installed?.server === server && installed.model !== model;
   const size = (reuseServer ? 0 : sizes[server]) + (reuseModel ? 0 : sizes[model]);
   const amount = size < 1e9 ? mb(size) : (size / 1e9).toLocaleString("ru", { maximumFractionDigits: 1 }) + " ГБ";
@@ -140,7 +150,7 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
       {installed && !progress && <>
         <div role="status">{busy === "test" ? "Проверяем распознавание…" : busy === "start" ? states.starting : states[state]}
           {state === "running" && ms !== undefined && ", ответ за " + (ms / 1000).toLocaleString("ru", { maximumFractionDigits: 2 }) + " с"}
-          <div className="muted">{installed.server === "cuda" ? "NVIDIA" : "Процессор"} · {installed.model === "turbo" ? "Точная" : "Быстрая"}</div>
+          <div className="muted">{installed.server === "cuda" ? "NVIDIA" : "Процессор"} · {models[installed.model].name} · {models[installed.model].id}</div>
           {state === "running" && status.lastCrash && <small className="muted">{status.lastCrash} Распознавание восстановлено.</small>}
         </div>
         <div className="live-row">
@@ -155,17 +165,20 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
           onClick={() => setChoice({ server: "cpu", model: installed.model })}>Выбрать процессор</button>}
       </div>}
       {progress ? <>
-        <div role="status">{phases[progress.phase]} · {mb(progress.bytes)} из {mb(progress.total)}</div>
-        <progress value={progress.bytes} max={progress.total} aria-label="Установка распознавания" />
+        <div role="status">{models[progress.model].name} · {phases[progress.phase]}{progress.total > 0 && ` · ${mb(progress.bytes)} из ${mb(progress.total)}`}</div>
+        <progress value={progress.total ? progress.bytes : undefined} max={progress.total || 1} aria-label="Установка распознавания" />
+        {state === "running" && <small className="muted">Пока новая модель готовится, речь распознаёт прежняя.</small>}
         <button type="button" className="btn-ghost" disabled={!!busy} onClick={() => void run("cancel")}>Отменить</button>
       </> : <details open={!installed || !same || state === "failed"}>
-        <summary>{installed ? "Изменить установку" : "Выбор модели и устройства"}</summary>
+        <summary>{installed ? "Сменить модель или устройство" : "Выбор модели и устройства"}</summary>
         <fieldset disabled={locked}>
           <label>Модель распознавания
-            <select value={model} onChange={(e) => setChoice({ server, model: e.target.value as Choice["model"] })}>
-              <option value="turbo">Точная · рекомендуется</option>
-              <option value="small">Быстрая, для слабого компьютера</option>
+            <select value={model} onChange={(e) => setChoice({ server, model: e.target.value as Model })}>
+              {(Object.keys(models) as Model[]).map((id) => <option key={id} value={id}>
+                {models[id].name} · {models[id].id} · {installed?.model === id ? "выбрана" : status.models.includes(id) ? "скачана" : mb(sizes[id])}
+              </option>)}
             </select>
+            <small className="muted">{models[model].note}</small>
           </label>
           {gpu ? <label>Устройство
             <select value={server} onChange={(e) => setChoice({ server: e.target.value as Choice["server"], model })}>
@@ -179,17 +192,26 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
             <br /><a href="https://huggingface.co/ggerganov/whisper.cpp" target="_blank" rel="noreferrer">Модель Whisper</a> · MIT · {reuseModel ? "уже скачана" : mb(sizes[model])}
           </small>
           <button type="button" onClick={() => void run("install", { server, model })}>
-            {same ? "Переустановить" : installed ? "Установить" : "Установить распознавание на этот компьютер"} ({amount})
+            {same ? "Переустановить" : !installed ? "Установить распознавание на этот компьютер"
+              : size ? "Скачать и включить" : "Включить эту модель"}{size > 0 && ` (${amount})`}
           </button>
           {size >= 1e9 && <small className="muted">Всего {mb(size)}</small>}
         </fieldset>
+        {status.models.filter((id) => id !== installed?.model).map((id) => <div key={id} className="live-row">
+          <span className="muted">{models[id].name} скачана, {mb(sizes[id])}</span>
+          {extra === id ? <>
+            <button type="button" disabled={locked} onClick={() => void run("remove", undefined, id)}>Удалить модель</button>
+            <button type="button" className="btn-ghost" onClick={() => setExtra(undefined)}>Оставить</button>
+          </> : <button type="button" className="btn-ghost" disabled={locked} aria-label={"Удалить модель " + models[id].name}
+            onClick={() => setExtra(id)}>Удалить</button>}
+        </div>)}
       </details>}
       <div className="speech-destination">Звук остаётся на компьютере.
         <div className="muted">Для живого анализа текст реплик получает нейросеть кампании.</div>
       </div>
       {status.hasFiles && !progress && (confirm ? <div className="live-row">
-        Удалить сервер, модель и недокачанные файлы?
-        <button type="button" disabled={locked} onClick={() => void run("remove")}>Удалить</button>
+        Удалить сервер, все модели и недокачанные файлы?
+        <button type="button" disabled={locked} onClick={() => void run("remove")}>Удалить всё</button>
         <button type="button" className="btn-ghost" onClick={() => setConfirm(false)}>Оставить</button>
       </div> : <button type="button" className="btn-ghost" disabled={locked}
         onClick={() => setConfirm(true)}>Удалить с компьютера</button>)}

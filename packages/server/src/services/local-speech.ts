@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
 import { appSettings } from "../db/schema.js";
 import { SpeechError } from "./speech.js";
-import { downloadSizes, extract, freeBytes, installedSchema, installFiles, type Installer, type Progress } from "./local-speech-install.js";
-import { choiceSchema, manifest, type Choice } from "./local-speech-manifest.js";
+import { downloadSizes, extract, freeBytes, hasModel, installedSchema, installFiles, type Installer, type Progress } from "./local-speech-install.js";
+import { choiceSchema, manifest, modelSchema, type Choice } from "./local-speech-manifest.js";
 import { WhisperProcess } from "./local-speech-process.js";
 import { detectNvidia, launch, recoverProcess } from "./local-speech-windows.js";
 
@@ -68,7 +68,8 @@ export class LocalSpeech {
     const { installed, managed, selected } = this.selection;
     return {
       supported: this.supported, gpu, managed, selected, hasFiles: existsSync(this.dir),
-      sizes: { cpu: files.cpu.size, cuda: files.cuda.size, turbo: files.turbo.size, small: files.small.size },
+      sizes: Object.fromEntries(Object.entries(files).map(([name, { size }]) => [name, size])),
+      models: modelSchema.options.filter((model) => hasModel(this.dir, model)),
       installed: installed && { server: installed.server, model: installed.model },
       progress: this.job?.progress ?? null, state: this.runtime.state, error: this.error ?? this.runtime.error,
       lastCrash: this.runtime.lastCrash,
@@ -98,19 +99,28 @@ export class LocalSpeech {
     this.save({ ...this.selection, selected: choice });
     const cancel = new AbortController();
     const { files } = this.installer;
-    const { zipSize, modelSize } = downloadSizes(files, this.selection.installed, choice);
+    const { zipSize, modelSize } = downloadSizes(this.dir, files, this.selection.installed, choice);
     const progress: Progress = { ...choice, phase: "download", bytes: 0, total: zipSize + modelSize };
     this.error = null;
-    const done = this.runtime.stop().then(() => {
-      cancel.signal.throwIfAborted();
-      return installFiles(this.dir, this.installer, this.selection.installed, progress, cancel.signal,
-        (installed) => this.save({ ...this.selection, installed }));
-    }).catch((error) => {
+    let stopped = false;
+    // Загрузка идёт минутами. Прежняя модель распознаёт речь, пока новая не готова к замене.
+    const stopServer = async () => {
+      stopped = ["starting", "running", "restarting"].includes(this.runtime.state);
+      await this.runtime.stop();
+    };
+    const done = installFiles(this.dir, this.installer, this.selection.installed, progress, cancel.signal,
+      (installed) => this.save({ ...this.selection, installed }), stopServer,
+    ).catch((error) => {
       if (cancel.signal.aborted) return;
       this.error = error instanceof SpeechError ? error.message : error?.code === "ENOSPC"
         ? "На диске закончилось место. Освободите место и повторите установку."
         : "Не удалось установить распознавание. Проверьте свободное место и доступ к папке приложения.";
-    }).finally(() => { this.job = undefined; });
+    }).finally(() => {
+      this.job = undefined;
+      // Возвращаем сервер сразу, не дожидаясь следующей фразы.
+      const { installed } = this.selection;
+      if (stopped && installed && !this.closing) void this.runtime.start(installed, true).catch(() => {});
+    });
     this.job = { cancel, progress, done };
   }
 
@@ -137,6 +147,9 @@ export class LocalSpeech {
 
   async ensureRunning(signal: AbortSignal) {
     signal.throwIfAborted();
+    // Во время загрузки другой модели прежняя остаётся доступной.
+    const current = this.config();
+    if (current) return current;
     const ready = this.begin(false);
     // Два микрофона ждут один запуск. Закрытие одного запроса не отменяет второй.
     let rejectAbort: () => void;
@@ -169,6 +182,19 @@ export class LocalSpeech {
       await rm(this.dir, { recursive: true, force: true, maxRetries: 3 });
       this.save({ managed: this.managed, installed: null, selected: null });
       this.error = null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async removeModel(model: Choice["model"]) {
+    this.available();
+    if (this.selection.installed?.model === model) {
+      throw new SpeechError("Эта модель сейчас выбрана. Сначала выберите другую.");
+    }
+    this.busy = true;
+    try {
+      for (const name of [model + ".bin", model + ".bin.part"]) await rm(join(this.dir, name), { force: true, maxRetries: 3 });
     } finally {
       this.busy = false;
     }

@@ -24,7 +24,8 @@ const choice: Choice = { server: "cpu", model: "turbo" };
 const artifact = (key: keyof typeof manifest, bytes: Buffer) => ({
   url: "https://example.test/" + key, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
 });
-const files = { cpu: artifact("cpu", zip), cuda: artifact("cuda", zip), turbo: artifact("turbo", model), small: artifact("small", model) };
+const files = { cpu: artifact("cpu", zip), cuda: artifact("cuda", zip), turbo: artifact("turbo", model), small: artifact("small", model),
+  base: artifact("base", model), large: artifact("large", model) };
 const endpoint = "/api/local-speech";
 const script = [
   "const port = Number(process.argv[process.argv.indexOf('--port') + 1]);",
@@ -241,19 +242,65 @@ it("при сбое CUDA предлагает процессор и повтор
   expect(service.config()).toBeTruthy();
 });
 
-it("заменяет только модель, а при обрыве повторной установки оставляет рабочие файлы на месте", async () => {
-  const { service, dir, install, fetchFile, unpack, finished } = await setup();
+it("хранит скачанные модели, возвращается к ним без загрузки и удаляет ненужную", async () => {
+  const { db, service, dir, install, fetchFile, unpack } = await setup();
+  const app = buildApp({ db, localSpeech: service, llm: new FakeProvider([]) });
+  const drop = (model: string) => app.inject({ method: "DELETE", url: endpoint + "/models/" + model });
+  try {
+    await install();
+    await install({ ...choice, model: "small" });
+    expect((await service.status()).models).toEqual(["small", "turbo"]);
+    await install();
+    expect(fetchFile.mock.calls.map(([url]) => url)).toEqual([files.turbo.url, files.cpu.url, files.small.url]);
+    expect(unpack).toHaveBeenCalledTimes(1);
+    expect((await drop("turbo")).statusCode).toBe(409);
+    expect((await drop("../turbo")).statusCode).toBe(404);
+    expect((await drop("new")).statusCode).toBe(400);
+    expect((await drop("small")).json()).toMatchObject({ models: ["turbo"], installed: choice });
+    expect(existsSync(join(dir, "turbo.bin"))).toBe(true);
+  } finally { await app.close(); }
+});
+
+it("повреждённую скачанную модель не включает, а при повторе загружает заново", async () => {
+  const { service, dir, install, finished, fetchFile } = await setup();
+  await install();
+  await install({ ...choice, model: "small" });
+  await writeFile(join(dir, "turbo.bin"), "corrupt");
+  service.install(choice);
+  expect(await finished()).toMatchObject({ installed: { model: "small" }, models: ["small"], error: expect.stringMatching(/повреждены/) });
+  await install();
+  expect(fetchFile.mock.calls.at(-1)![0]).toBe(files.turbo.url);
+});
+
+it("во время загрузки распознаёт прежней моделью, затем сам запускает новую, а сбой загрузки игру не прерывает", async () => {
+  const { service, install, fetchFile, finished, start } = await setup();
+  const { signal } = new AbortController();
+  await install();
+  await service.start();
+  let release!: () => void;
+  fetchFile.mockReturnValueOnce(new Promise((resolve) => { release = () => resolve(new Response(new Uint8Array(model))); }));
+  service.install({ ...choice, model: "large" });
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect((await service.ensureRunning(signal)).settings.model).toBe("large-v3-turbo");
+  release();
+  expect(await finished()).toMatchObject({ installed: { model: "large" }, error: null });
+  await vi.waitFor(() => expect(service.config()?.settings.model).toBe("large-v3"), { timeout: 5000 });
+  fetchFile.mockRejectedValueOnce(new Error("network"));
+  service.install({ ...choice, model: "base" });
+  expect(await finished()).toMatchObject({ state: "running", error: expect.stringMatching(/прервалась/) });
+  expect((await service.ensureRunning(signal)).settings.model).toBe("large-v3");
+  expect(start).toHaveBeenCalledTimes(2);
+}, 15000);
+
+it("при обрыве загрузки другой модели оставляет рабочие файлы на месте", async () => {
+  const { service, install, fetchFile, finished } = await setup();
   await install();
   const next: Choice = { ...choice, model: "small" };
-  await install(next);
-  expect(fetchFile.mock.calls.map(([url]) => url)).toEqual([files.turbo.url, files.cpu.url, files.small.url]);
-  expect(unpack).toHaveBeenCalledTimes(1);
-  expect(existsSync(join(dir, "turbo.bin"))).toBe(false);
   fetchFile.mockRejectedValueOnce(new Error("network"));
-  service.install(choice);
-  expect(await finished()).toMatchObject({ selected: choice, installed: next, error: expect.stringMatching(/прервалась/) });
+  service.install(next);
+  expect(await finished()).toMatchObject({ selected: next, installed: choice, models: ["turbo"], error: expect.stringMatching(/прервалась/) });
   await service.start();
-  expect(service.config()?.settings.model).toBe("small");
+  expect(service.config()?.settings.model).toBe("large-v3-turbo");
 });
 
 it("сбрасывает неподходящий частичный файл после HTTP 416 и загружает его заново", async () => {

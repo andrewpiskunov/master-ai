@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { SpeechUpdate } from "@master-ai/shared";
 import { SpeechError } from "./speech.js";
 import { checkFiles, reinstall, type Installed } from "./local-speech-install.js";
-import type { Manifest } from "./local-speech-manifest.js";
+import { modelNames, type Manifest } from "./local-speech-manifest.js";
 import type { launch } from "./local-speech-windows.js";
 
 const host = "127.0.0.1";
@@ -138,7 +138,7 @@ export class WhisperProcess {
       const open = await listening(port);
       signal.throwIfAborted();
       if (failure || child.exitCode !== null) {
-        const reason = /out of memory|allocat.*fail/i.test(diagnostics) ? "Недостаточно памяти. Выберите быструю модель."
+        const reason = /out of memory|allocat.*fail/i.test(diagnostics) ? "Недостаточно памяти. Выберите модель меньше."
           : (failure || "Сервер не запустился.") + " Проверьте установку.";
         throw new SpeechError(reason);
       }
@@ -148,13 +148,13 @@ export class WhisperProcess {
         this.error = null;
         this.config = { settings: {
           baseUrl: "http://" + host + ":" + port, path, language: "ru",
-          model: installed.model === "turbo" ? "large-v3-turbo" : "small",
+          model: modelNames[installed.model],
         } };
         return;
       }
       await delay(200, undefined, { signal });
     }
-    throw new SpeechError("Модель не загрузилась за 75 секунд. Попробуйте быструю модель.");
+    throw new SpeechError("Модель не загрузилась за 75 секунд. Попробуйте модель меньше.");
   }
 
   async stop() {
