@@ -127,10 +127,10 @@ function Panel({ managed, fingerprint, onSwitch, onInstalled, children }: Omit<P
   return <div className="speech-settings local-speech">
     <strong>Распознавание речи</strong>
     {status.supported ? <div className="live-row" role="group" aria-label="Где распознавать речь">
-      <button type="button" className="btn-ghost" aria-pressed={managed} disabled={locked || managed}
-        onClick={() => void run("mode", { managed: true })}>На этом компьютере</button>
-      <button type="button" className="btn-ghost" aria-pressed={!managed} disabled={locked || !managed}
-        onClick={() => void run("mode", { managed: false })}>Другой сервер</button>
+      <button type="button" className="btn-ghost" aria-pressed={managed} disabled={locked}
+        onClick={() => { if (!managed) void run("mode", { managed: true }); }}>На этом компьютере</button>
+      <button type="button" className="btn-ghost" aria-pressed={!managed} disabled={locked}
+        onClick={() => { if (managed) void run("mode", { managed: false }); }}>Другой сервер</button>
     </div> : <div className="muted">Установка одной кнопкой доступна в Windows x64. <a href={guide} target="_blank" rel="noreferrer">Настройка вручную</a>
       {managed && <button type="button" disabled={locked} onClick={() => void run("mode", { managed: false })}>Другой сервер</button>}
     </div>}
