@@ -1,7 +1,8 @@
-import { docToMarkdown, entityBlocksPrompt, gameLogText, type ConversationMessage, type Document } from "@master-ai/shared";
+import { combatPrompt, docToMarkdown, entityBlocksPrompt, gameLogText, type ActiveSystem, type ConversationMessage, type Document } from "@master-ai/shared";
 
 // Системный промпт ИИ-мастера: план сессии + лог + правила формата ответа.
-export function buildGamePrompt({ session, campaignName, messages, documents, hasSystem }: {
+export function buildGamePrompt({ session, campaignName, messages, documents, hasSystem, system }: {
+  system?: ActiveSystem;
   hasSystem?: boolean;
   session: Document;
   campaignName: string;
@@ -9,6 +10,7 @@ export function buildGamePrompt({ session, campaignName, messages, documents, ha
   documents: Document[];
 }): string {
   const logLines = gameLogText(messages);
+  const combat = combatPrompt(session.fields.combat, system);
   // С выбранной системой числа в образце не подсказываем: в Root или Мире тьмы проверки другие.
   const trap = hasSystem
     ? "Перед сундуком растяжка: <проверка и последствия по правилам выбранной системы>."
@@ -17,6 +19,7 @@ export function buildGamePrompt({ session, campaignName, messages, documents, ha
     `Ты — ИИ-мастер настольной ролевой игры, помогаешь живому мастеру вести сессию «${session.title}» кампании «${campaignName}». Всегда отвечай по-русски.\n\n` +
     `План сессии:\n${docToMarkdown(session.contentJson).trim() || "(пусто)"}\n\n` +
     (logLines ? `Лог событий этой сессии:\n${logLines}\n\n` : "") +
+    (combat ? combat + "\n\n" : "") +
     `Сообщения вида «Действие (Имя): …» — заявки персонажей игроков или NPC. На такую заявку отвечай СТРОГО в формате:\n` +
     `## Прочитай игрокам\n<ВСЁ художественное — только здесь: сцена целиком, реплики и реакции NPC, атмосфера; 2–8 предложений, читается игрокам вслух>\n` +
     `## Скрытое для мастера\n<НЕОБЯЗАТЕЛЬНАЯ секция: 1–4 коротких пункта «- …» о том, чего игроки НЕ знают — сложности предстоящих проверок, ловушки и засады, истинные мотивы и планы NPC, последствия, которые сработают позже. НИКАКОГО повествования, диалогов и повторов сцены. Если скрывать нечего — пропусти секцию целиком, это нормально для большинства ответов>\n` +

@@ -114,6 +114,8 @@ export class DocumentService {
       patchedFields = { ...patchedFields };
       delete patchedFields.avatarImageId;
       if (typeof existing.fields.avatarImageId === "string") patchedFields.avatarImageId = existing.fields.avatarImageId;
+      // Отложенное сохранение листа может прийти уже после автосохранения текста.
+      if (typeof existing.fields.contentUpdatedAt === "string") patchedFields.contentUpdatedAt = existing.fields.contentUpdatedAt;
     }
     const updates: Partial<DocumentRow> = { updatedAt: nextDocumentUpdatedAt(existing.updatedAt) };
     if (patch.type !== undefined) updates.type = patch.type;

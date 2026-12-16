@@ -1,8 +1,20 @@
-import type { LlmMessage, SystemCheck, SystemRule } from "@master-ai/shared";
+import { sheetPrompt, type Document, type LlmMessage, type SystemCheck, type SystemRule } from "@master-ai/shared";
+import type { CampaignService } from "./campaigns.js";
+import { proseMirrorToText } from "./prosemirror-text.js";
 import type { GameSystemService } from "./game-systems.js";
 
 const MAX_DESCRIPTION = 15_000;
 const MAX_RULES = 10_000;
+
+export function activeSystem(systems: GameSystemService, id?: string | null) {
+  const definition = id && systems.ready(id);
+  return id && definition ? { id, definition } : undefined;
+}
+
+export function imageDocumentText(doc: Document, campaigns?: CampaignService) {
+  const system = campaigns && doc.fields?.sheet ? activeSystem(campaigns.systems, campaigns.get(doc.campaignId)?.systemId) : undefined;
+  return proseMirrorToText(doc.contentJson) + sheetPrompt(doc, system);
+}
 
 // Разделы передаём целиком: оборванное правило ИИ может дополнить выдумкой.
 // Не поместившийся раздел пропускаем, следующий может оказаться короче.

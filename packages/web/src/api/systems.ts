@@ -1,4 +1,6 @@
-import type { BookDetails, GameSystemDetails, GameSystemSummary, RuleHit, SystemRule } from "@master-ai/shared";
+import type {
+  BookDetails, GameSystem, GameSystemDetails, GameSystemSummary, RuleHit, SystemRule,
+} from "@master-ai/shared";
 import { request } from "./client.js";
 
 const path = (id: string) => `/api/systems/${encodeURIComponent(id)}`;
@@ -7,6 +9,7 @@ const bookPath = (id: string, bookId: string) => `${path(id)}/books/${encodeURIC
 export const systemsApi = {
   list: () => request<GameSystemSummary[]>("/api/systems"),
   get: (id: string) => request<GameSystemDetails>(path(id)),
+  definition: (id: string) => request<GameSystem>(`${path(id)}/definition`),
   create: (name: string, edition: string) =>
     request<GameSystemDetails>("/api/systems", { method: "POST", body: JSON.stringify({ name, edition }) }),
   update: (id: string, name: string, edition: string, core: string) =>

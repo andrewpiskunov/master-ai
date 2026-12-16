@@ -56,6 +56,7 @@ export const SystemTrackSchema = z.object({
 export type SystemTrack = z.infer<typeof SystemTrackSchema>;
 
 export const SheetFieldSchema = z.object({
+  // Поле с id шкалы хранит её текущее значение, поле <id>_max — личный максимум.
   id: Key,
   label: z.string().min(1).max(80),
   type: z.enum(["number", "text", "longtext", "checkbox", "select"]),

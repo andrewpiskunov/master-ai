@@ -234,6 +234,7 @@ describe("Книги мастера", () => {
     expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(403);
     const created = (await app.inject({ method: "POST", url: "/api/systems", payload: input })).json();
     const path = "/api/systems/" + created.id;
+    expect(created.definition).toMatchObject({ tracks: [{ id: "hp" }], turnOrder: { kind: "initiative" } });
     expect(svc.list()).toContainEqual(expect.objectContaining({ ...input, status: "ready", builtin: false }));
     expect((await put(path, { ...changes, core: "я".repeat(6001) })).statusCode).toBe(400);
     expect((await put(path, changes)).json().definition).toMatchObject({ core: changes.core, meta: { edition: "2" } });

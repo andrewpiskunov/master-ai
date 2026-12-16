@@ -110,4 +110,10 @@ export function registerSystemRoutes(app: FastifyInstance, { systemsSvc }: Pick<
     if (!parsed.success) return reply.code(400).send({ error: "Проверьте адрес раздела." });
     return systemsSvc.rule(parsed.data.id, parsed.data.ruleId) ?? reply.code(404).send({ error: "Раздел не найден. Обновите оглавление." });
   });
+
+  app.get("/api/systems/:id/definition", (req, reply) => {
+    const parsed = params.safeParse(req.params);
+    if (!parsed.success) return reply.code(400).send({ error: "Проверьте адрес системы." });
+    return systemsSvc.ready(parsed.data.id) ?? reply.code(404).send({ error: "Система недоступна. Проверьте выбор в настройках кампании." });
+  });
 }

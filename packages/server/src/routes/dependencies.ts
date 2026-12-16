@@ -4,6 +4,7 @@ import type { LLMProvider } from "../llm/provider.js";
 import type { LlmTask } from "../llm/resolve.js";
 import type { BrainstormService } from "../services/brainstorm.js";
 import type { AudioService } from "../services/audio.js";
+import type { LiveService } from "../services/live.js";
 import type { CampaignService } from "../services/campaigns.js";
 import type { GameSystemService } from "../services/game-systems.js";
 import type { ConversationService } from "../services/conversations.js";
@@ -35,6 +36,7 @@ export interface RouteDependencies {
   workshopImagesSvc: WorkshopImageService;
   systemsSvc: GameSystemService;
   audioSvc: AudioService;
+  liveSvc: LiveService;
   llmFor: (campaignId?: string | null, task?: LlmTask) => LLMProvider;
   trackUsage: (campaignId: string | null | undefined, feature: string) => {
     onUsage: (usage: LlmUsage) => void;

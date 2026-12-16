@@ -7,7 +7,8 @@ import { MAX_IMAGE_BYTES, type LlmImage, type WorkshopImageAttachmentResult, typ
 import type { DocumentService } from "./documents.js";
 import { MediaError, type MediaService } from "./media.js";
 import type { ImageGenerator } from "../llm/image-generation.js";
-import { proseMirrorToText } from "./prosemirror-text.js";
+import type { CampaignService } from "./campaigns.js";
+import { imageDocumentText } from "./system-context.js";
 
 export class WorkshopImageService {
   constructor(
@@ -15,6 +16,7 @@ export class WorkshopImageService {
     private media: MediaService,
     private generatedImagesDir = process.env.MASTER_AI_GENERATED_IMAGES_DIR ?? join(homedir(), ".codex", "generated_images"),
     private imageGenerator?: ImageGenerator,
+    private campaigns?: CampaignService,
   ) {}
 
   private async readGenerated(path: string): Promise<LlmImage> {
@@ -78,7 +80,7 @@ export class WorkshopImageService {
             const referenceImages = this.media.toLlmImages(campaignId, this.media.getForCampaign(campaignId, request.referenceImageIds ?? []));
             try {
               image = await this.imageGenerator.generate({
-                document: { title: doc.title, type: doc.type, text: proseMirrorToText(doc.contentJson) },
+                document: { title: doc.title, type: doc.type, text: imageDocumentText(doc, this.campaigns) },
                 prompt: request.prompt,
                 ...(referenceImages.length ? { images: referenceImages } : {}),
               }, { signal });

@@ -3,8 +3,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { and, count, eq, isNull, or, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import { GameSystemSchema, type GameSystem, type GameSystemDetails, type GameSystemSummary, type RuleHit, type SystemRule } from "@master-ai/shared";
-import type { BookDetails, RuleHeading, SystemBook } from "@master-ai/shared";
+import {
+  combatRules, GameSystemSchema, type BookDetails, type GameSystem, type GameSystemDetails, type GameSystemSummary,
+  type RuleHeading, type RuleHit, type SystemBook, type SystemRule,
+} from "@master-ai/shared";
 import { campaigns, gameSystems, systemBooks, systemRules } from "../db/schema.js";
 import { parseRules, suggestedExclude, type Section } from "./system-rules.js";
 import { ruleTokens } from "./russian-stemmer.js";
@@ -116,7 +118,8 @@ export class GameSystemService {
 
   create(meta: { name: string; edition: string }): GameSystemDetails {
     const id = randomUUID();
-    const definition = GameSystemSchema.parse({ meta, core: "", turnOrder: { kind: "free" } });
+    // Пока мастер не описал систему, в бою остаются привычные хиты и инициатива.
+    const definition = GameSystemSchema.parse({ meta, core: "", ...combatRules() });
     const now = new Date().toISOString();
     this.db.insert(gameSystems).values({ id, definition: JSON.stringify(definition), createdAt: now, updatedAt: now }).run();
     return this.get(id)!;
