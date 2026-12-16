@@ -419,7 +419,7 @@ export function PlaySession() {
       </header>
 
       {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
-      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} />
+      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView} />
       <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
         systemId={campaign?.systemId} header={voiceHeader} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
 

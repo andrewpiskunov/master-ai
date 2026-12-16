@@ -7,7 +7,7 @@ import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
   AudioTagsSchema, type AudioBatch, type AudioLink, type AudioPatch, type AudioTags, type AudioTrack,
 } from "@master-ai/shared";
-import { audioLinks, audioTracks } from "../db/schema.js";
+import { audioLinks, audioTracks, documents } from "../db/schema.js";
 import { AudioError, saveAudio } from "./audio-files.js";
 import { audioKitDir, syncAudioKit } from "./audio-kit.js";
 import { youtubeMetadata } from "./audio-youtube.js";
@@ -49,9 +49,14 @@ export class AudioService {
 
   filePath(track: AudioTrack) {
     if (track.source === "file") return join(this.dir, track.id);
-    const path = this.kit.get(track.id);
-    if (path && lstatSync(path, { throwIfNoEntry: false })?.isFile()) return path;
+    const path = this.kitFile(track.id);
+    if (path) return path;
     throw new AudioError(404, "Звуковой файл недоступен. Выберите другой трек.");
+  }
+
+  kitFile(id: string) {
+    const path = this.kit.get(id);
+    return path && lstatSync(path, { throwIfNoEntry: false })?.isFile() ? path : undefined;
   }
 
   hiddenCount() {
@@ -146,6 +151,17 @@ export class AudioService {
 
   links(campaignId: string): AudioLink[] {
     return this.db.select().from(audioLinks).where(eq(audioLinks.campaignId, campaignId)).all() as AudioLink[];
+  }
+
+  themeCards(campaignId: string) {
+    const tracks = new Set(this.list().filter((t) => t.kind === "music").map((t) => t.id));
+    const links = this.links(campaignId);
+    for (const l of links) if (l.relation === "excluded") tracks.delete(l.trackId);
+    const ids = links.flatMap((l) => l.documentId && tracks.has(l.trackId) ? [l.documentId] : []);
+    if (!ids.length) return [];
+    return this.db.select({ id: documents.id, title: documents.title, type: documents.type }).from(documents)
+      .where(and(eq(documents.campaignId, campaignId), inArray(documents.id, ids),
+        inArray(documents.type, ["pc", "npc", "location", "scene"]))).all();
   }
 
   link(input: Omit<AudioLink, "id">): AudioLink {

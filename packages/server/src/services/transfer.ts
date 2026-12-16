@@ -2,36 +2,47 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
-import { GameSystemSchema, ImageAttachmentSchema, ImageUploadSchema, LiveEventSchema, UtteranceSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES, type Campaign } from "@master-ai/shared";
-import { campaigns, conversations, documentImages, documents, gameSystems, images, links, liveEvents, llmUsage, messages, proposals, utterances } from "../db/schema.js";
+import {
+  CampaignSchema, FastLlmSettingsSchema, GameSystemSchema, ImageAttachmentSchema, ImageUploadSchema, LiveEventSchema,
+  LlmProviderSchema, PublicLlmSettingsSchema, RealismSchema, UtteranceSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES,
+} from "@master-ai/shared";
+import { audioLinks, campaigns, conversations, documentImages, documents, gameSystems, images, links, liveEvents, llmUsage, messages, proposals, utterances } from "../db/schema.js";
+import { addFileHashes, campaignAudio, localFileHashes, matchTracks, transferAudio } from "./audio-transfer.js";
+import type { AudioService } from "./audio.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { validateImage } from "./media.js";
 import { CampaignService } from "./campaigns.js";
 import { GameSystemService } from "./game-systems.js";
 import { repairImageNames } from "../db/image-names.js";
 
-// Полный перенос кампании: экспорт всего содержимого в один JSON и импорт из него.
-// Формат единый и самодостаточный: кампания, документы, беседы, сообщения,
-// предложения, связи и статистика расхода нейросети — всё, что происходило.
-
 export const TRANSFER_FORMAT = "master-ai-campaign";
 export const TRANSFER_VERSION = 1;
 
 const Row = z.object({ id: z.string().min(1) }).passthrough();
+// В адресе подключения тоже может быть пароль или ключ в параметрах запроса.
+const endpoint = z.string().url().refine((value) => {
+  const url = URL.parse(value);
+  return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
+});
+const settings = PublicLlmSettingsSchema.omit({ hasApiKey: true }).extend({
+  fast: FastLlmSettingsSchema.strict().optional(),
+  baseUrl: endpoint.optional(),
+}).strict();
 
 const TransferSchema = z.object({
   format: z.literal(TRANSFER_FORMAT),
   version: z.literal(TRANSFER_VERSION),
   exportedAt: z.string().optional(),
   systemDefinition: GameSystemSchema.optional().catch(undefined),
+  ...transferAudio,
   campaign: z.object({
     name: z.string().min(1),
     system: z.string().nullable().optional(),
     systemId: z.string().nullable().optional(),
     description: z.string().nullable().optional(),
-    realism: z.string().optional(),
-    llmProvider: z.string().optional(),
-    llmSettings: z.record(z.unknown()).optional(),
+    realism: RealismSchema.optional(),
+    llmProvider: LlmProviderSchema.optional(),
+    llmSettings: settings.optional(),
     createdAt: z.string().optional(),
     updatedAt: z.string().optional(),
     cover: ImageAttachmentSchema.nullable().optional(),
@@ -56,6 +67,12 @@ const jsonStr = (v: unknown, fallback: string): string => (v === undefined ? fal
 export class TransferService {
   constructor(private db: BetterSQLite3Database) {}
 
+  async exportWithAudio(campaignId: string, transcript: boolean, dir: string) {
+    const data = this.export(campaignId, transcript);
+    if (data) await addFileHashes(data.audioTracks, dir);
+    return data;
+  }
+
   // Экспорт кампании целиком. Ключ API нейросети НЕ выгружается — секреты не должны
   // утекать в файл; после импорта его нужно ввести заново.
   export(campaignId: string, transcript = false): CampaignTransfer | undefined {
@@ -77,20 +94,22 @@ export class TransferService {
     const cover = media.find((image) => image.id === campaign.coverImageId);
     const sessions = docs.filter((d) => d.type === "session").map((d) => d.id);
 
-    const { apiKey: _secret, ...llmSettings } = JSON.parse(campaign.llmSettings) as Record<string, unknown>;
+    const llmSettings = PublicLlmSettingsSchema.omit({ hasApiKey: true }).parse(JSON.parse(campaign.llmSettings));
+    if (!endpoint.safeParse(llmSettings.baseUrl).success) delete llmSettings.baseUrl;
     return {
       format: TRANSFER_FORMAT,
       ...(z.string().uuid().safeParse(campaign.systemId).success && campaign.systemId
         ? { systemDefinition: new GameSystemService(this.db).ready(campaign.systemId) } : {}),
       version: TRANSFER_VERSION,
+      ...campaignAudio(this.db, campaignId),
       exportedAt: new Date().toISOString(),
       campaign: {
         name: campaign.name,
         system: campaign.system,
         systemId: campaign.systemId,
         description: campaign.description,
-        realism: campaign.realism,
-        llmProvider: campaign.llmProvider,
+        realism: RealismSchema.parse(campaign.realism),
+        llmProvider: LlmProviderSchema.parse(campaign.llmProvider),
         llmSettings,
         createdAt: campaign.createdAt,
         updatedAt: campaign.updatedAt,
@@ -112,10 +131,19 @@ export class TransferService {
     };
   }
 
-  // Импорт как НОВАЯ кампания: все id генерируются заново и перевязываются,
-  // чтобы импорт рядом с оригиналом не конфликтовал. Времена сохраняются из файла.
-  import(raw: unknown): Campaign {
+  async importWithAudio(raw: unknown, audio: AudioService) {
     const data = TransferSchema.parse(raw);
+    const hashes = await localFileHashes(this.db, data.audioTracks, audio.dir);
+    return this.restore(data, matchTracks(this.db, data.audioTracks, hashes, audio));
+  }
+
+  import(raw: unknown) {
+    const data = TransferSchema.parse(raw);
+    return this.restore(data, matchTracks(this.db, data.audioTracks, new Map()));
+  }
+
+  // Перевязываем id, чтобы импорт рядом с оригиналом не конфликтовал.
+  private restore(data: CampaignTransfer, trackIds: Map<string, string>) {
     const now = new Date().toISOString();
     const campaignId = randomUUID();
 
@@ -147,7 +175,7 @@ export class TransferService {
       coverImageId: cover?.id ?? null,
     };
 
-    this.db.transaction((tx) => {
+    return this.db.transaction((tx) => {
       const id = data.campaign.systemId;
       // Свою систему переносим под прежним UUID — к нему привязаны значения на листах.
       if (!campaignRow.systemId && id && z.string().uuid().safeParse(id).success && data.systemDefinition) {
@@ -164,6 +192,7 @@ export class TransferService {
         const fields = { ...(d.fields as Record<string, unknown> | undefined ?? {}) };
         if ("prevSessionId" in fields) fields.prevSessionId = mapDoc(fields.prevSessionId) ?? undefined;
         if ("nextSessionId" in fields) fields.nextSessionId = mapDoc(fields.nextSessionId) ?? undefined;
+        if (Array.isArray(fields.pins)) fields.pins = fields.pins.map(mapDoc).filter(Boolean);
         const combat = fields.combat;
         if (combat && typeof combat === "object" && "combatants" in combat && Array.isArray(combat.combatants)) {
           fields.combat = { ...combat, combatants: combat.combatants.map((c: unknown) =>
@@ -190,6 +219,18 @@ export class TransferService {
         const body = proseMirrorToText(JSON.parse(row.contentJson));
         tx.run(sql`INSERT INTO documents_fts (doc_id, campaign_id, type, title, body) VALUES (${row.id}, ${campaignId}, ${row.type}, ${row.title}, ${body})`);
       }
+
+      // Несколько копий файла могут совпасть с одним местным треком. Исключение имеет приоритет.
+      const assignments = new Map<string, typeof audioLinks.$inferInsert>();
+      for (const link of data.audioLinks) {
+        const trackId = trackIds.get(link.trackId);
+        const documentId = mapDoc(link.documentId);
+        if (!trackId || (link.documentId !== null && !documentId)) continue;
+        const key = trackId + "/" + (documentId ?? "");
+        if (assignments.get(key)?.relation === "excluded") continue;
+        assignments.set(key, { id: randomUUID(), campaignId, trackId, documentId, relation: link.relation });
+      }
+      for (const assignment of assignments.values()) tx.insert(audioLinks).values(assignment).run();
 
       const sessions = new Set(data.documents.filter((d) => d.type === "session").map((d) => d.id));
       function sessionId(id: string) {
@@ -226,6 +267,7 @@ export class TransferService {
         const cid = typeof m.conversationId === "string" ? convId.get(m.conversationId) : undefined;
         if (!cid) continue; // сообщение осиротевшей беседы — пропускаем
         const meta = m.meta && typeof m.meta === "object" && !Array.isArray(m.meta) ? { ...m.meta as Record<string, unknown> } : {};
+        if ("actorId" in meta) meta.actorId = mapDoc(meta.actorId) ?? undefined;
         if (meta.images !== undefined) {
           const refs = z.array(ImageAttachmentSchema).max(MAX_MESSAGE_IMAGES).parse(meta.images);
           meta.images = refs.map((ref) => {
@@ -291,9 +333,9 @@ export class TransferService {
           createdAt: str(u.createdAt, now),
         }).run();
       }
+      repairImageNames(tx, campaignId);
+      const campaign = CampaignSchema.parse(new CampaignService(tx).get(campaignId));
+      return { ...campaign, missingAudio: data.audioTracks.length - trackIds.size };
     });
-
-    repairImageNames(this.db, campaignId);
-    return new CampaignService(this.db).get(campaignId)!;
   }
 }

@@ -336,3 +336,113 @@ it.each(["битый JSON", "{}", "Вот ответ:\n" + JSON.stringify({ scen
   if (reply.includes("combat")) expect(res.json().tracks).toHaveLength(5);
   else expect(res.statusCode).toBe(502);
 });
+
+it("одним запросом определяет присутствие по номерам, не даёт бонус другой сессии и одноимённому NPC", async () => {
+  const { app, links, seed, llm, documents, campaignId } = setup(JSON.stringify({
+    scene: "city", moods: [], energy: 3, reason: "Порт", present: [2, 2, "1", 0, 100, "Страж"],
+  }));
+  const spy = vi.spyOn(llm, "complete");
+  const sessionId = documents.create({ campaignId, title: "Порт", type: "session" }).id;
+  const ids = [];
+  for (const type of ["npc", "npc", "session"]) {
+    const doc = documents.create({ campaignId, title: type === "npc" ? "Страж" : "Чужая встреча", type });
+    const trackId = seed("Тема");
+    ids.push(doc.id);
+    await app.inject({ method: "POST", url: links, payload: { trackId, relation: "pinned", documentId: doc.id } });
+  }
+  const res = await app.inject({ method: "POST", url: `/api/campaigns/${campaignId}/audio/suggest`, payload: { sessionId } });
+  expect(spy).toHaveBeenCalledOnce();
+  const content = spy.mock.calls[0][0].messages[0].content;
+  expect(content).toMatch(/1\. npc "Страж"\s+2\. npc "Страж"/);
+  expect(content).not.toContain("Чужая встреча");
+  expect(content).not.toContain(ids[0]);
+  const { scene, tracks } = res.json();
+  expect(scene.documents).toHaveLength(1);
+  const assigned = (await app.inject(links)).json();
+  expect(assigned.find((l: { trackId: string }) => l.trackId === tracks[0].track.id).documentId).toBe(scene.documents[0]);
+  expect(tracks.map((t: { score: number }) => t.score)).toEqual([12, 0, 0]);
+});
+
+it("переносит только использованные записи, связывает файлы по содержимому, видео по ссылке и комплект по ключу", async () => {
+  const { app, campaignId, documents, links, seed, kit, writeKit, upload, db } = setup();
+  const bundle = kitTrack("song.wav");
+  writeFileSync(join(kit, bundle.file), wav);
+  writeKit([bundle]);
+  const file = await upload();
+  const externalId = "abcdefghijk";
+  const video = seed("Видео", { source: "youtube", externalId });
+  const unrelated = seed("Из другой кампании");
+  const hero = documents.create({ campaignId, title: "Барон", type: "npc" });
+  const session = documents.create({ campaignId, title: "Пирс", type: "session" });
+  const pin = async (trackId: string, documentId: string | null, relation = "pinned") => {
+    const res = await app.inject({ method: "POST", url: links, payload: { trackId, documentId, relation } });
+    expect(res.statusCode).toBe(201);
+  };
+  await pin(file.id, hero.id);
+  await pin(file.id, session.id);
+  await pin(video, null);
+  await pin(bundle.id, null, "excluded");
+  const data = (await app.inject(`/api/campaigns/${campaignId}/export-json`)).json();
+  expect(data.audioTracks).toHaveLength(3);
+  expect(data.audioLinks).toHaveLength(4);
+  expect(data.audioTracks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: file.id, title: "Море", sha256: createHash("sha256").update(wav).digest("hex") }),
+    expect.objectContaining({ id: video, url: "https://www.youtube.com/watch?v=" + externalId }),
+    expect.objectContaining({ id: bundle.id, source: "bundle" }),
+  ]));
+  expect(JSON.stringify(data)).not.toContain(unrelated);
+  expect(JSON.stringify(data)).not.toContain(wav.toString("base64"));
+  expect(JSON.stringify(data)).not.toContain("fileName");
+  const restore = async () => {
+    const res = await app.inject({ method: "POST", url: "/api/campaigns/import-json", payload: data });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json();
+  };
+  const same = await restore();
+  expect(same.missingAudio).toBe(0);
+  expect((await app.inject(links.replace(campaignId, same.id))).json()).toHaveLength(4);
+
+  for (const id of [file.id, video]) await app.inject({ method: "DELETE", url: path + "/" + id });
+  const copy = await upload();
+  const newVideo = seed("Новая подпись", { source: "youtube", externalId });
+  const imported = await restore();
+  const docs = documents.listByCampaign(imported.id);
+  const mapped = (id: string, documentId: string | null, relation = "pinned") =>
+    expect.objectContaining({ campaignId: imported.id, trackId: id, documentId, relation });
+  expect(imported.missingAudio).toBe(0);
+  expect((await app.inject(links.replace(campaignId, imported.id))).json()).toEqual(expect.arrayContaining([
+    mapped(copy.id, docs.find((d) => d.type === "npc")!.id),
+    mapped(copy.id, docs.find((d) => d.type === "session")!.id),
+    mapped(newVideo, null), mapped(bundle.id, null, "excluded"),
+  ]));
+
+  await app.inject({ method: "DELETE", url: path + "/" + copy.id });
+  await app.inject({ method: "DELETE", url: path + "/" + newVideo });
+  const before = db.select().from(audioTracks).all();
+  const partial = await restore();
+  expect(partial.missingAudio).toBe(2);
+  expect((await app.inject(links.replace(campaignId, partial.id))).json()).toMatchObject([{ trackId: bundle.id, relation: "excluded" }]);
+  expect(db.select().from(audioTracks).all()).toEqual(before);
+  rmSync(join(kit, bundle.file));
+  expect((await restore()).missingAudio).toBe(3);
+});
+
+it("не связывает по имени или id изменённый и пропавший файл, отбрасывает повреждённые описания", async () => {
+  const { app, upload, dir, campaignId, campaigns, links } = setup();
+  const { id } = await upload();
+  await app.inject({ method: "POST", url: links, payload: { trackId: id, relation: "pinned" } });
+  const url = `/api/campaigns/${campaignId}/export-json`;
+  const data = (await app.inject(url)).json();
+  const restore = (payload: object) => app.inject({ method: "POST", url: "/api/campaigns/import-json", payload });
+  for (const patch of [{ sha256: "x" }, { id: "../bad" }, { fileName: "путь" }]) {
+    expect((await restore({ ...data, audioTracks: [{ ...data.audioTracks[0], ...patch }] })).statusCode).toBe(400);
+  }
+  expect(campaigns.list()).toHaveLength(1);
+  writeFileSync(join(dir, id), Buffer.alloc(wav.length));
+  expect((await restore(data)).json().missingAudio).toBe(1);
+  rmSync(join(dir, id));
+  expect((await restore(data)).json().missingAudio).toBe(1);
+  const broken = (await app.inject(url)).json();
+  expect(broken.audioTracks[0].sha256).toBeNull();
+  expect((await restore(broken)).json().missingAudio).toBe(1);
+});

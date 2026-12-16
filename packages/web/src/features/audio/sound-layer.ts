@@ -13,6 +13,7 @@ type Sound = {
 };
 
 export class SoundLayer {
+  private duck = 1;
   private context?: AudioContext;
   private sounds = new Map<string, Sound>();
 
@@ -25,6 +26,11 @@ export class SoundLayer {
   setVolume(volume: number) {
     this.volume = volume;
     for (const sound of this.sounds.values()) sound.volume?.(volume * sound.gain);
+  }
+
+  setDuck(value: number) {
+    this.duck = value;
+    this.setVolume(this.volume);
   }
 
   toggle(track: AudioTrack) {
@@ -74,7 +80,7 @@ export class SoundLayer {
         source.connect(gain);
         gain.connect(context.destination);
         source.start();
-        sound.volume = (value) => { gain.gain.value = value * trackGain(track); };
+        sound.volume = (value) => { gain.gain.value = value * trackGain(track) * this.duck; };
         sound.stop = () => { source.stop(); source.disconnect(); gain.disconnect(); };
       } else {
         const media = new Audio(url);
@@ -82,7 +88,7 @@ export class SoundLayer {
         media.volume = 0;
         media.onended = () => this.remove(sound);
         media.onerror = fail;
-        sound.volume = (value) => { media.volume = Math.min(1, value * trackGain(track)); };
+        sound.volume = (value) => { media.volume = Math.min(1, value * trackGain(track)) * this.duck; };
         sound.stop = () => {
           media.onerror = media.onended = null;
           media.pause();

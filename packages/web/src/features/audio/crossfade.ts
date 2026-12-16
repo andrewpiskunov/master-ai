@@ -4,6 +4,7 @@ export class Crossfade {
   private timer?: ReturnType<typeof setInterval>;
   private revision = 0;
   private fraction = 1;
+  private level = 1;
   // Поправка громкости записи у текущего и уходящего трека.
   private gain = 1;
   private otherGain = 1;
@@ -12,10 +13,11 @@ export class Crossfade {
     this.setVolume(volume);
   }
 
-  setVolume(volume: number) {
+  setVolume(volume: number, level = this.level) {
     this.volume = volume;
-    this.current.volume = Math.min(1, volume * this.gain) * this.fraction;
-    this.other.volume = Math.min(1, volume * this.otherGain) * (1 - this.fraction);
+    this.level = level;
+    this.current.volume = Math.min(1, volume * this.gain) * this.fraction * level;
+    this.other.volume = Math.min(1, volume * this.otherGain) * (1 - this.fraction) * level;
   }
 
   pause() {

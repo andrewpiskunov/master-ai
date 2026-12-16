@@ -3,6 +3,7 @@ import { createDb } from "../db/client.js";
 import { buildApp } from "../app.js";
 import { FakeProvider } from "../llm/fake.js";
 import { CampaignService } from "./campaigns.js";
+import { ConversationService } from "./conversations.js";
 import { DocumentService } from "./documents.js";
 import { LiveService } from "./live.js";
 
@@ -12,6 +13,61 @@ function makeApp() {
 }
 
 describe("Экспорт/импорт кампании (JSON)", () => {
+  it("перевязывает закрепления и акторов чата, пропускает удалённые карточки", async () => {
+    const { db } = createDb(":memory:");
+    const app = buildApp({ db, llm: new FakeProvider([]) });
+    const campaignId = new CampaignService(db).create({ name: "Порт" }).id;
+    const docs = new DocumentService(db);
+    const hero = docs.create({ campaignId, type: "pc", title: "Алдар" });
+    const session = docs.create({ campaignId, type: "session", title: "Пирс", fields: { pins: ["gone", hero.id] } });
+    const chat = new ConversationService(db);
+    const conv = chat.getOrCreateForDocument(campaignId, session.id);
+    chat.addMessage(conv.id, "user", "Ищу", { actorId: hero.id, actorName: hero.title });
+    chat.addMessage(conv.id, "user", "Прячусь", { actorId: "gone", actorName: "Тень" });
+    const data = (await app.inject(`/api/campaigns/${campaignId}/export-json`)).json();
+    delete data.audioTracks;
+    delete data.audioLinks;
+    const res = await app.inject({ method: "POST", url: "/api/campaigns/import-json", payload: data });
+    expect(res.statusCode).toBe(201);
+    const copy = res.json();
+    const items = docs.listByCampaign(copy.id);
+    const actor = items.find((d) => d.type === "pc")!;
+    const game = items.find((d) => d.type === "session")!;
+    expect(actor.id).not.toBe(hero.id);
+    expect(game.fields.pins).toEqual([actor.id]);
+    expect(chat.listMessages(chat.getOrCreateForDocument(copy.id, game.id).id).map((m) => m.meta))
+      .toEqual([{ actorId: actor.id, actorName: hero.title }, { actorName: "Тень" }]);
+    expect(copy.missingAudio).toBe(0);
+    await app.close();
+  });
+
+  it("отвергает секреты и неверные настройки до записи, список кампаний по-прежнему читается", async () => {
+    const { db } = createDb(":memory:");
+    const app = buildApp({ db, llm: new FakeProvider([]) });
+    const campaigns = new CampaignService(db);
+    const id = campaigns.create({ name: "Порт" }).id;
+    const fast = { provider: "cli" as const, model: "quick" };
+    campaigns.update(id, { llmProvider: "openai", llmSettings: { apiKey: "secret", model: "main", fast, baseUrl: "https://api.example/v1?key=secret" } });
+    const data = (await app.inject(`/api/campaigns/${id}/export-json`)).json();
+    expect(data.campaign.llmSettings).toEqual({ model: "main", fast });
+    const restore = (changes: object) => app.inject({ method: "POST", url: "/api/campaigns/import-json",
+      payload: { ...data, campaign: { ...data.campaign, ...changes } } });
+    for (const llmSettings of [{ apiKey: 123 }, { apiKey: "secret" }, { fast: { ...fast, apiKey: "secret" } },
+      { fast: { ...fast, model: "-bad" } }, { baseUrl: [] }, { baseUrl: "https://me:secret@api.example/v1" }, { model: 4 }]) {
+      const bad = await restore({ llmSettings });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error).toContain("настройки нейросети");
+    }
+    expect((await restore({ llmProvider: "bad" })).statusCode).toBe(400);
+    const list = await app.inject("/api/campaigns");
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toMatchObject([{ id }]);
+    const copy = await restore({});
+    expect(copy.statusCode).toBe(201);
+    expect(campaigns.llmConfig(copy.json().id)).toEqual({ llmProvider: "openai", llmSettings: { model: "main", fast } });
+    await app.close();
+  });
+
   it("переносит всю расшифровку и события только по флажку, не затрагивая другие кампании", async () => {
     const { db } = createDb(":memory:");
     const app = buildApp({ db, llm: new FakeProvider([]) });

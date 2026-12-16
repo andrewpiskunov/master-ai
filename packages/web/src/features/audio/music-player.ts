@@ -18,6 +18,7 @@ export class MusicPlayer {
   private loaded?: string;
   private transition?: ReturnType<typeof setInterval>;
   private gain = 1;
+  private duck = 1;
   private videoGain = 1;
 
   constructor(first: HTMLAudioElement, second: HTMLAudioElement, private container: HTMLElement,
@@ -31,8 +32,14 @@ export class MusicPlayer {
 
   setVolume(volume: number) {
     this.volume = volume;
-    this.files.setVolume(volume * this.gain);
-    this.video?.setVolume(Math.min(1, volume * this.videoGain) * this.gain);
+    const level = this.gain * this.duck;
+    this.files.setVolume(volume, level);
+    this.video?.setVolume(Math.min(1, volume * this.videoGain) * level);
+  }
+
+  setDuck(value: number) {
+    this.duck = value;
+    this.setVolume(this.volume);
   }
 
   seek(seconds: number) {
@@ -88,13 +95,16 @@ export class MusicPlayer {
     this.video = undefined;
     this.loaded = track.id;
     if (track.source !== "youtube") {
-      this.files.setVolume(this.volume);
+      this.setVolume(this.volume);
       this.playFile(audioApi.file(track.id), trackGain(track));
       return;
     }
     this.files.pause();
     this.video = new YouTubeDeck(this.container, {
-      state: (playing) => { if (!this.transition) this.events.state(playing); },
+      state: (playing) => {
+        if (!playing) this.cancelTransition();
+        if (!this.transition) this.events.state(playing);
+      },
       time: (time, duration) => { if (!this.transition) this.events.time(time, duration); },
       ended: () => { if (!this.transition) this.events.ended(); },
       error: (message) => { if (!this.transition) this.fail(message); },

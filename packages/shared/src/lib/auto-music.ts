@@ -7,8 +7,9 @@ export type AutoMusicState = {
   pending: AudioScene | null;
   lastSwitchAt: number | null;
   manual: boolean;
-  manualTrack: string | null;
-  // Кто был в сцене при прошлом анализе и когда для карточки включали её тему.
+  places: string;
+  pendingPlaces: string;
+  waiting: boolean;
   documents: string[];
   themes: Record<string, number>;
 };
@@ -18,82 +19,116 @@ type Input = {
   now: number;
   scene: LiveScene;
   moment?: LiveMoment | null;
-  player: { trackId: string | null; playing: boolean; startedBy: "manual" | "auto" | null };
+  locations?: string[];
+  player: { trackId: string | null; playing: boolean; paused: boolean };
   tracks: AudioTrack[];
   links?: AudioLink[];
   history?: string[];
 };
 
 export type AutoMusicDecision = { state: AutoMusicState; reason: string } & (
-  | { action: "keep" }
-  // documentId — карточка, чья тема включается.
+  | { action: "keep" | "stop" }
   | { action: "switch"; trackId: string; documentId?: string }
 );
 
 const SWITCH_PAUSE = 90_000;
-// Персонаж может выходить и возвращаться: каждый раз заново его тему не включаем.
 const THEME_PAUSE = 600_000;
 
-// Вызывать один раз на завершённый анализ. now и lastSwitchAt — миллисекунды.
-// Состояние возвращаем и при отказе от смены, чтобы не потерять подтверждение сцены.
-export function autoMusic({ state: previous, now, scene, moment, player, tracks, links = [], history }: Input): AutoMusicDecision {
-  const state: AutoMusicState = previous ? { ...previous } : {
-    scene: null, pending: null, lastSwitchAt: null, manual: false, manualTrack: null, documents: [], themes: {},
+function initial(): AutoMusicState {
+  return {
+    scene: null, pending: null, lastSwitchAt: null, manual: false, places: "", pendingPlaces: "",
+    waiting: false, documents: [], themes: {},
   };
+}
+
+// Выбор мастера и переход после конца трека происходят между анализами.
+export function musicStarted(previous: AutoMusicState | undefined, now: number, trackId: string,
+  links: AudioLink[], source: "manual" | "auto" | "repeat"): AutoMusicState {
+  const state = previous ?? initial();
+  const themes = { ...state.themes };
+  for (const link of links) {
+    if (link.trackId === trackId && link.relation === "pinned" && link.documentId) themes[link.documentId] = now;
+  }
+  // Повтор короткой записи не должен отодвигать ожидающую смену сцены ещё на 90 секунд.
+  if (source === "repeat") return { ...state, themes };
+  return { ...state, themes, lastSwitchAt: now, manual: source === "manual" || state.manual, waiting: false };
+}
+
+// Одни и те же ограничения действуют при анализе, окончании трека и ошибке плеера.
+export function automaticTracks(tracks: AudioTrack[], links: AudioLink[], state: AutoMusicState | undefined, now: number) {
+  const blocked = new Set<string>();
+  for (const link of links) {
+    const last = link.documentId ? state?.themes[link.documentId] : undefined;
+    if (link.relation === "excluded" || (last !== undefined && now - last < THEME_PAUSE)) {
+      blocked.add(link.trackId);
+    }
+  }
+  return tracks.filter((t) => t.kind === "music" && !blocked.has(t.id) &&
+    (state?.scene !== "combat" || t.tags.scenes.includes("combat")));
+}
+
+export function autoMusic({ state: previous, now, scene, moment, locations = [], player, tracks, links = [], history }: Input): AutoMusicDecision {
+  const state = previous ? { ...previous } : initial();
   const keep = (reason: string): AutoMusicDecision => ({ action: "keep", state, reason });
   const from = state.scene;
-  const next = scene.scene;
-  // Вид сцены подтверждает второй анализ подряд или явный поворот: бой, его конец, новая сцена.
+  const next = moment === "combat_start" ? "combat" : scene.scene;
   const turned = moment === "scene_change" || (next !== from && (moment === "combat_start" || moment === "combat_end"));
   const confirmed = next !== null && (turned || (next !== from && next === state.pending));
   if (confirmed) state.scene = next;
   state.pending = next === state.scene ? null : next;
 
-  // В бою звучит боевая музыка: спокойную тему персонажа оставляем на потом.
-  const fits = ({ kind, tags }: AudioTrack) => kind === "music" &&
-    (next !== "combat" || !tags.scenes.length || tags.scenes.includes("combat"));
+  // Перестановка карточек и пропущенное в ответе место сами по себе не означают перехода.
+  const places = scene.documents.filter((id) => locations.includes(id)).sort().join(",");
+  const moved = !!places && !!state.places && places !== state.places && (confirmed || places === state.pendingPlaces);
+  if (places && (!state.places || moved)) state.places = places;
+  state.pendingPlaces = places === state.places ? "" : places;
+
+  const fight = confirmed && next === "combat" && from !== "combat";
+  const allowed = automaticTracks(tracks, links, state, now);
   const themeOf = (trackId: string, ids: string[]) => links.find((l) =>
     l.relation === "pinned" && l.trackId === trackId && l.documentId !== null && ids.includes(l.documentId))?.documentId ?? undefined;
-  const arrived = scene.documents.filter((id) => !state.documents.includes(id) && now - (state.themes[id] ?? -Infinity) >= THEME_PAUSE);
-  const entrance = tracks.filter((track) => fits(track) && themeOf(track.id, arrived));
+  const arrived = scene.documents.filter((id) => !state.documents.includes(id));
+  const entrance = allowed.filter((track) => themeOf(track.id, arrived) && (next !== "combat" || track.tags.scenes.includes("combat")));
   state.documents = scene.documents;
 
-  // Ручной выбор действует до перемены: новой сцены или появления карточки со своей темой.
-  if (from !== null && (confirmed || entrance.length)) state.manual = false;
-  // startedBy остаётся manual и после смены сцены до следующего запуска плеера.
-  const manualTrack = player.startedBy === "manual" ? player.trackId : null;
-  if (manualTrack && manualTrack !== state.manualTrack) {
-    state.manual = true;
-    state.lastSwitchAt = now;
-  }
-  state.manualTrack = manualTrack;
-  // Тишину мастер тоже выбирает сам: ждём, пока он снова включит музыку.
-  if (manualTrack && !player.playing) return keep("Мастер поставил музыку на паузу");
+  const changed = turned || moved || fight || (confirmed && from !== null);
+  if (changed || (from !== null && entrance.length)) state.manual = false;
+  // Первое подтверждение описывает уже идущую сцену, в ней могла заиграть тема.
+  if (changed) state.waiting = true;
+  if (player.paused) return keep("Мастер поставил музыку на паузу");
   if (state.manual) return keep("Мастер выбрал музыку до смены сцены");
   if (!entrance.length) {
     if (!next) return keep("Сцена не определена");
     if (state.pending) return keep("Ждём подтверждения сцены");
   }
 
-  // Штраф за недавнее воспроизведение влияет на выбор замены, но сам по себе
-  // не повод останавливать музыку. Одной близкой энергии для подбора мало.
-  const candidates = entrance.length ? entrance : tracks.filter((track) => fits(track) && (
-    themeOf(track.id, scene.documents) || track.tags.scenes.includes(next!) ||
-    (!track.tags.scenes.length && track.tags.moods.some((m) => scene.moods.includes(m)))
-  ));
-  const picks = pickAudio({
+  const fits = (track: AudioTrack) => themeOf(track.id, scene.documents) || (next && track.tags.scenes.includes(next)) ||
+    (!track.tags.scenes.length && track.tags.moods.some((m) => scene.moods.includes(m)));
+  const current = player.playing && tracks.find((t) => t.id === player.trackId);
+  const inCombat = state.scene === "combat";
+  // Запрет повторного запуска темы не должен обрывать уже играющую.
+  if (current && !state.waiting && !entrance.length && fits(current) &&
+    (!inCombat || current.tags.scenes.includes("combat")) &&
+    !links.some((l) => l.trackId === current.id && l.relation === "excluded")) return keep("Трек подходит к сцене");
+
+  const candidates = entrance.length ? entrance : allowed.filter(fits);
+  const [best] = pickAudio({
     scene: next ?? undefined, moods: scene.moods, energy: scene.energy ?? undefined, documents: scene.documents,
   }, candidates, links, history);
-  if (!picks.length) return keep("Нет подходящей музыки");
-  const suits = picks.some(({ track }) => track.id === player.trackId);
-  const best = picks[0].track.id;
-  if (player.playing && (best === player.trackId || (suits && (!confirmed || entrance.length)))) return keep("Трек подходит к сцене");
-  const fight = confirmed && next === "combat" && from !== "combat";
+  if (!best) {
+    if (current && inCombat && !current.tags.scenes.includes("combat")) {
+      return { action: "stop", state, reason: "Нет музыки с меткой «Бой»" };
+    }
+    return keep("Нет подходящей музыки");
+  }
+  if (current && (best.track.id === current.id || entrance.some((t) => t.id === current.id))) {
+    state.waiting = false;
+    return keep("Трек подходит к сцене");
+  }
   if (!fight && !entrance.length && state.lastSwitchAt !== null && now - state.lastSwitchAt < SWITCH_PAUSE) {
     return keep("С прошлой смены прошло меньше 90 секунд");
   }
-  state.lastSwitchAt = now;
-  const documentId = themeOf(best, scene.documents);
-  if (entrance.length) state.themes = { ...state.themes, ...Object.fromEntries(arrived.map((id) => [id, now])) };
-  return { action: "switch", trackId: best, reason: picks[0].reason, state, documentId };
+  const trackId = best.track.id;
+  return { action: "switch", trackId, reason: best.reason, state: musicStarted(state, now, trackId, links, "auto"),
+    documentId: themeOf(trackId, scene.documents) };
 }
