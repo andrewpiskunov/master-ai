@@ -1,4 +1,3 @@
-.manage { --compact-width: 920px; }
 .manage .usage-table :is(td, th):not(:first-child) { white-space: normal; }
 @media (width > 1280px) {
   .workspace-main:has(> .manage) { container: manage / inline-size; }

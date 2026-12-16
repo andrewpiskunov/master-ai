@@ -7,6 +7,7 @@ import { audioApi } from "../../api/audio.js";
 import { api } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
 import { streamComplete } from "../../api/stream.js";
+import { windowWidth } from "../../hooks/media-query.test-utils.js";
 import { ToastProvider } from "../../ui/toast.js";
 import { PlaySession } from "./PlaySession.js";
 
@@ -42,6 +43,19 @@ function openSession() {
     <Routes><Route path="/:campaignId/:documentId" element={<PlaySession />} /></Routes>
   </MemoryRouter></ToastProvider>);
 }
+
+it("сохраняет правку события при сужении и расширении окна", async () => {
+  const resize = windowWidth(1800);
+  openSession();
+  fireEvent.click(await screen.findByLabelText("Изменить событие «Лада позвала на помощь»"));
+  const title = screen.getByLabelText("Заголовок события");
+  fireEvent.change(title, { target: { value: "Лада зовёт стражу" } });
+  for (const width of [1799, 1800]) {
+    resize(width);
+    expect(screen.getByLabelText("Заголовок события")).toBe(title);
+    expect(title).toHaveValue("Лада зовёт стражу");
+  }
+});
 
 it("использует общий журнал для сбора участников без передачи расшифровки", async () => {
   openSession();

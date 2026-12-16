@@ -1,5 +1,4 @@
-.ui-page.music-page { --compact-width: 1040px; min-height: calc(100dvh - var(--header-h)); }
-.ui-page.checking-tags { --compact-width: 864px; }
+.ui-page.music-page { min-height: calc(100dvh - var(--header-h)); }
 .music-title .ui-line, .ui-line.library-search { gap: var(--s3); }
 .music-title .ui-link { padding-inline: var(--s3); }
 .library-search .audio-search { flex: 1; position: relative; }
@@ -50,6 +49,8 @@
 .track-picker :is(.modal-heading, .modal-actions, .audio-preview) { flex: none; }
 .audio-preview { position: fixed; bottom: 0; left: 0; right: 0; z-index: 45; background: var(--bg-2); border-top: 1px solid var(--border); }
 .ui-line.preview-inner { max-width: 1040px; margin: 0 auto; padding: 12px 32px; gap: var(--s3); }
+.music-page > .audio-preview { padding-inline: inherit; }
+.music-page > .audio-preview .preview-inner { max-width: none; padding-inline: 0; }
 .preview-inner [role=alert] { flex: 1; }
 .preview-inner strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview-inner input[type=range] { width: 100%; min-width: 0; padding: 0; height: 24px; cursor: pointer; accent-color: var(--accent); }
@@ -64,9 +65,6 @@
 .track-picker .preview-inner { padding: var(--s3) 0 0; }
 .track-picker .preview-volume { width: 72px; }
 
-@media (width > 1280px) {
-  .music-page > .audio-preview .preview-inner { max-width: none; }
-}
 @media (min-width: 1500px) {
   .music-page > .audio-groups [role=list], .checking-tags > .ui-panel:has(> .review-tags) {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden;

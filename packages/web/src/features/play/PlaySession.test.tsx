@@ -68,10 +68,16 @@ it("переносит журнал после инструментов без �
   fireEvent.change(input, { target: { value: "План встречи" } });
   fireEvent.click(screen.getByRole("tab", { name: "Карточки" }));
   expect(journal.compareDocumentPosition(tabs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(screen.getByRole("button", { name: "Добавить событие" }));
+  const draft = screen.getByLabelText("Что произошло?");
+  fireEvent.change(draft, { target: { value: "Нашли карту" } });
   resize(1800);
+  expect(screen.getByLabelText("Что произошло?")).toHaveValue("Нашли карту");
   expect(tabs.compareDocumentPosition(journal)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByRole("heading", { name: "Журнал событий" })).toBe(journal);
   resize(1799);
+  expect(screen.getByLabelText("Что произошло?")).toBe(draft);
+  expect(draft).toHaveValue("Нашли карту");
   expect(journal.compareDocumentPosition(tabs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Карточки");
   expect(screen.getByLabelText("Сообщение ИИ-мастеру")).toHaveValue("План встречи");

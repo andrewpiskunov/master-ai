@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image, LogOut, LayoutList } from "lucide-react";
@@ -137,7 +137,6 @@ export function PlaySession() {
   const [music, setMusic] = useState<MusicControl | null>(null);
   const [musicEvent, setMusicEvent] = useState<string>();
   const narrow = useMediaQuery("(max-width: 799px)");
-  const wide = useMediaQuery("(min-width: 1800px)");
   const [mobile, setMobile] = useState<"chat" | "journal" | "materials">("chat");
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [showCards, setShowCards] = useState(false);
@@ -527,7 +526,7 @@ export function PlaySession() {
     setTab(next);
   }
   const screenAction = { label: "Экран игроков", icon: <Monitor size={16} />, onClick: playerScreen.open };
-  const journal = !playerView && <GameLogPanel key={doc.id} messages={chat.messages} onJump={jumpToMessage}
+  const journal = !playerView && <GameLogPanel key={"journal-" + doc.id} messages={chat.messages} onJump={jumpToMessage}
     onToggleImportant={(id) => void chat.toggleImportant(id)} events={liveEvents} onEvents={setLiveEvents} addNote={chat.addNote} />;
   return (
     <div className="play-mode ui-page" data-mobile={mobile}>
@@ -621,9 +620,8 @@ export function PlaySession() {
           />
         </div>
 
-        <aside className="play-side">
-          {!wide && journal}
-          <div className="play-panel">
+        <PlaySide journal={journal}>
+          <div className="play-panel" key="materials">
             {playerView && tab !== "combat"
               ? <Tabs label="Материалы" options={{ ...sharedTabs, rules: "Правила" }} value={tab} onChange={(v) => chooseTab(v)} />
               : <Tabs label="Материалы" options={{ ...sharedTabs, combat: "Бой", rules: "Правила" }} value={tab} onChange={chooseTab} />}
@@ -756,8 +754,7 @@ export function PlaySession() {
               {rulesOpened && <RulesPanel campaign={campaign} />}
             </div>
           </div>
-          {wide && journal}
-        </aside>
+        </PlaySide>
       </div>
       {conflict && !conflictHidden && !playerView && <Modal role="alertdialog" title="Бой изменился в другом окне"
         onClose={() => { if (!resolving) setConflictHidden(true); }}
@@ -770,6 +767,12 @@ export function PlaySession() {
       {editDialog}
     </div>
   );
+}
+
+function PlaySide({ journal, children: materials }: { journal: ReactNode; children: ReactNode }) {
+  const wide = useMediaQuery("(min-width: 1800px)");
+  // Ключи сохраняют черновики при перестановке, а порядок в DOM задаёт обход по Tab.
+  return <aside className="play-side">{wide ? [materials, journal] : [journal, materials]}</aside>;
 }
 
 function CardList({ documents, open }: { documents: Document[]; open: (id: string) => void }) {

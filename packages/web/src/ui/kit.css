@@ -3,9 +3,6 @@
 :is(.ui-page, .modal, .ui-flyout, .ui-button, .ui-row) svg { flex: none; }
 .workspace-main:has(> .ui-page) { padding: 0; }
 .ui-page { display: flex; flex-direction: column; width: 100%; max-width: none; margin: auto; padding: 32px 32px 64px; gap: var(--s6); }
-@media (max-width: 1280px) {
-  .ui-page { max-width: var(--compact-width, 1104px); }
-}
 .ui-page .page-title { margin: 0; font-size: var(--title); line-height: 1.28; letter-spacing: -.02em; }
 :is(.ui-page, .modal, .ui-flyout) :where(h1, h2, h3, p) { margin: 0; }
 :is(.ui-page, .modal, .ui-flyout) :where(h1, h2, h3, b, strong) { font-weight: 600; color: var(--text-strong); }

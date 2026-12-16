@@ -1,4 +1,4 @@
-.ui-page.definition-editor { --compact-width: 920px; padding-bottom: 0; }
+.ui-page.definition-editor { padding-bottom: 0; }
 @media (width > 1280px) {
   .definition-body.definition-sections {
     grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; column-gap: var(--s6);

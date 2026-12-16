@@ -1,4 +1,3 @@
-.campaign-home { --compact-width: 920px; }
 .campaign-board, .campaign-column { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s6); }
 @media (width > 1280px) {
   .workspace-main:has(> .campaign-home) { container: overview / inline-size; }

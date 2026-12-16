@@ -1,4 +1,4 @@
-.ui-page.speech-page { --compact-width: 864px; gap: var(--s8); }
+.ui-page.speech-page { gap: var(--s8); }
 @media (width > 1280px) {
   .speech-page .speech-frame tr { grid-template-columns: 2.4fr 1fr .75fr 1fr; }
   .speech-page .speech-frame .is-cloud tr { grid-template-columns: 2.4fr 1fr 1fr; }
