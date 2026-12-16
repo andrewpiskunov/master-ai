@@ -1,18 +1,24 @@
-import { memo, useState, type Dispatch, type SetStateAction } from "react";
-import { BookOpen, Pencil, Trash2 } from "lucide-react";
+import { memo, useState, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { BookOpen, ChevronDown, Pencil, Sparkles, Trash2, X } from "lucide-react";
 import type { ActiveSystem, Document, LiveHint, Utterance } from "@master-ai/shared";
 import { HintCheck } from "../play/HintCheck.js";
 import { liveApi } from "../../api/live.js";
 import { systemsApi } from "../../api/systems.js";
+import { Button, IconButton, Switch } from "../../ui/Controls.js";
+import { Select } from "../../ui/Select.js";
+import { reviewApi, type Page } from "./TranscriptReviewApi.js";
 import { roles } from "./capture/devices.js";
 
 export type AddNote = (text: string, logTitle?: string) => Promise<boolean>;
 
-function HintCard({ hint, systemId, system, actor, addNote, hide }: {
+function HintCard({ hint, systemId, system, actor, addNote, hide, latest }: {
+  latest: boolean;
   system?: ActiveSystem; actor?: Document;
   hint: LiveHint; systemId?: string | null; addNote?: AddNote; hide: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [rule, setRule] = useState("");
+  const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [fact, setFact] = useState<string>();
@@ -24,7 +30,9 @@ function HintCard({ hint, systemId, system, actor, addNote, hide }: {
     setBusy(true);
     setMessage("");
     try {
-      setRule((await systemsApi.rule(systemId, hint.rule.id)).text);
+      const section = await systemsApi.rule(systemId, hint.rule.id);
+      setSource([section.bookTitle, section.path.join(" → ")].filter(Boolean).join(" · "));
+      setRule(section.text);
     } catch { setMessage("Раздел не открылся. Повторите попытку."); }
     finally { setBusy(false); }
   }
@@ -41,33 +49,39 @@ function HintCard({ hint, systemId, system, actor, addNote, hide }: {
   }
 
   return (
-    <article className="live-hint live-stack">
-      <strong>{hint.title}</strong>
-      {hint.check && <div className="live-check">{hint.check}</div>}
-      {hint.rule && <button type="button" className="btn-ghost" onClick={viewRule} aria-expanded={!!rule} disabled={busy || !systemId}>
-        <BookOpen size={14} /> {hint.rule.title}{hint.rule.page != null && ` · с. ${hint.rule.page}`}
-      </button>}
-      {rule && <div className="live-rule">{rule}</div>}
-      <HintCheck hint={hint} system={system} actor={actor} disabled={busy || !!recorded || !addNote}
-        choose={(text) => { setMessage(""); setFact(text); }} />
-      {fact !== undefined && <form className="live-stack" onSubmit={(e) => { e.preventDefault(); void save(true); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) setFact(undefined); } }}>
-        <input aria-label="Факт для журнала" autoFocus value={fact} disabled={busy} onChange={(e) => setFact(e.target.value)} />
-        {fact.trim().length > 160 && <small role="alert">Сократите запись до 160 знаков. Сейчас {fact.trim().length}.</small>}
-        <div className="live-row">
-          <button type="submit" disabled={busy || !fact.trim() || fact.trim().length > 160}>В журнал</button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => setFact(undefined)}>Отмена</button>
+    <article className="live-hint ui-panel">
+      {!latest && <Button variant="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <ChevronDown size={16} />{hint.title}
+      </Button>}
+      <div className="ui-stack live-hint-body" hidden={!latest && !expanded}>
+        <div className="ui-line live-hint-head">
+          <Sparkles size={16} />Подсказка ИИ
+          <Button variant="link" disabled={busy || !addNote} onClick={() => void save(false)}>В чат</Button>
+          {fact === undefined && !recorded && hint.outcomes.length < 2 &&
+            <Button variant="link" disabled={busy || !addNote} onClick={() => void save(true)}>В журнал</Button>}
+          <IconButton label="Скрыть" onClick={hide}><X size={16} /></IconButton>
         </div>
-      </form>}
-      {recorded && <strong>{recorded}</strong>}
-      {hint.rule === null && <small className="muted">Раздел правил не найден</small>}
-      <div className="live-row">
-        <button type="button" className="btn-ghost" disabled={busy || !addNote} onClick={() => void save(false)}>В чат</button>
-        {fact === undefined && !recorded && hint.outcomes.length < 2 &&
-          <button type="button" className="btn-ghost" disabled={busy || !addNote} onClick={() => void save(true)}>В журнал</button>}
-        <button type="button" className="btn-ghost" onClick={hide}>Скрыть</button>
+        <HintCheck hint={hint} system={system} actor={actor} disabled={busy || !!recorded || !addNote}
+          choose={(text) => { setMessage(""); setFact(text); }}>
+          {hint.check && <p>{hint.title}</p>}
+          {hint.rule && <Button variant="link" onClick={viewRule} aria-expanded={!!rule} disabled={busy || !systemId}>
+            <BookOpen size={16} />{system && system.definition.meta.name + " · "}{hint.rule.title}{hint.rule.page != null && ` · с. ${hint.rule.page}`}
+          </Button>}
+          {rule && <div className="live-rule"><strong>{source}</strong><p>{rule}</p></div>}
+          {hint.rule === null && <small className="muted">Раздел правил не найден</small>}
+        </HintCheck>
+        {fact !== undefined && <form className="live-stack" onSubmit={(e) => { e.preventDefault(); void save(true); }}
+          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) setFact(undefined); } }}>
+          <input aria-label="Факт для журнала" autoFocus value={fact} disabled={busy} onChange={(e) => setFact(e.target.value)} />
+          {fact.trim().length > 160 && <small role="alert">Сократите запись до 160 знаков. Сейчас {fact.trim().length}.</small>}
+          <div className="live-row">
+            <Button type="submit" disabled={busy || !fact.trim() || fact.trim().length > 160}>В журнал</Button>
+            <Button variant="link" disabled={busy} onClick={() => setFact(undefined)}>Отмена</Button>
+          </div>
+        </form>}
+        {recorded && <strong>{recorded}</strong>}
+        {message && <small role="status">{message}</small>}
       </div>
-      {message && <small role="status">{message}</small>}
     </article>
   );
 }
@@ -76,10 +90,18 @@ export function Hints({ hints, systemId, system, documents, addNote, hide }: {
   system?: ActiveSystem; documents?: Document[];
   hints: LiveHint[]; systemId?: string | null; addNote?: AddNote; hide: (id: string) => void;
 }) {
-  return hints.length
-    ? hints.map((hint) => <HintCard key={hint.id} hint={hint} systemId={systemId} system={system}
-        actor={documents?.find((d) => d.id === hint.characterId)} addNote={addNote} hide={() => hide(hint.id)} />)
-    : <p className="muted">Подсказки появятся в ключевые моменты игры.</p>;
+  if (!hints.length) return <p className="muted">Подсказки появятся в ключевые моменты игры.</p>;
+  // Новые подсказки приходят первыми. При скрытии убираем и повторы, чтобы старый вариант не всплыл снова.
+  const groups = new Map<string, { hint: LiveHint; ids: string[] }>();
+  for (const hint of hints) {
+    const key = JSON.stringify([hint.title, hint.check || hint.checkId]);
+    const group = groups.get(key);
+    if (group) group.ids.push(hint.id);
+    else groups.set(key, { hint, ids: [hint.id] });
+  }
+  return [...groups.values()].reverse().map(({ hint, ids }) =>
+    <HintCard latest={hint === hints[0]} key={hint.id} hint={hint} systemId={systemId} system={system}
+      actor={documents?.find((d) => d.id === hint.characterId)} addNote={addNote} hide={() => ids.forEach((id) => hide(id))} />);
 }
 
 function TextEditor({ initial, save, cancel, busy }: {
@@ -96,8 +118,8 @@ function TextEditor({ initial, save, cancel, busy }: {
       onChange={(e) => setText(e.target.value)} />
     <small>Правка реплики не меняет готовые события журнала.</small>
     <div className="live-row">
-      <button type="submit" disabled={busy || !text.trim()}>Сохранить</button>
-      <button type="button" className="btn-ghost" disabled={busy} onClick={cancel}>Отмена</button>
+      <Button type="submit" disabled={busy || !text.trim()}>Сохранить</Button>
+      <Button variant="link" disabled={busy} onClick={cancel}>Отмена</Button>
     </div>
   </form>;
 }
@@ -107,12 +129,29 @@ export const Transcript = memo(function Transcript({ sessionId, lines, setLines,
   documents: Document[]; clear: (scene: boolean) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [archive, setArchive] = useState<Page>();
+  const request = useRef<AbortController>();
+  useEffect(() => () => request.current?.abort(), []);
+  const shown = archive?.lines ?? lines;
+  async function earlier() {
+    const first = shown[0];
+    if (!first || busy) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const page = await reviewApi.page(sessionId, {}, { direction: "before", at: first.startedAt, cursorId: first.id }, controller.signal);
+      setArchive(page);
+    } catch { setError("Не удалось загрузить реплики. Повторите попытку."); }
+    finally { setBusy(false); }
+  }
   const [editing, setEditing] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [scene, setScene] = useState(false);
   const [error, setError] = useState("");
   // Пока мастер редактирует, реплика может выйти за пределы последних 200 или оказаться эхом.
-  const hasEditor = !!editing && lines.some((line) => line.id === editing);
+  const hasEditor = !!editing && shown.some((line) => line.id === editing);
   const disabled = busy || hasEditor || confirm;
   const characters = [...new Set(documents.filter((d) => d.type === "pc" || d.type === "npc").map((d) => d.title.slice(0, 120)))];
 
@@ -122,13 +161,16 @@ export const Transcript = memo(function Transcript({ sessionId, lines, setLines,
     try {
       if (!id) {
         await clear(scene);
+        setArchive(undefined);
         setConfirm(false);
         setScene(false);
       } else if (!patch) {
         await liveApi.remove(sessionId, id);
+        setArchive((page) => page && { ...page, lines: page.lines.filter((line) => line.id !== id) });
         setLines((prev) => prev.filter((line) => line.id !== id));
       } else {
         const updated = await liveApi.edit(sessionId, id, patch);
+        setArchive((page) => page && { ...page, lines: page.lines.map((line) => line.id === id ? updated : line) });
         setLines((prev) => prev.map((line) => line.id === id ? updated : line));
       }
       setEditing("");
@@ -140,28 +182,27 @@ export const Transcript = memo(function Transcript({ sessionId, lines, setLines,
   return <>
     {confirm ? <div className="live-stack live-privacy">
       Остановить микрофоны и удалить всю расшифровку? Сводка сцены и события журнала останутся.
-      <label><input type="checkbox" checked={scene} disabled={busy} onChange={(e) => setScene(e.target.checked)} /> Очистить и сводку сцены</label>
+      <div className="ui-between">Очистить и сводку сцены<Switch label="Очистить и сводку сцены" checked={scene} disabled={busy} onChange={setScene} /></div>
       <div className="live-row">
-        <button type="button" disabled={busy} onClick={() => void edit()}>Удалить все реплики</button>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirm(false)}>Отмена</button>
+        <Button className="ui-danger" disabled={busy} onClick={() => void edit()}>Удалить все реплики</Button>
+        <Button variant="link" disabled={busy} onClick={() => setConfirm(false)}>Отмена</Button>
       </div>
     </div> : <button type="button" className="btn-ghost" disabled={disabled}
       onClick={() => { setScene(false); setConfirm(true); }}>Удалить расшифровку</button>}
     {error && <span role="alert">{error}</span>}
-    {!lines.length && <span className="muted">Реплик пока нет.</span>}
-    {lines.slice().reverse().map((line) => {
+    {archive && <Button variant="link" disabled={disabled} onClick={() => setArchive(undefined)}>К последним репликам</Button>}
+    {!shown.length && <span className="muted">{archive ? "Начало расшифровки" : "Реплик пока нет."}</span>}
+    {shown.slice().reverse().map((line) => {
       const time = new Date(line.startedAt).toLocaleTimeString("ru-RU");
       const source = roles[line.source];
       return (
         <article className={line.missed || line.relevant === false ? "live-line muted" : "live-line"} key={line.id}>
           <div className="live-row">
             <time dateTime={line.startedAt}>{time}</time>
-            <select disabled={disabled} aria-label={`Кто говорит в ${time} · ${source}`} value={line.speaker ?? ""}
-              onChange={(e) => void edit(line.id, { speaker: e.target.value || null })}>
-              <option value="">{source}</option>
-              {line.speaker && !characters.includes(line.speaker) && <option>{line.speaker}</option>}
-              {characters.map((name) => <option key={name}>{name}</option>)}
-            </select>
+            <Select disabled={disabled} ariaLabel={`Кто говорит в ${time} · ${source}`} value={line.speaker ?? ""}
+              onChange={(value) => void edit(line.id, { speaker: value || null })}
+              options={[{ value: "", label: source }, ...[...new Set([line.speaker, ...characters])].flatMap((name) =>
+                name ? [{ value: name, label: name }] : [])]} />
             <button type="button" className="btn-ghost" disabled={disabled} aria-label={`Изменить реплику в ${time} · ${source}`}
               onClick={() => { setEditing(line.id); setError(""); }}><Pencil size={14} /></button>
             <button type="button" className="btn-ghost" disabled={disabled} aria-label={`Удалить реплику в ${time} · ${source}`} onClick={() => void edit(line.id)}><Trash2 size={14} /></button>
@@ -175,5 +216,6 @@ export const Transcript = memo(function Transcript({ sessionId, lines, setLines,
         </article>
       );
     })}
+    {(archive ? archive.earlier : lines.length >= 200) && <Button variant="link" disabled={disabled} onClick={earlier}>Раньше</Button>}
   </>;
 });

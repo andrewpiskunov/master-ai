@@ -1,25 +1,32 @@
-import { forwardRef, useImperativeHandle, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { Slider } from "../../ui/Controls.js";
 import { clockTime } from "./track-info.js";
 
-export type PlaybackClock = { update(seconds: number, duration: number): void };
+// Часы хранят позицию и при закрытом плеере. На тики подписана только перемотка.
+export function usePlaybackClock() {
+  const [clock] = useState(() => {
+    let position = { time: 0, duration: 0 };
+    const listeners = new Set<() => void>();
+    return {
+      get: () => position,
+      subscribe(fn: () => void) {
+        listeners.add(fn);
+        return () => { listeners.delete(fn); };
+      },
+      update(time: number, duration: number) {
+        position = { time, duration: Number.isFinite(duration) ? duration : position.duration };
+        listeners.forEach((fn) => fn());
+      },
+    };
+  });
+  return clock;
+}
 
-// Частые обновления времени не должны перерисовывать фонотеку и кнопки звуков.
-export const PlaybackTime = forwardRef<PlaybackClock, { seek(seconds: number): void }>(({ seek }, ref) => {
-  const [time, setTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-  useImperativeHandle(ref, () => ({
-    update(seconds, length) {
-      setTime(seconds);
-      if (Number.isFinite(length)) setDuration(length);
-    },
-  }), []);
-  return <>
-    <span className="muted">{clockTime(time)}</span>
-    <input type="range" aria-label="Перемотка" disabled={!duration} min={0} max={duration} step="any" value={Math.min(time, duration)}
-      onChange={(e) => {
-        seek(e.target.valueAsNumber);
-        setTime(e.target.valueAsNumber);
-      }} />
-    <span className="muted">{clockTime(duration)}</span>
-  </>;
-});
+export function PlaybackTime({ clock, seek }: { clock: ReturnType<typeof usePlaybackClock>; seek(seconds: number): void }) {
+  const { time, duration } = useSyncExternalStore(clock.subscribe, clock.get);
+  return <div className="ui-line">
+    <time>{clockTime(time)}</time>
+    <Slider label="Перемотка" value={time} max={duration} step="any" onChange={(v) => { seek(v); clock.update(v, duration); }} />
+    <time>{clockTime(duration)}</time>
+  </div>;
+}

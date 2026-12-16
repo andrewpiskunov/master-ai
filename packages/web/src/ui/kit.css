@@ -116,3 +116,11 @@ button.ui-switch:hover:not(:disabled) { background: none; filter: brightness(1.1
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+.ui-wave { display: inline-flex; gap: 2px; align-items: center; flex: none; }
+.ui-wave i { width: 2px; background: currentColor; border-radius: 2px; }
+input.ui-slider { appearance: none; height: 24px; cursor: pointer; flex: 1; background: transparent; padding: 0; border: 0; margin: 0; }
+.ui-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 8px; background: linear-gradient(to right, var(--accent) var(--filled), #414e64 var(--filled)); }
+.ui-slider::-webkit-slider-thumb { appearance: none; background: var(--text); width: 12px; height: 12px; border-radius: 50%; margin-top: -4px; }
+.ui-slider::-moz-range-track { height: 4px; border-radius: 8px; background: #414e64; }
+.ui-slider::-moz-range-progress { background: var(--accent); }

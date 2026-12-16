@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { addCombatant, GameSystemSchema, parseCombat, type Document } from "@master-ai/shared";
@@ -39,14 +39,21 @@ it("показывает изменения, требует выбора коп�
     .mockImplementation(async (id, patch) => ({ ...(id === guard.id ? guard : hero), ...patch }));
   render(<Review />);
   await userEvent.click(screen.getByText("Завершить"));
-  expect(screen.getByText("Рита · хиты 18 → 4")).toBeVisible();
+  const table = within(screen.getByText("Рита").closest("section")!).getByRole("table");
+  expect(within(table).getByRole("rowheader", { name: "Хиты" })).toBeVisible();
+  expect(within(table).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["18", "4"]);
   expect(screen.getByText(/Состояния не переносятся/)).toBeVisible();
   const save = screen.getByRole("button", { name: "Записать выбранное и завершить" });
   expect(save).toBeDisabled();
-  await userEvent.selectOptions(screen.getByLabelText("Чьи шкалы записать"), "Страж 2");
+  expect(save).toHaveClass("ui-primary");
+  const footer = within(save.closest("footer")!);
+  expect(footer.getByText("Завершить без записи")).toHaveClass("ui-outline");
+  expect(footer.getByText("Вернуться")).toHaveClass("ui-link");
+  await userEvent.click(screen.getByLabelText("Чьи шкалы записать"));
+  await userEvent.click(screen.getByRole("option", { name: "Страж 2" }));
   await userEvent.click(save);
   expect(await screen.findByText(/Рита — карточка изменилась/)).toBeVisible();
-  expect(screen.getByText("Рита · хиты 12 → 4")).toBeVisible();
+  expect(screen.getByText("Рита").closest("section")).toHaveTextContent("Хиты124");
   expect(end).not.toHaveBeenCalled();
   expect(api.updateDocument).toHaveBeenLastCalledWith("npc", {
     expectedSystemId: "s", expectedUpdatedAt: "v1", fields: { sheet: { s: { hp: 6, hp_max: 18 } } },
@@ -74,5 +81,36 @@ it("объясняет запрет записи при смене систем�
   expect(screen.queryByText("Записать в карточки")).toBeNull();
   await userEvent.click(screen.getByText("Завершить"));
   expect(screen.queryByText("Записать выбранное и завершить")).toBeNull();
-  expect(screen.getByText("Завершить без записи")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Завершить" })).toHaveClass("ui-primary");
+  expect(screen.queryByText("Завершить без записи")).toBeNull();
+});
+
+it("даёт закончить без записи, если снять выбор со всех карточек", async () => {
+  render(<Review />);
+  const finish = screen.getByRole("button", { name: "Завершить" });
+  expect(finish.parentElement).toContainElement(screen.getByText("Сверить с карточками"));
+  await userEvent.click(finish);
+  await userEvent.click(screen.getByRole("switch", { name: "Рита" }));
+  await userEvent.click(screen.getByRole("switch", { name: "Страж" }));
+  expect(screen.queryByText("Записать выбранное и завершить")).toBeNull();
+  const confirm = screen.getByRole("button", { name: "Завершить" });
+  expect(confirm).toHaveClass("ui-primary");
+  await userEvent.click(confirm);
+  expect(api.updateDocument).not.toHaveBeenCalled();
+  expect(end).toHaveBeenCalledWith(null);
+});
+
+it("не предлагает записать начальные нули в пустые счётчики", async () => {
+  const withBoxes = { ...system, definition: GameSystemSchema.parse({ ...system.definition, tracks: [
+    ...system.definition.tracks, { id: "exhaustion", name: "Истощение", kind: "boxes", direction: "up", max: 6 },
+  ] }) };
+  const state = addCombatant(parseCombat(null, withBoxes), "hero", { name: hero.title }, withBoxes, hero);
+  render(<CombatTracker combat={state} system={withBoxes} campaignId="c" onChange={end} candidates={[hero]} onSaved={vi.fn()} />);
+  expect(screen.queryByText("Сверить с карточками")).toBeNull();
+  await userEvent.click(screen.getByText("Завершить"));
+  expect(end).not.toHaveBeenCalled();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByRole("button", { name: "Завершить" })).toHaveClass("ui-primary");
+  await userEvent.click(screen.getByText("Вернуться"));
+  expect(screen.getByText("Раунд 1")).toBeVisible();
 });

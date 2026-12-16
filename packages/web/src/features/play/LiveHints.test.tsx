@@ -60,11 +60,11 @@ function Session({ playerView = false, twins = true }) {
 
 async function start(twins = true) {
   const view = render(<Session twins={twins} />);
-  fireEvent.click(button("Голос"));
-  await screen.findByText("Анализ сцены");
-  fireEvent.click(screen.getByLabelText(/Все участники/));
   fireEvent.click(button("Включить голос"));
-  await screen.findByText("Пауза");
+  await screen.findByLabelText("Анализ сцены");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  fireEvent.click(button("Начать слушать"));
+  await screen.findByText("Слушаю");
   return view;
 }
 
@@ -90,7 +90,7 @@ it("предлагает в бой героев кампании, даже ес�
   const add = vi.fn();
   const documents: Document[] = [...cards, { ...cards[2], id: "dead", title: "Павший", status: "deceased" }];
   render(<SceneCombat ids={[]} documents={documents} combat={parseCombat(null, system)} system={system} add={add} cancel={vi.fn()} />);
-  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  expect(screen.getAllByRole("switch")).toHaveLength(1);
   fireEvent.click(button("Добавить выбранных"));
   expect(add.mock.calls[0][0].combatants).toMatchObject([{ name: "Лада", documentId: "2", side: "Герои" }]);
 });
@@ -105,7 +105,7 @@ it("Alt+H ждёт распознанную фразу и отправляет �
       rule: null, moment: "check", outcomes: [] }] });
   }));
   const view = await start(false);
-  fireEvent.click(button("Закрыть панель голоса"));
+  expect(screen.queryByRole("dialog")).toBeNull();
   act(() => audio.talk(0, 0, 0, 45));
   for (let i = 0; i < 2; i++) fireEvent.keyDown(window, { code: "KeyH", altKey: true });
   expect(button("Жду конец фразы")).toBeDisabled();
@@ -120,10 +120,10 @@ it("Alt+H ждёт распознанную фразу и отправляет �
   await waitFor(() => expect(liveApi.analyze).toHaveBeenCalledWith("s", true, expect.any(AbortSignal)));
   await act(async () => answer());
   expect(screen.queryByText("Возможно подходит")).toBeNull();
-  expect(button(/Задержать дозор · Сила/)).toBeVisible();
+  expect(screen.getByText("Задержать дозор").closest("article")).toHaveTextContent("Сила");
   expect(liveApi.analyze).toHaveBeenCalledOnce();
   view.rerender(<Session playerView twins={false} />);
-  expect(screen.queryByText(/Задержать дозор|Возможно подходит|К бою|Подскажи сейчас/)).toBeNull();
+  expect(screen.queryByText(/Задержать дозор|Возможно подходит|К бою|Подсказать сейчас/)).toBeNull();
   expect(button("Пауза")).toBeVisible();
 });
 
@@ -158,21 +158,25 @@ it("старая выдача правил не попадает к следую
 
 it("два начала боя без подсказок не дублируют одноимённых NPC и сохраняют ход, шкалы, сторону и микрофон", async () => {
   await start();
-  fireEvent.click(button("Подскажи сейчас"));
+  fireEvent.click(button("Слушаю")); fireEvent.click(button("Подсказать сейчас"));
   fireEvent.click(await screen.findByRole("button", { name: "К бою" }));
   expect(screen.getByLabelText("Лада")).toBeDisabled();
+  fireEvent.click(button("Лада"));
   expect(screen.getAllByLabelText(/Инициатива ·/)).toHaveLength(1);
   fireEvent.click(screen.getByLabelText("Свидетель"));
   fireEvent.change(screen.getByLabelText("Сторона · Стражник · NPC · №2"), { target: { value: "Союзники" } });
   fireEvent.click(button("Добавить выбранных"));
   expect(screen.getByText("Раунд 3")).toBeVisible();
   expect(button("Лада").closest(".combat-row")).toHaveAttribute("aria-current", "step");
+  for (const name of document.querySelectorAll(".combat-name[aria-expanded=false]")) fireEvent.click(name);
   expect(screen.getAllByRole("spinbutton", { name: "Хиты" }).map((node) => (node as HTMLInputElement).value)).toEqual(["0", "5", "6"]);
-  await act(async () => { fireEvent.click(button("Подскажи сейчас")); });
+  fireEvent.click(button("Слушаю"));
+  await act(async () => { fireEvent.click(button("Подсказать сейчас")); });
   fireEvent.click(button("К бою"));
   expect(screen.getByLabelText("Сторона · Стражник · NPC · №2")).toHaveValue("Союзники");
   expect(screen.getByLabelText("Стражник · NPC · №1")).toBeDisabled();
   fireEvent.click(button("Добавить выбранных"));
+  fireEvent.click(button("Свидетель"));
   expect(screen.getAllByLabelText(/Инициатива ·/)).toHaveLength(4);
   expect(screen.queryByRole("button", { name: "К бою" })).toBeNull();
   expect(mic.track.stop).not.toHaveBeenCalled();

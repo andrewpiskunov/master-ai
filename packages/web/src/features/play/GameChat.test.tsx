@@ -7,7 +7,7 @@ import { api } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
 import { ToastProvider } from "../../ui/toast.js";
 import { Hints } from "../live/LivePanel.js";
-import { GameLogPanel, useGameChat } from "./GameChat.js";
+import { GameChat, GameLogPanel, useGameChat } from "./GameChat.js";
 
 vi.mock("../../api/client.js");
 vi.mock("../../api/live.js");
@@ -96,4 +96,72 @@ it("в журнал отправляет только заголовок одн�
   expect(api.updateMessageMeta).not.toHaveBeenCalled();
   await userEvent.click(screen.getByText("В чат"));
   expect(api.addDocumentMessage).toHaveBeenLastCalledWith("s", "user", expect.stringContaining("Секрет"));
+});
+
+it("быстрый вопрос и @ меняют только черновик, после выбора NPC отправляется одна реплика", async () => {
+  const send = vi.fn().mockResolvedValue(true);
+  const lada = { id: "n", type: "npc", title: "Лада" };
+  render(<ToastProvider><GameChat docId="s" chat={{ messages: [], send, busy: false, stop: vi.fn(),
+    addNote: vi.fn(), toggleImportant: vi.fn() }} pcs={[]} npcs={[lada]} documents={[lada]}
+    playerView={false} currentText="Лада прячет карту" appliedBlocks={[]}
+    onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} /></ToastProvider>);
+  await userEvent.click(screen.getByText("Что скажет Лада?"));
+  const field = screen.getByLabelText("Сообщение ИИ-мастеру");
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("Что скажет Лада?");
+  await userEvent.click(screen.getByLabelText("Вставить карточку"));
+  await userEvent.keyboard("{Enter}");
+  expect(field).toHaveValue("Что скажет Лада? Лада ");
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByLabelText("Говорит · Мастер"));
+  await userEvent.type(screen.getByLabelText("Найти NPC"), "лада");
+  await userEvent.click(screen.getByRole("button", { name: "Лада" }));
+  await userEvent.click(screen.getByLabelText("Отправить"));
+  expect(send).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledWith("Что скажет Лада? Лада", { kind: "npc", id: "n", name: "Лада" }, undefined);
+  expect(field).toHaveValue("");
+});
+
+it("не отправляет пустую запись, даёт повторить добавление события после ошибки", async () => {
+  const addNote = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  render(<GameLogPanel messages={[]} onJump={vi.fn()} onToggleImportant={vi.fn()} addNote={addNote} />);
+  await userEvent.click(screen.getByLabelText("Добавить событие"));
+  const field = screen.getByLabelText("Что произошло?");
+  await userEvent.type(field, "  ");
+  expect(screen.getByText("Добавить")).toBeDisabled();
+  await userEvent.type(field, "Нашли карту{Enter}");
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(field).toHaveValue("  Нашли карту");
+  await userEvent.click(screen.getByText("Добавить"));
+  expect(addNote).toHaveBeenLastCalledWith("Нашли карту", "Нашли карту");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("оставляет раскрытой последнюю подсказку и позволяет открыть предыдущую с клавиатуры", async () => {
+  const hint = LiveHintSchema.parse({ id: "2", createdAt: at, moment: "check", title: "Сейчас", check: "Ловкость" });
+  const hide = vi.fn();
+  render(<Hints hints={[hint, { ...hint, id: "1", title: "Раньше", check: "Сила" }]} hide={hide} />);
+  expect(screen.getByText("Ловкость")).toBeVisible();
+  expect(screen.getByText("Сила")).not.toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Скрыть" }));
+  expect(hide).toHaveBeenCalledWith("2");
+  const earlier = screen.getByRole("button", { name: "Раньше" });
+  earlier.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(earlier).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Сила")).toBeVisible();
+});
+
+it("сохраняет последнюю подсказку с тем же названием и проверкой, оставляет другую проверку", async () => {
+  const hint = LiveHintSchema.parse({ id: "3", createdAt: at, moment: "check", title: "Убедить хозяйку",
+    check: "Харизма", outcomes: [{ name: "Успех", text: "Лада отдаёт журнал" }] });
+  const hide = vi.fn();
+  render(<Hints hints={[hint, { ...hint, id: "2", check: "Мудрость", outcomes: [] },
+    { ...hint, id: "1", outcomes: [{ name: "Успех", text: "Прежний исход" }] }]} hide={hide} />);
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(screen.getByText("Харизма")).toBeVisible();
+  expect(screen.getByText("Мудрость")).not.toBeVisible();
+  expect(screen.queryByText("Прежний исход")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Скрыть" }));
+  expect(hide.mock.calls.map(([id]) => id)).toEqual(["3", "1"]);
 });

@@ -3,7 +3,8 @@ import { X } from "lucide-react";
 import { IconButton } from "./Controls.js";
 import { useOverlay } from "./overlay.js";
 
-export function Modal({ title, onClose, children, className = "", footer }: {
+export function Modal({ title, onClose, children, className = "", footer, role = "dialog" }: {
+  role?: "dialog" | "alertdialog";
   title: string; onClose: () => void; children: ReactNode; className?: string; footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -12,7 +13,7 @@ export function Modal({ title, onClose, children, className = "", footer }: {
   useOverlay(ref, onClose, undefined, ownControls);
   return (
     <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} tabIndex={-1} className={("modal " + className).trim()} role="dialog" aria-modal="true"
+      <div ref={ref} tabIndex={-1} className={("modal " + className).trim()} role={role} aria-modal="true"
         aria-label={title} onClick={(e) => e.stopPropagation()}>
         <header className="modal-heading">
           <h2 className="modal-title">{title}</h2>

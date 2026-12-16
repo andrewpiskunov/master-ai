@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
-import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
+import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image, LogOut, LayoutList } from "lucide-react";
 import { MAX_COMBAT_REPLY, combatRosterPrompt, gameLogText, getDocumentType, parseCombat, type Campaign, type Document, type LiveEvent } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
+import { Button, IconButton, Segments, Tabs, Loading, EmptyState } from "../../ui/Controls.js";
+import { Logo } from "../../ui/Logo.js";
+import { Menu } from "../../ui/Popover.js";
+import { Modal } from "../../ui/Modal.js";
+import "./PlaySession.css";
 import { Markdown } from "../../ui/Markdown.js";
 import { contentToHtml } from "../documents/editor/contentToHtml.js";
 import { pmText } from "../../lib/prosemirror-text.js";
@@ -16,10 +21,10 @@ import { addFromChat } from "./combat-cards.js";
 import { SheetSummary } from "../documents/CharacterSheet.js";
 import { loadAfterSave, saveFields, waitForFields } from "../documents/field-saves.js";
 import { useDefinition } from "../systems/useDefinition.js";
-import { TypeTag, TypeBadge } from "../campaigns/shared.js";
+import { typeColor } from "../campaigns/shared.js";
 import { prepareMentions, matchMentions, type MentionItem } from "../../lib/mentions.js";
 import { documentHref, documentIdFromHref, isPlainLinkClick } from "../../lib/document-links.js";
-import { GameChat, GameLogPanel, useGameChat, type GameMsg } from "./GameChat.js";
+import { GameChat, GameLogPanel, useGameChat } from "./GameChat.js";
 import { PlayImages } from "./PlayImages.js";
 import { ImagePreview } from "../images/ImageViewer.js";
 import { usePlayerScreen } from "./usePlayerScreen.js";
@@ -92,6 +97,7 @@ export function PlaySession() {
   const [resolving, setResolving] = useState(false);
   const [conflict, setConflict] = useState<{ combat: unknown } | null>(null);
   const rosterRequest = useRef<AbortController>();
+  const [conflictHidden, setConflictHidden] = useState(false);
   const conflictRef = useRef(false);
   const docRef = useRef<Document | null>(null);
   docRef.current = doc;
@@ -129,7 +135,18 @@ export function PlaySession() {
   const [playerView, setPlayerView] = useState(false);
   const [music, setMusic] = useState<MusicControl | null>(null);
   const [musicEvent, setMusicEvent] = useState<string>();
-  const [voiceHeader, setVoiceHeader] = useState<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 799px)");
+    if (!query) return;
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const [mobile, setMobile] = useState<"chat" | "journal" | "materials">("chat");
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [showCards, setShowCards] = useState(false);
   const [voicePanel, setVoicePanel] = useState<HTMLDivElement | null>(null);
   const [voiceEnd, setVoiceEnd] = useState<Pick<Voice, "finish"> | null>(null);
   const [progress, setProgress] = useState<FinishProgress>();
@@ -145,6 +162,9 @@ export function PlaySession() {
     if (!documentId) return;
     let current = true;
     setDoc(null);
+    setMobile("chat");
+    setConfirmEnd(false);
+    setShowCards(false);
     setConflict(null);
     conflictRef.current = false;
     setNextBusy(false);
@@ -201,6 +221,7 @@ export function PlaySession() {
       const stale = error && typeof error === "object" && "status" in error && error.status === 409;
       if (stale && "combat" in partial && rosterVersion === undefined) {
         conflictRef.current = true;
+        setConflictHidden(false);
         setConflict({ combat: docRef.current?.fields.combat });
       } else {
         if (docRef.current === draft) {
@@ -274,7 +295,8 @@ export function PlaySession() {
   function jumpToMessage(messageId: string) {
     const el = document.querySelector(`[data-msg-id="${messageId}"]`);
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setMobile("chat");
+    requestAnimationFrame(() => el.scrollIntoView({ behavior: "smooth", block: "center" }));
     el.classList.add("msg-flash");
     setTimeout(() => el.classList.remove("msg-flash"), 1600);
   }
@@ -292,6 +314,14 @@ export function PlaySession() {
     [docs, documentId],
   );
 
+  const sceneCards = useMemo(() => {
+    const section = sections.at(-1);
+    if (!section?.heading || playerView) return [];
+    const linked = matchMentions(pmText(section.doc), prepared);
+    const ids = new Set(linked.map((span) => documentIdFromHref(span.href)));
+    return docs.filter((d) => ids.has(d.id));
+  }, [sections, prepared, docs, playerView]);
+
   // Делаем упоминания в тексте сессии кликабельными (по всем видимым секциям).
   useEffect(() => {
     if (contentRef.current) linkifyMentions(contentRef.current, prepared);
@@ -299,6 +329,7 @@ export function PlaySession() {
 
   function openDoc(id: string) {
     if (!id) return;
+    setShowCards(false);
     setView((v) => {
       if (v.idx >= 0 && v.stack[v.idx] === id) return v;
       const stack = v.stack.slice(0, v.idx + 1);
@@ -311,6 +342,7 @@ export function PlaySession() {
     if (viewerBody.current) viewerBody.current.scrollTop = 0;
     openDoc(id);
     setTab("docs");
+    setMobile("materials");
   }
 
   function followMention(event: ReactMouseEvent<HTMLElement>) {
@@ -319,6 +351,7 @@ export function PlaySession() {
     if (!link?.dataset.docId) return;
     event.preventDefault();
     setTab("docs");
+    setMobile("materials");
     // Одноимённые документы: повторный клик открывает следующий по кругу.
     const ids = link.dataset.docIds?.split(",") ?? [];
     openDoc(ids.length > 1 ? ids[(ids.indexOf(view.stack[view.idx]) + 1) % ids.length] : link.dataset.docId);
@@ -434,6 +467,7 @@ export function PlaySession() {
   function openImages(id = viewerDoc?.id) {
     setImageTargetId(id);
     setTab("images");
+    setMobile("materials");
     void refreshImages();
   }
 
@@ -479,37 +513,73 @@ export function PlaySession() {
     }
   }
 
-  // Акторы для чипов в игровом чате.
+  function changeView() {
+    if (tab === "combat" || tab === "docs") setTab("scenario");
+    if (mobile === "journal") setMobile("chat");
+    setPlayerView(!playerView);
+  }
+
   const pcs = docs
     .filter((d) => d.type === "pc" && d.status !== "retired" && d.status !== "deceased")
     .map((d) => ({ id: d.id, title: d.title }));
   const npcs = docs.filter((d) => d.type === "npc").map((d) => ({ id: d.id, title: d.title }));
 
-  if (!doc || doc.id !== documentId || doc.campaignId !== campaignId) return <div className="play-mode"><p className="muted" style={{ padding: 24 }}>…</p></div>;
+  if (!doc || doc.id !== documentId || doc.campaignId !== campaignId) return <div className="play-mode"><Loading>Открываем сессию…</Loading></div>;
 
+  const sharedTabs = { scenario: "Сценарий", docs: "Карточки", images: "Изображения" };
+  function chooseTab(next: typeof tab) {
+    if (next === "images" && tab !== next) openImages();
+    if (next === "rules") setRulesOpened(true);
+    setTab(next);
+  }
+  const screenAction = { label: "Экран игроков", icon: <Monitor size={16} />, onClick: playerScreen.open };
   return (
-    <div className="play-mode">
+    <div className="play-mode ui-page" data-mobile={mobile}>
       <header className="play-head">
-        <div className="play-head-title">
-          <strong>{doc.title}</strong>
-          <span className="play-head-campaign">{campaign?.name}</span>
+        <div className="ui-line play-head-title">
+          <button type="button" className="ui-button play-brand" aria-label="К обзору кампании" onClick={exit}><Logo size={28} /></button>
+          <div><strong title={doc.title}>{doc.title}</strong><small>{campaign?.name}</small></div>
         </div>
-        <div className="play-head-right">
-          <div className="live-header" ref={setVoiceHeader} />
-          <span className="play-badge">● PLAY MODE</span>
-          <button type="button" className={`btn-ghost play-player-screen${playerScreen.image && !playerScreen.error ? " has-image" : ""}`} onClick={playerScreen.open} title="Открыть отдельное окно для экрана игроков"><Monitor size={15} /> Экран игроков</button>
-          <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => { if (tab === "combat" || tab === "docs") setTab("scenario"); setPlayerView((v) => !v); }} title="Показ игрокам: скрыть секции «только мастер»">
-            {playerView ? <Eye size={15} /> : <EyeOff size={15} />} {playerView ? "Показ игрокам" : "Всё видно"}
-          </button>
-          <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy || !!conflict} title={(voiceEnd ? "Дослушаем текущую фразу и закроем микрофоны. " : "") + "ИИ подведёт итоги и создаст следующую сессию"}>
-            {progress ? "Завершаем…" : nextBusy ? "Создаём…" : voiceEnd ? "Завершить встречу" : <>Следующая сессия <ArrowRight size={15} /></>}
-          </button>
-          {progress && <button type="button" className="btn-ghost" onClick={() => skipVoice.current?.abort()}>Не ждать</button>}
-          <button type="button" className="btn-ghost play-exit" onClick={exit}><X size={16} /> Выйти</button>
+        <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView}
+          music={music} combat={combat.combatants.length > 0} eventId={musicEvent} shownCard={playerScreen.cardId} />
+        <div className="ui-line play-head-right">
+          <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
+            musicRef={setMusic}
+            finishRef={setVoiceEnd} ending={nextBusy}
+            system={system} combat={combat} openCard={openSheet}
+            onCombat={campaign && !systemLoading && !systemError ? (next) => {
+              setTab("combat");
+              setMobile("materials");
+              if (next === combat || conflictRef.current) return;
+              rosterRequest.current?.abort();
+              void patchFields({ combat: next });
+            } : undefined}
+            systemId={campaign?.systemId} onHint={() => setMobile("chat")} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
+          {!narrow && <IconButton label={screenAction.label} className={playerScreen.image && !playerScreen.error ? "has-image" : ""}
+            onClick={screenAction.onClick}>{screenAction.icon}</IconButton>}
+          <Menu label="Меню сессии" items={[
+            ...(narrow ? [screenAction] : []),
+            { label: voiceEnd ? "Завершить встречу" : "Следующая сессия", icon: <ArrowRight size={16} />,
+              disabled: nextBusy || !!conflict, onClick: () => setConfirmEnd(true) },
+            { label: playerView ? "Показать секреты" : "Скрыть секреты от игроков",
+              icon: playerView ? <Eye size={16} /> : <EyeOff size={16} />, onClick: changeView },
+            { label: "Выйти из игры", icon: <LogOut size={16} />, danger: true, onClick: exit },
+          ]} />
         </div>
       </header>
+      {confirmEnd && <Modal title="Следующая сессия" onClose={() => setConfirmEnd(false)} footer={<>
+        <Button variant="link" onClick={() => setConfirmEnd(false)}>Отмена</Button>
+        <Button variant="primary" disabled={nextBusy || !!conflict} onClick={() => {
+          setConfirmEnd(false);
+          void endAndCreateNext();
+        }}>Завершить встречу</Button>
+      </>}>
+        {voiceEnd && <p>Дослушаем фразу и закроем микрофоны.</p>}
+        <p>ИИ подведёт итоги и создаст следующую сессию с пересказом.</p>
+      </Modal>}
 
-      {(progress || voiceResult) && <div className="live-strip" role="status">
+      {(nextBusy || voiceResult) && <div className="play-progress ui-line" role="status">
+        {progress ? <Button onClick={() => skipVoice.current?.abort()}>Не ждать</Button> : nextBusy && "Готовим следующую сессию…"}
         {progress && (progress.step === "phrase" ? "Дослушиваем фразу, до 5 с…" : progress.step === "recognition"
           ? `Входы закрыты. Осталось распознать фрагментов — ${progress.remaining}` : "Входы закрыты. Завершаем анализ…")}
         {voiceResult && <>
@@ -523,22 +593,14 @@ export function PlaySession() {
         {!playerView && liveEvents.length > 0 && <span>Последние события — {liveEvents.slice(-3).map((e) => e.title).join(" · ")}</span>}
       </div>}
 
-      {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
-      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView}
-        music={music} combat={combat.combatants.length > 0} eventId={musicEvent} shownCard={playerScreen.cardId} />
-      <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
-        musicRef={setMusic}
-        finishRef={setVoiceEnd} ending={nextBusy}
-        system={system} combat={combat} openCard={openSheet}
-        onCombat={campaign && !systemLoading && !systemError ? (next) => {
-          setTab("combat");
-          if (next === combat || conflictRef.current) return;
-          rosterRequest.current?.abort();
-          void patchFields({ combat: next });
-        } : undefined}
-        systemId={campaign?.systemId} header={voiceHeader} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
-
-      {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
+      {playerView && mobile !== "journal"
+        ? <Segments label="Раздел игры" options={{ chat: "Чат", materials: "Материалы" }} value={mobile} onChange={(v) => setMobile(v)} />
+        : <Segments label="Раздел игры" options={{ chat: "Чат", journal: "Журнал", materials: "Материалы" }} value={mobile} onChange={setMobile} />}
+      {conflict && conflictHidden && !playerView && <div className="play-progress ui-line" role="alert">
+        Бой изменился в другом окне.
+        <Button onClick={() => setConflictHidden(false)}>Выбрать версию</Button>
+      </div>}
+      {playerScreen.error && (tab !== "images" || narrow && mobile !== "materials") && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
 
       <div className="play-body">
         <div className="play-center">
@@ -558,25 +620,21 @@ export function PlaySession() {
             onEditEntity={requestEdit}
             onImagesChange={() => { void refreshImages(); }}
             mentions={prepared}
-            onMentionClick={(id) => { setTab("docs"); openDoc(id); }}
+            onMentionClick={openSheet}
+            hintHost={setVoicePanel}
           />
         </div>
 
         <aside className="play-side">
           {!playerView && (
             <GameLogPanel key={doc.id} messages={chat.messages} onJump={jumpToMessage} onToggleImportant={(id) => void chat.toggleImportant(id)}
-              events={liveEvents} onEvents={setLiveEvents} />
+              events={liveEvents} onEvents={setLiveEvents} addNote={chat.addNote} />
           )}
-          <div className="live-host" ref={setVoicePanel} />
 
           <div className="play-panel">
-            <div className="play-tabs2 play-session-tabs">
-              <button type="button" className={tab === "scenario" ? "active" : ""} onClick={() => setTab("scenario")}>Сценарий</button>
-              <button type="button" className={tab === "docs" ? "active" : ""} onClick={() => setTab("docs")}>Документы</button>
-              <button type="button" className={tab === "images" ? "active" : ""} onClick={() => { if (tab !== "images") openImages(); }}>Изображения</button>
-              {!playerView && <button type="button" className={tab === "combat" ? "active" : ""} onClick={() => setTab("combat")}>Бой</button>}
-              <button type="button" className={tab === "rules" ? "active" : ""} onClick={() => { setRulesOpened(true); setTab("rules"); }}>Правила</button>
-            </div>
+            {playerView && tab !== "combat"
+              ? <Tabs label="Материалы" options={{ ...sharedTabs, rules: "Правила" }} value={tab} onChange={(v) => chooseTab(v)} />
+              : <Tabs label="Материалы" options={{ ...sharedTabs, combat: "Бой", rules: "Правила" }} value={tab} onChange={chooseTab} />}
             {/* Сценарий, документы, бой и правила сохраняют состояние; галерея загружается при открытии. */}
             <div
               className="play-content play-scenario"
@@ -592,15 +650,21 @@ export function PlaySession() {
                   if (playerView && gm) return null;
                   return (
                     <div key={i} className={`play-section${gm ? " gm" : ""}`}>
-                      {sec.heading && (
+                      {sec.heading && !playerView && (
                         <div className="play-section-bar">
-                          <button type="button" className="play-eye" onClick={() => toggleSectionVis(sec.heading!)} title={gm ? "Виден игрокам (снять пометку)" : "Пометить «только мастер»"}>
+                          <button type="button" className="ui-button ui-icon play-eye" onClick={() => toggleSectionVis(sec.heading!)} title={gm ? "Виден игрокам (снять пометку)" : "Пометить «только мастер»"}>
                             {gm ? <EyeOff size={14} /> : <Eye size={14} />}
                           </button>
                           {gm && <span className="play-section-lock">только мастер</span>}
                         </div>
                       )}
                       <div className="md" dangerouslySetInnerHTML={{ __html: contentToHtml(sec.doc) }} />
+                      {i === sections.length - 1 && sceneCards.length > 0 && <div className="play-scene-cards ui-line">
+                        {sceneCards.map((card) => <a key={card.id} href={documentHref(card.campaignId, card.id)}
+                          className="play-link" data-doc-id={card.id} title={card.title} aria-label={"Карточка · " + card.title}>
+                          <i className={"ui-dot actor-" + card.type} /><span>{card.title}</span>
+                        </a>)}
+                      </div>}
                     </div>
                   );
                 })
@@ -609,20 +673,21 @@ export function PlaySession() {
 
             <div className="play-viewer" style={{ display: tab === "docs" ? undefined : "none" }}>
               <div className="play-viewer-nav">
-                <button type="button" title="Назад" aria-label="Назад" disabled={view.idx <= 0} onClick={() => setView((v) => ({ ...v, idx: v.idx - 1 }))}><ArrowLeft size={15} /></button>
-                <button type="button" title="Вперёд" aria-label="Вперёд" disabled={view.idx >= view.stack.length - 1} onClick={() => setView((v) => ({ ...v, idx: v.idx + 1 }))}><ArrowRight size={15} /></button>
+                {!playerView && viewerId && <IconButton label="Все карточки" aria-pressed={showCards} onClick={() => setShowCards(!showCards)}><LayoutList size={16} /></IconButton>}
+                <button type="button" className="ui-button ui-icon" title="Назад" aria-label="Назад" disabled={view.idx <= 0} onClick={() => setView((v) => ({ ...v, idx: v.idx - 1 }))}><ArrowLeft size={15} /></button>
+                <button type="button" className="ui-button ui-icon" title="Вперёд" aria-label="Вперёд" disabled={view.idx >= view.stack.length - 1} onClick={() => setView((v) => ({ ...v, idx: v.idx + 1 }))}><ArrowRight size={15} /></button>
                 {viewerDoc && <div className="play-viewer-identity">
                   {viewerDoc.avatar
                     ? <ImagePreview key={`${viewerDoc.id}:${viewerDoc.avatar.id}`} images={[viewerDoc.avatar]} thumbnailSize={128} className="play-viewer-avatar" label={`Открыть аватар ${viewerDoc.title}`} />
-                    : <span className="play-viewer-avatar play-viewer-avatar-placeholder"><TypeBadge type={viewerDoc.type} size={24} /></span>}
+                    : <span className="play-viewer-avatar play-viewer-avatar-placeholder"><span className="ui-dot" style={{ color: typeColor(viewerDoc.type) }} /></span>}
                   <span className="play-viewer-title" title={viewerDoc.title}>{viewerDoc.title}</span>
                 </div>}
                 {viewerProposed && <span className="play-viewer-title">{viewerProposed.title} <span className="play-proposed-tag">предлагается создать</span></span>}
-                {viewerDoc && <button type="button" className="play-viewer-images" aria-label={`Изображения: ${viewerDoc.title}`} title="Открыть изображения сущности" onClick={() => openImages(viewerDoc.id)}><Image size={14} /></button>}
+                {viewerDoc && <button type="button" className="ui-button ui-icon play-viewer-images" aria-label={`Изображения: ${viewerDoc.title}`} title="Открыть изображения сущности" onClick={() => openImages(viewerDoc.id)}><Image size={14} /></button>}
                 {viewerDoc && (
                   <button
                     type="button"
-                    className={`play-pin-btn${pins.includes(viewerDoc.id) ? " active" : ""}`}
+                    className={`ui-button ui-icon play-pin-btn${pins.includes(viewerDoc.id) ? " active" : ""}`}
                     onClick={() => togglePin(viewerDoc.id)}
                     title={pins.includes(viewerDoc.id) ? "Открепить" : "Закрепить под рукой"}
                     aria-label={pins.includes(viewerDoc.id) ? "Открепить" : "Закрепить"}
@@ -631,12 +696,12 @@ export function PlaySession() {
                   </button>
                 )}
               </div>
-              {pinnedDocs.length > 0 && (
+              {!playerView && pinnedDocs.length > 0 && (
                 <div className="play-pins">
                   {pinnedDocs.map((d) => (
                     <span key={d.id} className={`play-pin${viewerId === d.id ? " active" : ""}`}>
                       <button type="button" className="play-pin-open" onClick={() => openDoc(d.id)} title={d.title}>
-                        <TypeBadge type={d.type} size={14} /> <span>{d.title}</span>
+                        <i className="ui-dot" style={{ color: typeColor(d.type) }} /> <span>{d.title}</span>
                       </button>
                       <button type="button" className="play-pin-x" onClick={() => togglePin(d.id)} aria-label="Открепить">×</button>
                     </span>
@@ -644,7 +709,9 @@ export function PlaySession() {
                 </div>
               )}
               <div className="play-viewer-body" ref={viewerBody} onClick={followMention}>
-                {viewerDoc ? (
+                {(!viewerId || showCards) && !playerView ? (
+                  <CardList documents={docs.filter((d) => d.id !== doc.id && !pins.includes(d.id))} open={openSheet} />
+                ) : viewerDoc ? (
                   <>
                     {!playerView && combat.combatants.some((c) => c.documentId === viewerDoc.id) &&
                       <button type="button" className="btn-ghost" onClick={() => setTab("combat")}>Вернуться в бой</button>}
@@ -654,7 +721,9 @@ export function PlaySession() {
                   </>
                 ) : viewerProposed ? (
                   <div className="play-proposed">
-                    <div className="play-proposed-head"><TypeTag type={viewerProposed.type} /></div>
+                    <small className="ui-line"><span className="ui-dot" style={{ color: typeColor(viewerProposed.type) }} />
+                      {getDocumentType(viewerProposed.type)?.label ?? viewerProposed.type}
+                    </small>
                     {viewerProposed.text ? <Markdown>{viewerProposed.text}</Markdown> : <p className="muted">Описание появится после создания.</p>}
                   </div>
                 ) : (
@@ -665,7 +734,7 @@ export function PlaySession() {
 
             {tab === "images" && <PlayImages campaignId={campaignId!} documents={docs} session={doc} initialDocumentId={imageTargetId} playerScreen={playerScreen} refreshKey={imagesRevision} onRefreshEntities={refreshImages} />}
 
-            <div className="play-combat-wrap" style={{ display: tab === "combat" ? undefined : "none" }}>
+            <div className="play-combat-wrap" style={{ display: tab === "combat" && !conflict ? undefined : "none" }}>
               {systemError || campaign === null ? <p role="alert">{systemError || "Не удалось загрузить кампанию. Обновите страницу."}</p>
                 : systemLoading || !campaign ? <p className="muted">Загрузка…</p>
                 : <CombatTracker
@@ -697,17 +766,24 @@ export function PlaySession() {
           </div>
         </aside>
       </div>
-      {conflict && !playerView && <div className="modal-backdrop">
-        <div role="alertdialog" aria-modal="true" aria-label="Бой изменился" className="modal">
-          <h3 className="modal-title">Бой изменился в другом окне</h3>
-          <p>Если оставить свои значения, они заменят весь бой из другого окна.</p>
-          <div className="modal-actions">
-            <button type="button" className="btn-ghost" autoFocus disabled={resolving} onClick={() => void resolveCombat(false)}>Взять свежие</button>
-            <button type="button" className="btn-ghost" disabled={resolving} onClick={() => void resolveCombat(true)}>Оставить мои</button>
-          </div>
-        </div>
-      </div>}
+      {conflict && !conflictHidden && !playerView && <Modal role="alertdialog" title="Бой изменился в другом окне"
+        onClose={() => { if (!resolving) setConflictHidden(true); }}
+        footer={<>
+          <Button autoFocus disabled={resolving} onClick={() => void resolveCombat(false)}>Взять свежие</Button>
+          <Button disabled={resolving} onClick={() => void resolveCombat(true)}>Оставить мои</Button>
+        </>}>
+        <p>Если оставить свои значения, они заменят весь бой из другого окна.</p>
+      </Modal>}
       {editDialog}
     </div>
   );
+}
+
+function CardList({ documents, open }: { documents: Document[]; open: (id: string) => void }) {
+  if (!documents.length) return <EmptyState>Других карточек в кампании пока нет.</EmptyState>;
+  return <div className="ui-panel play-card-list">{documents.map((d) => <button key={d.id} type="button" className="ui-row" onClick={() => open(d.id)}>
+    <span className="ui-dot" style={{ color: typeColor(d.type) }} />
+    <span>{d.title}</span>
+    <small>{getDocumentType(d.type)?.label ?? d.type}</small>
+  </button>)}</div>;
 }

@@ -22,7 +22,8 @@ export function SessionButtons({ tracks, links, sessionId, active, onPlay }: Ses
   const items = useMemo(() => assigned({ tracks, links, sessionId }), [tracks, links, sessionId]);
   if (!items.length) return null;
   return <div className="audio-session-buttons" role="group" aria-label="Звук встречи">
-    {items.map((track) => <button key={track.id} className="btn-ghost"
+    <strong>Звук встречи</strong>
+    {items.map((track) => <button key={track.id} className="ui-button ui-outline"
       aria-pressed={track.kind === "ambient" ? active.includes(track.id) : undefined}
       onClick={() => onPlay(track)}>
       <span className="muted">{kindNames[track.kind]}</span> {track.title}

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { GameSystemSchema, parseCombat, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
-import { addFromChat, saveCombatCards } from "./combat-cards.js";
+import { addFromChat, cardChanges, saveCombatCards } from "./combat-cards.js";
 
 vi.mock("../../api/client.js");
 
@@ -47,4 +47,23 @@ describe("Связанные участники", () => {
     expect((await saveCombatCards("другая", system, next.combatants, [card])).errors).toHaveLength(1);
     expect(api.updateDocument).not.toHaveBeenCalled();
   });
+});
+
+it("отличает пустой счётчик от сброса записанного значения и от потери последних хитов", () => {
+  const rules = { ...system, definition: GameSystemSchema.parse({ ...system.definition, tracks: [
+    ...system.definition.tracks,
+    { id: "success", name: "Успехи", kind: "boxes", direction: "up", max: 3 },
+    { id: "failure", name: "Провалы", kind: "boxes", direction: "up", max: 3 },
+  ] }) };
+  const guard = { ...card, fields: { sheet: { s: { life: 3, life_max: 10, failure: 2 } } } };
+  const { next } = addFromChat(parseCombat(null, rules), '{"combatants":[{"name":"Страж"}]}', [guard], rules);
+  const fighter = next.combatants[0];
+  fighter.tracks.life.value = 0;
+  fighter.tracks.failure.value = 0;
+  expect(cardChanges(guard, fighter, rules)).toEqual([
+    { key: "life", label: "Жизнь", before: 3, after: 0 },
+    { key: "failure", label: "Провалы", before: 2, after: 0 },
+  ]);
+  fighter.tracks.success.value = 1;
+  expect(cardChanges(guard, fighter, rules)).toContainEqual({ key: "success", label: "Успехи", before: undefined, after: 1 });
 });

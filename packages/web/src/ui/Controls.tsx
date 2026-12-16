@@ -101,3 +101,17 @@ export function Disclosure({ title, children, defaultOpen = false }: {
     <div hidden={!open} id={id} className="ui-disclosure">{open && children}</div>
   </div>;
 }
+
+export function Wave() {
+  return <span aria-hidden="true" className="ui-wave">
+    {[6, 14, 9, 18, 12, 6, 12].map((height, i) => <i key={i} style={{ height }} />)}
+  </span>;
+}
+
+export function Slider({ label, value, max = 1, step = 0.01, onChange }: {
+  label: string; value: number; max?: number; step?: number | "any"; onChange: (value: number) => void;
+}) {
+  return <input type="range" className="ui-slider" aria-label={label} disabled={!max} min={0} max={max}
+    value={Math.min(max, value)} step={step} onChange={(e) => onChange(e.target.valueAsNumber)}
+    style={{ "--filled": (max ? Math.min(value / max, 1) * 100 : 0) + "%" } as React.CSSProperties} />;
+}
