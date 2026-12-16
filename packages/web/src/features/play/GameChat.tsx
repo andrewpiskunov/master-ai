@@ -5,6 +5,7 @@ import { ImageAttachments } from "../images/ImageAttachments.js";
 import { AssistantMessageMedia } from "../assistant/AssistantMessageMedia.js";
 import { useImageDraft, imageError } from "../images/useImageDraft.js";
 import { api } from "../../api/client.js";
+import { waitForFields } from "../documents/field-saves.js";
 import { Markdown } from "../../ui/Markdown.js";
 import { MentionTextarea } from "../../ui/MentionTextarea.js";
 import { useToast } from "../../ui/toast.js";
@@ -105,6 +106,8 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
     setMessages((prev) => [...prev, { role: "user", content: t, meta }, { role: "assistant", content: "" }]);
     setBusy(true);
     try {
+      await waitForFields(docId);
+      if (!scope.alive || scopeRef.current !== scope) return false;
       await api.startAssistant(docId, t, undefined, { mode: "game", meta, ...(images?.length ? { images } : {}) });
       if (!scope.alive || scopeRef.current !== scope) return false;
       void pollJob(true);

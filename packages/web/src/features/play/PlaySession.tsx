@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
-import { gameLogText, getDocumentType, type Campaign, type Document } from "@master-ai/shared";
+import { combatRosterPrompt, gameLogText, getDocumentType, parseCombat, type Campaign, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
@@ -11,7 +11,11 @@ import { contentToHtml } from "../documents/editor/contentToHtml.js";
 import { pmText } from "../../lib/prosemirror-text.js";
 import { markdownToDoc } from "../documents/editor/DocumentEditor.js";
 import { blockKey, parseAssistant, type NewEntity } from "../assistant/assistant-blocks.js";
-import { CombatTracker, type CombatState } from "./CombatTracker.js";
+import { CombatTracker } from "./CombatTracker.js";
+import { addFromChat } from "./combat-cards.js";
+import { SheetSummary } from "../documents/CharacterSheet.js";
+import { loadAfterSave, saveFields } from "../documents/field-saves.js";
+import { useDefinition } from "../systems/useDefinition.js";
 import { TypeTag, TypeBadge } from "../campaigns/shared.js";
 import { prepareMentions, matchMentions, type MentionItem } from "../../lib/mentions.js";
 import { documentHref, documentIdFromHref, isPlainLinkClick } from "../../lib/document-links.js";
@@ -76,29 +80,6 @@ function splitSections(content: unknown): { heading: string | null; doc: unknown
   return groups.map((g) => ({ heading: g.heading, doc: { type: "doc", content: g.nodes } }));
 }
 
-// Разбор JSON со списком участников боя из ответа ИИ (терпим к обрамлению).
-function parseCombatants(text: string): { name: string; init: number; hp: number }[] {
-  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const raw = (fence ? fence[1] : text).trim();
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end < 0) return [];
-  try {
-    const parsed = JSON.parse(raw.slice(start, end + 1)) as { combatants?: unknown[] };
-    const arr = Array.isArray(parsed.combatants) ? parsed.combatants : [];
-    return arr
-      .filter((x): x is { name: string } => !!x && typeof (x as { name?: unknown }).name === "string")
-      .map((x) => ({
-        name: String(x.name).trim(),
-        init: Number((x as { init?: unknown }).init) || 0,
-        hp: Number((x as { hp?: unknown }).hp) || 10,
-      }))
-      .filter((c) => c.name);
-  } catch {
-    return [];
-  }
-}
-
 // Режим прогона сессии за столом: игровой чат с ИИ-мастером, просмотрщик документов, лог и бой.
 export function PlaySession() {
   const { campaignId, documentId } = useParams<{ campaignId: string; documentId: string }>();
@@ -111,7 +92,10 @@ export function PlaySession() {
   docRef.current = doc;
   const [docs, setDocs] = useState<Document[]>([]);
   const [campaign, setCampaign] = useState<Campaign | null>();
+  const { system, error: systemError, loading: systemLoading } = useDefinition(campaign?.systemId);
+  const characters = docs.filter((d) => d.type === "pc" || d.type === "npc");
   const [tab, setTab] = useState<"scenario" | "docs" | "combat" | "images" | "rules">("scenario");
+  const [rulesOpened, setRulesOpened] = useState(false);
   const [imageTargetId, setImageTargetId] = useState<string | undefined>();
   const [imagesRevision, setImagesRevision] = useState(0);
   const imageRefreshVersion = useRef(0);
@@ -145,8 +129,9 @@ export function PlaySession() {
     setView({ stack: [], idx: -1 });
     setProposed({});
     setTab("scenario");
+    setRulesOpened(false);
     setImageTargetId(undefined);
-    api.getDocument(documentId).then((d) => {
+    loadAfterSave(documentId).then((d) => {
       if (current) setDoc(d);
     }).catch(() => { if (current) showToast("Не удалось загрузить сессию"); });
     return () => { current = false; };
@@ -164,16 +149,27 @@ export function PlaySession() {
   }, [campaignId]);
 
   // Единый писатель полей: мерджит с актуальным doc.fields и сохраняет целиком.
-  const patchFields = useCallback(async (partial: Record<string, unknown>): Promise<boolean> => {
+  const patchFields = useCallback(async (partial: Record<string, unknown>, contentJson?: unknown): Promise<boolean> => {
     const base = docRef.current;
-    if (!base || !documentId) return false;
+    if (!base || !documentId || base.id !== documentId) return false;
+    const fields = { ...base.fields, ...partial };
+    const patch = contentJson === undefined ? { fields } : { fields, contentJson };
+    const draft = { ...base, ...patch };
+    docRef.current = draft;
+    setDoc(draft);
     try {
-      const u = await api.updateDocument(documentId, { fields: { ...base.fields, ...partial } });
-      setDoc(u);
-      docRef.current = u;
+      const u = await saveFields(documentId, patch);
+      if (docRef.current === draft) {
+        setDoc(u);
+        docRef.current = u;
+      }
       return true;
     } catch {
-      showToast("Не удалось сохранить");
+      if (docRef.current === draft) {
+        docRef.current = base;
+        setDoc(base);
+      }
+      showToast("Не удалось сохранить сессию. Повторите изменение.");
       return false;
     }
   }, [documentId, showToast]);
@@ -283,9 +279,7 @@ export function PlaySession() {
     const prev = (prevFields.appliedDocBlocks as string[] | undefined) ?? [];
     const key = blockKey(text);
     const appliedDocBlocks = prev.includes(key) ? prev : [...prev, key];
-    api.updateDocument(documentId, { contentJson: markdownToDoc(text), fields: { ...prevFields, appliedDocBlocks } })
-      .then((updated) => { setDoc(updated); showToast("Документ обновлён"); })
-      .catch(() => showToast("Не удалось обновить документ"));
+    void patchFields({ appliedDocBlocks }, markdownToDoc(text)).then((ok) => { if (ok) showToast("Документ обновлён"); });
   }
 
   // Создаёт предложенную ИИ сущность прямо из игрового чата (например, персонажей
@@ -328,25 +322,18 @@ export function PlaySession() {
       let out = "";
       await streamComplete(
         {
-          system:
-            "Ты — ассистент мастера НРИ. Определи участников БОЯ (враги и союзники, вступающие в схватку) из контекста ниже. " +
-            "Верни ТОЛЬКО JSON {\"combatants\":[{\"name\":\"Имя\",\"init\":0,\"hp\":10}]}. init и hp можешь оценить по описанию (иначе 0 и 10). " +
-            "Только тех, кто реально дерётся; если участников нет — {\"combatants\":[]}.",
+          system: combatRosterPrompt(system),
           messages: [{ role: "user", content: `Текст сессии:\n${pmText(doc.contentJson).trim()}\n\nЛог за столом:\n${gameLogText(chat.messages) || "(пусто)"}\n\nЧат с ИИ-мастером:\n${chat2 || "(пусто)"}` }],
           campaignId,
         },
         (c) => { out += c; },
       );
-      const found = parseCombatants(out);
-      if (!found.length) { showToast("ИИ не нашёл участников боя"); return; }
-      const cur = (docRef.current?.fields?.combat as CombatState) ?? { round: 1, turn: 0, combatants: [] };
-      const existing = new Set(cur.combatants.map((c) => c.name.toLowerCase()));
-      const added = found
-        .filter((f) => !existing.has(f.name.toLowerCase()))
-        .map((f) => ({ id: crypto.randomUUID(), name: f.name, init: f.init, hp: f.hp, maxHp: f.hp, conditions: "" }));
-      const combatants = [...cur.combatants, ...added].sort((a, b) => b.init - a.init);
-      await patchFields({ combat: { ...cur, combatants } });
-      showToast(added.length ? `Добавлено участников: ${added.length}` : "Все участники уже в списке");
+      if (!imageScope.active || docRef.current?.id !== documentId) return;
+      const cur = parseCombat(docRef.current.fields.combat, system);
+      const { found, added, next } = addFromChat(cur, out, characters, system);
+      if (!found) { showToast("ИИ не нашёл участников боя"); return; }
+      if (!added) { showToast("Все участники уже в списке"); return; }
+      if (await patchFields({ combat: next })) showToast(`Добавлено участников: ${added}`);
     } catch {
       showToast("Не удалось собрать участников боя");
     } finally {
@@ -416,7 +403,7 @@ export function PlaySession() {
         <div className="play-head-right">
           <span className="play-badge">● PLAY MODE</span>
           <button type="button" className={`btn-ghost play-player-screen${playerScreen.image && !playerScreen.error ? " has-image" : ""}`} onClick={playerScreen.open} title="Открыть отдельное окно для экрана игроков"><Monitor size={15} /> Экран игроков</button>
-          <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => setPlayerView((v) => !v)} title="Показ игрокам: скрыть секции «только мастер»">
+          <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => { if (tab === "combat") setTab("scenario"); setPlayerView((v) => !v); }} title="Показ игрокам: скрыть секции «только мастер»">
             {playerView ? <Eye size={15} /> : <EyeOff size={15} />} {playerView ? "Показ игрокам" : "Всё видно"}
           </button>
           <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy} title="Завершить сессию: ИИ подведёт итоги и создаст следующую">
@@ -464,8 +451,8 @@ export function PlaySession() {
               <button type="button" className={tab === "scenario" ? "active" : ""} onClick={() => setTab("scenario")}>Сценарий</button>
               <button type="button" className={tab === "docs" ? "active" : ""} onClick={() => setTab("docs")}>Документы</button>
               <button type="button" className={tab === "images" ? "active" : ""} onClick={() => { if (tab !== "images") openImages(); }}>Изображения</button>
-              <button type="button" className={tab === "combat" ? "active" : ""} onClick={() => setTab("combat")}>Бой</button>
-              <button type="button" className={tab === "rules" ? "active" : ""} onClick={() => setTab("rules")}>Правила</button>
+              {!playerView && <button type="button" className={tab === "combat" ? "active" : ""} onClick={() => setTab("combat")}>Бой</button>}
+              <button type="button" className={tab === "rules" ? "active" : ""} onClick={() => { setRulesOpened(true); setTab("rules"); }}>Правила</button>
             </div>
             {/* Сценарий, документы, бой и правила сохраняют состояние; галерея загружается при открытии. */}
             <div
@@ -535,7 +522,10 @@ export function PlaySession() {
               )}
               <div className="play-viewer-body" onClick={followMention}>
                 {viewerDoc ? (
-                  <div className="md" dangerouslySetInnerHTML={{ __html: viewerHtml }} />
+                  <>
+                    {!playerView && <SheetSummary doc={viewerDoc} system={system} />}
+                    <div className="md" dangerouslySetInnerHTML={{ __html: viewerHtml }} />
+                  </>
                 ) : viewerProposed ? (
                   <div className="play-proposed">
                     <div className="play-proposed-head"><TypeTag type={viewerProposed.type} /></div>
@@ -550,17 +540,23 @@ export function PlaySession() {
             {tab === "images" && <PlayImages campaignId={campaignId!} documents={docs} session={doc} initialDocumentId={imageTargetId} playerScreen={playerScreen} refreshKey={imagesRevision} onRefreshEntities={refreshImages} />}
 
             <div className="play-combat-wrap" style={{ display: tab === "combat" ? undefined : "none" }}>
-              <CombatTracker
-                combat={(doc.fields?.combat as CombatState) ?? null}
-                onChange={(c) => void patchFields({ combat: c })}
-                candidates={docs.filter((d) => d.type === "pc" || d.type === "npc").map((d) => ({ id: d.id, title: d.title, type: d.type }))}
-                onAiFill={aiFillCombat}
-                aiBusy={combatAiBusy}
-              />
+              {systemError || campaign === null ? <p role="alert">{systemError || "Не удалось загрузить кампанию. Обновите страницу."}</p>
+                : systemLoading || !campaign ? <p className="muted">Загрузка…</p>
+                : <CombatTracker
+                  key={doc.id}
+                  system={system}
+                  campaignId={campaignId}
+                  combat={doc.fields?.combat}
+                  onChange={(c) => void patchFields({ combat: c })}
+                  candidates={characters}
+                  onSaved={(saved) => setDocs((current) => current.map((d) => saved.find((s) => s.id === d.id) ?? d))}
+                  onAiFill={aiFillCombat}
+                  aiBusy={combatAiBusy}
+                />}
             </div>
 
             <div className="play-content" style={{ display: tab === "rules" ? undefined : "none" }}>
-              <RulesPanel campaign={campaign} />
+              {rulesOpened && <RulesPanel campaign={campaign} />}
             </div>
           </div>
         </aside>

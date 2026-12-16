@@ -4,7 +4,7 @@ import {
 } from "@master-ai/shared";
 import { Modal } from "../../ui/Modal.js";
 import { audioApi } from "../../api/audio.js";
-import { audioError } from "./track-info.js";
+import { audioError, kindNames } from "./track-info.js";
 
 const groups = [
   ["scenes", "Сцены", AUDIO_SCENES],
@@ -74,8 +74,8 @@ export function TrackEditor({ tracks, onSave, onClose }: {
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
       {track && <div className="audio-fields">
         <label>Название<input autoFocus required maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-        <label>Вид<select value={kind} onChange={(e) => setKind(e.target.value as AudioTrack["kind"])}>
-          <option value="music">Музыка</option><option value="ambient">Эмбиент</option><option value="effect">Эффект</option>
+        <label>Вид<select disabled={track.source === "youtube"} value={kind} onChange={(e) => setKind(e.target.value as AudioTrack["kind"])}>
+          {Object.entries(kindNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select></label>
         <label>Исполнитель<input maxLength={300} value={artist} onChange={(e) => setArtist(e.target.value)} /></label>
         <label>Альбом<input maxLength={300} value={album} onChange={(e) => setAlbum(e.target.value)} /></label>

@@ -1,5 +1,7 @@
 import { AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, type AudioTrack } from "@master-ai/shared";
 
+export const kindNames = { music: "Музыка", ambient: "Фон", effect: "Эффект" };
+
 export function matchesSearch(track: AudioTrack, text: string) {
   return [track.title, track.artist, track.album].some((s) => s?.toLowerCase().includes(text.trim().toLowerCase()));
 }

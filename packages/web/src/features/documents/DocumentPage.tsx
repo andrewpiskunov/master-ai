@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Trash2, Bookmark as BookmarkIcon, Printer, EyeOff, MessageCircle, Layers, Link2, Plus, Check, Loader, Image as ImageIcon } from "lucide-react";
-import { getDocumentType, getTemplate, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, type Document } from "@master-ai/shared";
+import { getDocumentType, getTemplate, statusLabel, DISPOSITIONS, getDisposition, hasDisposition, sheetPrompt, withSheet, type Document, type Sheet } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { DocumentEditor, markdownToDoc, type DocumentEditorHandle } from "./editor/DocumentEditor.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
@@ -19,6 +19,9 @@ import { ChangeTypeMenu, typeColor, typeColors, useCampaign } from "../campaigns
 import { isBookmarked, toggleBookmark } from "../../hooks/useBookmarks.js";
 import { pmText } from "../../lib/prosemirror-text.js";
 import { streamComplete } from "../../api/stream.js";
+import { useDefinition } from "../systems/useDefinition.js";
+import { CharacterSheet } from "./CharacterSheet.js";
+import { loadAfterSave, saveFields } from "./field-saves.js";
 
 // Извлекает блок полей раздела из markdown-шаблона (строки под «## Заголовок» до следующего «## »).
 function sectionFieldBlock(template: string, heading: string): string {
@@ -36,6 +39,7 @@ export function DocumentPage() {
   const goBack = useGoBack(`/campaigns/${campaignId ?? ""}`);
   const { showToast } = useToast();
   const campaignCtx = useCampaign();
+  const { system, error: systemError } = useDefinition(campaignCtx?.campaign?.systemId);
   const allDocuments = campaignCtx?.documents ?? [];
   const mentions = useMemo(
     () => allDocuments.filter((d) => d.id !== documentId).map((d) => ({ title: d.title, type: d.type, href: `/campaigns/${d.campaignId}/documents/${d.id}` })),
@@ -61,7 +65,18 @@ export function DocumentPage() {
   // Актуальные fields для обработчиков, которые могут сработать до ре-рендера
   // (например, два применения doc-блоков подряд) — иначе второй PATCH затрёт ключ первого.
   const fieldsRef = useRef<Record<string, unknown>>({});
-  useEffect(() => { fieldsRef.current = fields; }, [fields]);
+  const [sheetStatus, setSheetStatus] = useState("");
+  const pendingSheet = useRef<{ flush: (keepalive?: boolean) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const sheetRevision = useRef(0);
+  useEffect(() => {
+    const hide = () => pendingSheet.current?.flush(true);
+    window.addEventListener("pagehide", hide);
+    setSheetStatus("");
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      pendingSheet.current?.flush();
+    };
+  }, [documentId, system?.id]);
   // Снимок последнего сохранённого состояния — чтобы автосохранение не дёргало сервер зря.
   const savedRef = useRef<{ title: string; content: string } | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
@@ -110,13 +125,13 @@ export function DocumentPage() {
 
   useImageDeletion(() => { void refreshImageDocument(true); });
 
-  function mutationVersion() { return { image: imageRefreshVersion.current, visit: documentVisit.current }; }
+  function mutationVersion() { return { image: imageRefreshVersion.current, visit: documentVisit.current, fields: fieldsRef.current }; }
   // Full-document responses can arrive after an avatar change. Apply their
   // ordinary fields while retaining the newer avatar already shown in the UI.
   function applySavedDocument(updated: Document, started: ReturnType<typeof mutationVersion>): boolean {
     if (!pageActive.current || currentDocumentId.current !== updated.id || started.visit !== documentVisit.current) return false;
     const retainAvatar = started.image !== imageRefreshVersion.current;
-    const nextFields = { ...updated.fields };
+    const nextFields = { ...(!system || started.fields === fieldsRef.current ? updated.fields : fieldsRef.current) };
     if (retainAvatar) {
       delete nextFields.avatarImageId;
       if (typeof fieldsRef.current.avatarImageId === "string") nextFields.avatarImageId = fieldsRef.current.avatarImageId;
@@ -141,13 +156,14 @@ export function DocumentPage() {
     // при монтировании, поэтому редактор должен монтироваться уже с новым документом.
     setDoc(null);
     let active = true;
-    api.getDocument(documentId).then((d) => {
+    loadAfterSave(documentId).then((d) => {
       if (!active) return;
       setDoc(d);
       setTitle(d.title);
       setStatus(d.status ?? "");
       setContentJson(d.contentJson);
-      setFields(d.fields ?? {});
+      fieldsRef.current = d.fields ?? {};
+      setFields(fieldsRef.current);
       savedRef.current = { title: d.title, content: JSON.stringify(d.contentJson) };
     }).catch(() => { if (active) showToast("Не удалось загрузить документ"); });
     return () => { active = false; };
@@ -170,14 +186,47 @@ export function DocumentPage() {
   // Мгновенно сохраняет «тег» (статус, отношение, пометку) — как в Arks, без кнопки «Сохранить».
   async function patchDoc(p: { status?: string | null; fields?: Record<string, unknown> }) {
     if (!documentId) return;
+    const previous = fieldsRef.current;
+    if (p.fields && system) {
+      fieldsRef.current = p.fields;
+      setFields(p.fields);
+    }
     const started = mutationVersion();
     try {
-      const updated = await api.updateDocument(documentId, p);
+      const updated = await (system ? saveFields(documentId, p) : api.updateDocument(documentId, p));
       if (!applySavedDocument(updated, started)) return;
       campaignCtx?.reload();
     } catch {
+      if (p.fields === fieldsRef.current) {
+        fieldsRef.current = previous;
+        setFields(previous);
+      }
       showToast("Не удалось сохранить");
     }
+  }
+
+  function changeSheet(sheet: Sheet) {
+    if (!doc || !system) return;
+    const next = withSheet(fieldsRef.current, system.id, sheet);
+    fieldsRef.current = next;
+    setFields(next);
+    setSheetStatus("Сохранение…");
+    const visit = documentVisit.current;
+    const revision = ++sheetRevision.current;
+    if (pendingSheet.current) clearTimeout(pendingSheet.current.timer);
+    const flush = (keepalive = false) => {
+      if (!pendingSheet.current) return;
+      clearTimeout(pendingSheet.current.timer);
+      pendingSheet.current = null;
+      void saveFields(doc.id, { fields: fieldsRef.current }, keepalive).then(() => {
+        if (visit === documentVisit.current && revision === sheetRevision.current) setSheetStatus("Сохранено");
+        campaignCtx?.reload();
+      }).catch(() => {
+        if (visit === documentVisit.current && revision === sheetRevision.current) setSheetStatus("Не сохранено");
+        showToast("Не удалось сохранить лист. Проверьте соединение и повторите правку.");
+      });
+    };
+    pendingSheet.current = { flush, timer: setTimeout(flush, 700) };
   }
 
   // Теги документа хранятся в fields.tags.
@@ -209,7 +258,7 @@ export function DocumentPage() {
     setFields(nextFields);
     showToast("Текст применён");
     try {
-      const updated = await api.updateDocument(documentId, { contentJson: markdownToDoc(text), fields: nextFields });
+      const updated = await saveFields(documentId, { contentJson: markdownToDoc(text), fields: nextFields });
       if (!applySavedDocument(updated, started)) return;
       savedRef.current = { title: updated.title, content: JSON.stringify(updated.contentJson) };
       setSaveState("saved");
@@ -288,7 +337,7 @@ export function DocumentPage() {
     setFillingHeading(heading);
     let out = "";
     try {
-      const system = prev
+      const prompt = prev
         ? `Ты — соавтор мастера настольных ролевых игр. Составь краткий пересказ «Что было в прошлый раз» ` +
           `для начала сессии «${title}» по логу и заметкам ПРЕДЫДУЩЕЙ сессии «${prev.title}». ` +
           `3–5 предложений: ключевые события, решения игроков, незакрытые нити и клиффхэнгер. ` +
@@ -302,10 +351,10 @@ export function DocumentPage() {
           `Учитывай остальной текст документа, чтобы не противоречить ему.` +
           (brief ? `\n\nБриф кампании:\n${brief}` : "") +
           (block ? `\n\nСтруктура раздела (заполни по ней, сохраняя подписи полей):\n${block}` : "") +
-          `\n\nВесь текущий текст документа:\n${pmText(contentJson).trim() || "(пусто)"}`;
+          `\n\nВесь текущий текст документа:\n${pmText(contentJson).trim() || "(пусто)"}` + sheetPrompt({ type: doc.type, fields }, system);
       await streamComplete(
         {
-          system,
+          system: prompt,
           messages: [{ role: "user", content: `Заполни раздел «${heading}».` }],
           campaignId: doc.campaignId,
         },
@@ -485,6 +534,9 @@ export function DocumentPage() {
             </div>
           </header>
 
+          {systemError && (doc.type === "pc" || doc.type === "npc") && <p role="alert">{systemError}</p>}
+          {system && <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
+            system={system} onChange={changeSheet} status={sheetStatus} />}
           <DocumentEditor
             ref={editorRef}
             key={documentId}
@@ -542,6 +594,7 @@ export function DocumentPage() {
                 documents={allDocuments.map((d) => ({ title: d.title, type: d.type }))}
                 campaignBrief={campaignCtx?.campaign?.description ?? undefined}
                 getText={() => pmText(contentJson).trim()}
+                sheetContext={sheetPrompt({ type: doc.type, fields }, system)}
                 appliedBlocks={(fields.appliedDocBlocks as string[] | undefined) ?? []}
                 docUpdatedAt={(fields.contentUpdatedAt as string | undefined) ?? doc.updatedAt}
                 onApply={applyDocBlock}

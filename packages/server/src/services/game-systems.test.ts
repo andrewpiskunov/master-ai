@@ -170,6 +170,94 @@ describe("Комплект и поиск", () => {
   });
 });
 
+describe("Книги мастера", () => {
+  const url = "/api/systems/island";
+  const info = { title: "Звёзды", fileName: "тайна.md", format: "md" as const, pageCount: null };
+  const secret = { path: ["Море", "Маяк"], page: 195, text: "Светляки собираются на 1к6." };
+  const put = (path: string, payload: object) => app.inject({ method: "PUT", url: path, payload });
+
+  it("скрывает черновик, проверяет владельца, публикует только выбранное и сохраняет книгу при обновлении комплекта", async () => {
+    const draft = svc.addDraft("island", info, [secret, { path: ["Содержание"], page: 1, text: "Легенды" }]);
+    const path = url + "/books/" + draft.id;
+    expect((await app.inject(path)).json()).toEqual(draft);
+    expect(draft.toc.map((r) => r.suggestedExclude)).toEqual([false, true]);
+    const [keep, drop] = draft.toc;
+    expect((await app.inject(url + "/rules/" + keep.id)).json().text).toBe(secret.text);
+    expect(svc.get("island")!.toc).toHaveLength(3);
+    expect(svc.list()[0].ruleCount).toBe(3);
+    expect(svc.ruleCount("island")).toBe(3);
+    expect(svc.search("island", "светляк")).toEqual([]);
+    const context = () => buildSystemContext(svc, "island", [{ role: "user", content: "светляки" }]);
+    expect(context()).not.toContain("Светляки");
+    const save = { title: "Созвездия", excluded: [drop.id] };
+    expect((await put(path.replace("island", "other"), save)).statusCode).toBe(404);
+    expect((await put(path, { ...save, excluded: [keep.id, drop.id] })).statusCode).toBe(400);
+    expect((await put(path, { ...save, excluded: [drop.id, "чужой"] })).statusCode).toBe(400);
+    expect((await put(path, save)).json()).toMatchObject({ status: "ready", ruleCount: 1 });
+    expect(svc.list()[0].ruleCount).toBe(4);
+    expect(svc.rule("island", drop.id)).toBeUndefined();
+    expect(context()).toContain("Созвездия: Море → Маяк, стр. 195");
+    expect((await put(path, { title: "Ночь", excluded: [keep.id] })).statusCode).toBe(400);
+    expect((await put(path, { title: "Ночь" })).statusCode).toBe(200);
+    write("island", "# Река\nПереправа");
+    svc.syncBuiltin(dir);
+    expect(svc.get("island")!.toc).toHaveLength(2);
+    expect(svc.search("island", "1D6")).toEqual([{ ...secret, id: keep.id, systemId: "island", bookId: draft.id, bookTitle: "Ночь" }]);
+    expect(context()).toContain("Ночь: Море → Маяк, стр. 195");
+    const campaign = new CampaignService(database.db).create({ name: "Порт", systemId: "island" });
+    const data = new TransferService(database.db).export(campaign.id);
+    expect(JSON.stringify(data)).not.toMatch(/Светляки|Маяк|Ночь|тайна\.md/);
+    expect(JSON.stringify(data)).not.toContain(draft.id);
+    expect((await app.inject({ method: "DELETE", url: path })).statusCode).toBe(200);
+    expect(svc.rule("island", keep.id)).toBeUndefined();
+    expect(database.sqlite.prepare("SELECT rule_id FROM system_rules_fts").all()).toHaveLength(1);
+    expect(svc.get("island")!.books).toEqual([]);
+  });
+
+  it("не упирается в лимит параметров SQLite при большом числе исключений", async () => {
+    const draft = svc.addDraft("island", info, Array(1501).fill(secret));
+    const result = await put(url + "/books/" + draft.id, { title: "Маяки", excluded: draft.toc.slice(1).map((r) => r.id) });
+    expect(result.json()).toMatchObject({ ruleCount: 1, toc: [{ id: draft.toc[0].id }] });
+  });
+
+  it("ставит в начало выдачи характеристики существа с запрошенным именем", () => {
+    const draft = svc.addDraft("island", info, ["Мотылёк", "Шелест", "Зимник", "Облачник", "Крапинка", "Серпик"].map((name) =>
+      ({ path: ["Обитатели сада", name], page: 25, text: "Класс доспеха 12. Слышит шаги в траве. Действия. Зов." })));
+    svc.saveBook("island", draft.id, "Сад", []);
+    expect(svc.search("island", "класс доспеха Серпика")[0].path.at(-1)).toBe("Серпик");
+  });
+
+  it("запрещает правки комплекта, создаёт готовую систему и удаляет её с книгами только после отвязки", async () => {
+    const input = { name: "Край", edition: "1" };
+    const changes = { ...input, edition: "2", core: "Считаем фонари." };
+    expect((await put(url, changes)).statusCode).toBe(403);
+    expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(403);
+    const created = (await app.inject({ method: "POST", url: "/api/systems", payload: input })).json();
+    const path = "/api/systems/" + created.id;
+    expect(created.definition).toMatchObject({ tracks: [{ id: "hp" }], turnOrder: { kind: "initiative" } });
+    expect(svc.list()).toContainEqual(expect.objectContaining({ ...input, status: "ready", builtin: false }));
+    expect((await put(path, { ...changes, core: "я".repeat(6001) })).statusCode).toBe(400);
+    expect((await put(path, changes)).json().definition).toMatchObject({ core: changes.core, meta: { edition: "2" } });
+    const draft = svc.addDraft(created.id, info, [secret]);
+    svc.saveBook(created.id, draft.id, info.title, []);
+    svc.addDraft(created.id, info, [secret]);
+    const campaigns = new CampaignService(database.db);
+    const selected = ["Облака", "Порт"].map((name) => campaigns.create({ name, systemId: created.id }));
+    const remove = () => app.inject({ method: "DELETE", url: path });
+    const failure = await remove();
+    expect(failure.statusCode).toBe(409);
+    for (const c of selected) {
+      expect(failure.json().error).toContain(c.name);
+      campaigns.update(c.id, { systemId: null });
+    }
+    expect((await remove()).statusCode).toBe(200);
+    expect(svc.ready(created.id)).toBeUndefined();
+    for (const table of ["system_books", "system_rules", "system_rules_fts"]) {
+      expect(database.sqlite.prepare(`SELECT * FROM ${table} WHERE system_id = ?`).all(created.id)).toEqual([]);
+    }
+  });
+});
+
 describe("Выбор и перенос", () => {
   it("сохраняет подпись, разрешает снять выбор и отвергает черновики и неизвестные системы", async () => {
     database.sqlite.exec("INSERT INTO game_systems SELECT 'draft',NULL,'draft',definition,NULL,created_at,updated_at FROM game_systems");

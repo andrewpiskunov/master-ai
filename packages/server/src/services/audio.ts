@@ -1,19 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
   AudioTagsSchema, type AudioBatch, type AudioLink, type AudioPatch, type AudioTags, type AudioTrack,
 } from "@master-ai/shared";
 import { audioLinks, audioTracks } from "../db/schema.js";
 import { AudioError, saveAudio } from "./audio-files.js";
+import { audioKitDir, syncAudioKit } from "./audio-kit.js";
+import { youtubeMetadata } from "./audio-youtube.js";
 
 type TrackRow = typeof audioTracks.$inferSelect;
 
-// Имя файла на диске и внешний id наружу не отдаём: звук запрашивают по id трека.
-function toTrack({ fileName: _fileName, externalId: _externalId, ...row }: TrackRow): AudioTrack {
+function toTrack({ fileName: _fileName, kitRevision: _revision, hidden: _hidden, ...row }: TrackRow): AudioTrack {
   return { ...row, tags: AudioTagsSchema.parse(JSON.parse(row.tags)), tagsConfirmed: row.tagsConfirmed === 1 } as AudioTrack;
 }
 
@@ -23,23 +24,65 @@ function merge<T>(list: T[], add: T[] = [], remove: T[] = []) {
 
 // Фонотека мастера, общая для всех кампаний. dir — папка со звуковыми файлами.
 export class AudioService {
+  private kit = new Map<string, string>();
+
   constructor(private db: BetterSQLite3Database, readonly dir: string) {}
 
+  syncKit(dir = audioKitDir) {
+    this.kit = syncAudioKit(this.db, dir);
+  }
+
+  private visible(row: TrackRow) {
+    return !row.hidden && (row.source !== "bundle" || this.kit.has(row.id));
+  }
+
   list(): AudioTrack[] {
-    return this.db.select().from(audioTracks).orderBy(desc(audioTracks.createdAt)).all().map(toTrack);
+    return this.db.select().from(audioTracks).orderBy(desc(audioTracks.createdAt)).all()
+      .filter((row) => this.visible(row)).map(toTrack);
   }
 
   get(id: string): AudioTrack {
     const row = this.db.select().from(audioTracks).where(eq(audioTracks.id, id)).get();
-    if (!row) throw new AudioError(404, "Трек не найден. Обновите список.");
+    if (!row || !this.visible(row)) throw new AudioError(404, "Трек не найден. Обновите список.");
     return toTrack(row);
   }
 
-  upload(name: string, stream: Readable, signal: AbortSignal, energy?: number) {
+  filePath(track: AudioTrack) {
+    if (track.source === "file") return join(this.dir, track.id);
+    const path = this.kit.get(track.id);
+    if (path && lstatSync(path, { throwIfNoEntry: false })?.isFile()) return path;
+    throw new AudioError(404, "Звуковой файл недоступен. Выберите другой трек.");
+  }
+
+  hiddenCount() {
+    return this.db.select({ id: audioTracks.id }).from(audioTracks).where(eq(audioTracks.hidden, 1))
+      .all().filter(({ id }) => this.kit.has(id)).length;
+  }
+
+  restoreKit() {
+    this.db.update(audioTracks).set({ hidden: 0 }).where(inArray(audioTracks.id, [...this.kit.keys()])).run();
+    return this.list();
+  }
+
+  async addYouTube(externalId: string) {
+    const find = () => this.db.select().from(audioTracks).where(eq(audioTracks.externalId, externalId)).get();
+    const existing = find();
+    if (existing) return { track: toTrack(existing), created: false };
+    const meta = await youtubeMetadata(externalId);
+    const now = new Date().toISOString();
+    const row = this.db.insert(audioTracks).values({
+      id: randomUUID(), externalId, source: "youtube", title: meta?.title ?? `YouTube · ${externalId}`,
+      artist: meta?.author_name || null, createdAt: now, updatedAt: now,
+    }).onConflictDoNothing({ target: audioTracks.externalId }).returning().get();
+    return { track: toTrack(row ?? find()!), created: !!row, needsTitle: !!row && !meta };
+  }
+
+  upload(name: string, stream: Readable, signal: AbortSignal,
+    { kind = "music", energy, loudness }: { kind?: AudioTrack["kind"]; energy?: number; loudness?: number } = {}) {
     return saveAudio(this.dir, name, stream, signal, (file) => {
       const now = new Date().toISOString();
       return toTrack(this.db.insert(audioTracks).values({
-        ...file, source: "file", fileName: file.id, createdAt: now, updatedAt: now,
+        ...file, source: "file", kind, loudness, fileName: file.id, createdAt: now, updatedAt: now,
         tags: JSON.stringify({ energy }),
       }).returning().get());
     });
@@ -55,6 +98,9 @@ export class AudioService {
 
   patch(id: string, patch: AudioPatch) {
     const track = this.get(id);
+    if (track.source === "youtube" && patch.kind && patch.kind !== "music") {
+      throw new AudioError(400, "Для звуков выберите файл. Ссылка YouTube подходит только для музыки.");
+    }
     return this.update(track, patch, patch.tags ? true : patch.tagsConfirmed ?? track.tagsConfirmed);
   }
 
@@ -78,7 +124,7 @@ export class AudioService {
       for (const [id, tags] of suggestions) {
         // Пока модель отвечала, мастер мог подтвердить метки или удалить трек.
         const row = this.db.select().from(audioTracks).where(eq(audioTracks.id, id)).get();
-        if (!row || row.tagsConfirmed) continue;
+        if (!row || !this.visible(row) || row.tagsConfirmed) continue;
         const track = toTrack(row);
         updated.push(this.update(track, { tags: { ...tags, energy: track.tags.energy ?? tags.energy } }, false));
       }
@@ -89,6 +135,10 @@ export class AudioService {
   delete(id: string) {
     this.db.transaction(() => {
       const track = this.get(id);
+      if (track.source === "bundle") {
+        this.db.update(audioTracks).set({ hidden: 1 }).where(eq(audioTracks.id, id)).run();
+        return;
+      }
       this.db.delete(audioTracks).where(eq(audioTracks.id, id)).run();
       if (track.source === "file") rmSync(join(this.dir, track.id), { force: true });
     });

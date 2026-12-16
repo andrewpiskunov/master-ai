@@ -43,7 +43,7 @@ Full database backups and token statistics are also available. CLI token counts 
 
 ## Quick start
 
-Use **Node.js 22.9+ on the 22.x release line** and **pnpm 9.15.9**. [.nvmrc](.nvmrc) pins the tested version; with nvm, run `nvm install` and `nvm use` after cloning.
+Use **Node.js 22.13+ on the 22.x release line** and **pnpm 9.15.9**. [.nvmrc](.nvmrc) pins the tested version; with nvm, run `nvm install` and `nvm use` after cloning.
 
 ```bash
 git clone https://github.com/andrewpiskunov/master-ai.git

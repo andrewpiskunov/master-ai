@@ -40,11 +40,12 @@ function MdImage({ src, alt, title }: ComponentProps<"img">) {
 
 // Общий рендер Markdown-ответов ИИ, включая таблицы GitHub Flavored Markdown.
 // mentions — сущности кампании; их упоминания становятся кликабельными ссылками (по href).
-export function Markdown({ children, mentions }: { children: string; mentions?: MentionItem[] }) {
+export function Markdown({ children, mentions, textOnly }: { children: string; mentions?: MentionItem[]; textOnly?: boolean }) {
   const rehypePlugins = mentions && mentions.length ? [rehypeMentions(mentions)] : [];
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={{ a: MdLink, table: MdTable, img: MdImage }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins}
+        components={{ a: MdLink, table: MdTable, img: textOnly ? ({ alt }) => <>{alt}</> : MdImage }}>
         {children}
       </ReactMarkdown>
     </div>

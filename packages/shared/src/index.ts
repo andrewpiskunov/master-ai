@@ -13,6 +13,8 @@ export * from "./schemas/audio.js";
 export * from "./schemas/live.js";
 export * from "./lib/audio-pick.js";
 export * from "./lib/game.js";
+export * from "./lib/sheet.js";
+export * from "./lib/combat.js";
 export * from "./lib/entity-blocks.js";
 export * from "./lib/workshop.js";
 export * from "./lib/prosemirror-markdown.js";

@@ -1,4 +1,4 @@
-import { blob, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { blob, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const campaigns = sqliteTable("campaigns", {
   id: text("id").primaryKey(),
@@ -27,17 +27,29 @@ export const gameSystems = sqliteTable("game_systems", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const systemBooks = sqliteTable("system_books", {
+  id: text("id").primaryKey(),
+  systemId: text("system_id").notNull(),
+  title: text("title").notNull(),
+  fileName: text("file_name").notNull(),
+  format: text("format", { enum: ["pdf", "md", "txt"] }).notNull(),
+  pageCount: integer("page_count"),
+  status: text("status", { enum: ["draft", "ready"] }).notNull().default("draft"),
+  createdAt: text("created_at").notNull(),
+});
+
 // Разделы правил; path — JSON-массив заголовков. Индекс поиска — таблица system_rules_fts.
 export const systemRules = sqliteTable("system_rules", {
   id: text("id").primaryKey(),
   systemId: text("system_id").notNull(),
+  bookId: text("book_id"),
   position: integer("position").notNull(),
   path: text("path").notNull(),
   page: integer("page"),
   text: text("text").notNull(),
 });
 
-// Описания треков, общие для всех кампаний. Сам звук лежит файлами в data/audio.
+// Описания треков, общие для всех кампаний.
 export const audioTracks = sqliteTable("audio_tracks", {
   id: text("id").primaryKey(),
   source: text("source").notNull(),
@@ -45,9 +57,13 @@ export const audioTracks = sqliteTable("audio_tracks", {
   title: text("title").notNull(),
   artist: text("artist"),
   album: text("album"),
-  // Имя файла в data/audio или id видео у внешнего источника.
+  // Имя файла в data/audio или audio-kit либо id видео у внешнего источника.
   fileName: text("file_name"),
-  externalId: text("external_id"),
+  externalId: text("external_id").unique(),
+  sourceUrl: text("source_url"),
+  kitRevision: text("kit_revision"),
+  hidden: integer("hidden").notNull().default(0),
+  loudness: real("loudness"),
   mimeType: text("mime_type"),
   size: integer("size"),
   durationMs: integer("duration_ms"),
