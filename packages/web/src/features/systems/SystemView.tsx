@@ -5,7 +5,7 @@ import { systemsApi } from "../../api/systems.js";
 import { Markdown } from "../../ui/Markdown.js";
 import { RuleList, RuleTree } from "./RuleTree.js";
 import { BookManager } from "./BookManager.js";
-import { SystemEditor } from "./SystemEditor.js";
+import { SystemActions } from "./SystemEditor.js";
 
 function RuleSearch({ id, query }: { id: string; query: string }) {
   const [hits, setHits] = useState<RuleHit[] | null>();
@@ -41,6 +41,10 @@ function Description({ system }: { system: GameSystem }) {
           ))}</ul>
         </details>
       ))}
+      {system.lexicon.length > 0 && <details>
+        <summary>Словарик поиска · {system.lexicon.length}</summary>
+        <ul>{system.lexicon.map(({ term, words }, i) => <li key={i}><strong>{term}</strong> — {words.join(", ")}</li>)}</ul>
+      </details>}
       {system.tracks.length > 0 && <h3>Шкалы</h3>}
       {system.tracks.map((t) => (
         <p key={t.id}><strong>{t.name}</strong> · {t.kind === "number" ? "число" : t.kind === "boxes" ? "клетки" : "часы"} · {t.direction === "down" ? "до нуля" : t.max ? `до ${t.max}` : "до максимума"}<br />{t.atLimit}</p>
@@ -49,7 +53,8 @@ function Description({ system }: { system: GameSystem }) {
   );
 }
 
-export function SystemView({ id, play = false, revision, onChange }: {
+export function SystemView({ id, play = false, revision, onChange, onEdit, onCopy }: {
+  onEdit?: (details: GameSystemDetails) => void; onCopy?: (id: string) => void;
   id: string; play?: boolean; revision?: number; onChange?: (id: string) => void;
 }) {
   const [details, setDetails] = useState<GameSystemDetails | null>();
@@ -68,7 +73,7 @@ export function SystemView({ id, play = false, revision, onChange }: {
   return (
     <section className="system-view">
       <h2>{name} {edition && <small className="muted">{edition}</small>}</h2>
-      {onChange && !details.builtin && <SystemEditor system={details} onChange={onChange} />}
+      {onChange && <SystemActions system={details} onChange={onChange} onEdit={() => onEdit?.(details)} onCopy={onCopy} />}
       {onChange && <BookManager id={id} books={details.books} refresh={() => onChange(id)} />}
       {!play && <Description system={definition} />}
       {!toc.length ? <p className="muted">У этой системы нет разделов правил. Добавьте книгу

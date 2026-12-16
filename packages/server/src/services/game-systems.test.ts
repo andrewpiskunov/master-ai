@@ -258,6 +258,101 @@ describe("Книги мастера", () => {
   });
 });
 
+describe("Описание мастера", () => {
+  const info = { title: "Тайный том", fileName: "секрет.md", format: "md" as const, pageCount: null };
+  const secret = { path: ["Скрытый путь"], page: 17, text: "Синяя птица." };
+
+  it("дополняет вопрос только по всем основам фразы и сохраняет прямой запрос", () => {
+    const { id, definition } = svc.create({ name: "Путь", edition: "" });
+    const sections = Array.from({ length: 10 }, (_, i) =>
+      ({ ...secret, path: ["Совет " + i], text: "Руку крепко держу, держу чужую руку." }));
+    const book = svc.addDraft(id, info, [...sections, { ...secret, path: ["Захват", "Примеры"], text: "Захват захват" },
+      ...["Захват", "Помощь"].map((title) => ({ ...secret, path: [title] }))]);
+    svc.saveBook(id, book.id, info.title, []);
+    const legacy = { ...definition, lexicon: undefined };
+    database.sqlite.prepare("update game_systems set definition = ? where id = ?").run(JSON.stringify(legacy), id);
+    expect(svc.get(id)?.definition.lexicon).toEqual([]);
+    expect(svc.search(id, "помочь")).toEqual([]);
+    svc.update(id, { ...definition, lexicon: [
+      { term: "Захват", words: ["держу за руку", "если"] }, { term: "Помощь", words: ["помочь"] },
+    ] });
+    expect(svc.search(id, "руки крепко держу", 1)[0].path).toEqual(["Захват"]);
+    expect(svc.search(id, "только руку").some((r) => r.path[0] === "Захват")).toBe(false);
+    expect(svc.search(id, "помочь", 1)[0].path).toEqual(["Помощь"]);
+    expect(svc.search(id, "помочь при захвате", 1)[0].path).toEqual(["Захват"]);
+  });
+
+  it("находит бытовые названия и варианты перевода в словарике D&D", () => {
+    svc.syncBuiltin(fileURLToPath(new URL("../../systems", import.meta.url)));
+    const cases = [["Врасплох", "Внезапно напали"], ["Толкание существа", "Подставил подножку"],
+      ["Захват", "Вцепился в плащ"], ["Падение", "Рухнул с крыши"], ["Скрытность", "Хочу спрятаться"]];
+    const book = svc.addDraft("dnd5e", info, cases.map(([title]) => ({ ...secret, path: [title] })));
+    svc.saveBook("dnd5e", book.id, info.title, []);
+    for (const [title, query] of cases) expect(svc.search("dnd5e", query)[0]?.path).toEqual([title]);
+    expect(svc.search("dnd5e", "урон за ход и бросок")).toEqual([]);
+  });
+
+  it("сохраняет полное описание и объясняет, где исправить ошибку", async () => {
+    const { id } = svc.create({ name: "Путь", edition: "" });
+    const definition = { ...svc.ready("island")!, lexicon: [{ term: "Полёт", words: ["взлетел"] }] };
+    const put = (payload: object) => app.inject({ method: "PUT", url: "/api/systems/" + id, payload });
+    expect((await put(definition)).json().definition).toEqual(definition);
+    const invalid = await put({ ...definition, checks: [{ ...definition.checks[0], dice: "1" }] });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().error).toMatch(/Проверки → 1 → Кубы.*2d6/);
+    expect(svc.ready(id)).toEqual(definition);
+    expect((await app.inject({ method: "PUT", url: "/api/systems/island", payload: definition })).statusCode).toBe(403);
+  });
+
+  it("отделяет копию с готовыми книгами, индексом и авторством от оригинала и его кампаний", async () => {
+    svc.syncBuiltin(fileURLToPath(new URL("../../systems", import.meta.url)));
+    const original = svc.ready("dnd5e")!;
+    const book = svc.addDraft("dnd5e", info, [secret]);
+    svc.saveBook("dnd5e", book.id, info.title, []);
+    svc.addDraft("dnd5e", info, [secret]);
+    const campaigns = new CampaignService(database.db);
+    const campaign = campaigns.create({ name: "Восток", systemId: "dnd5e" });
+    const res = await app.inject({ method: "POST", url: "/api/systems/dnd5e/copy" });
+    expect(res.statusCode).toBe(201);
+    const copy = res.json();
+    expect(copy.builtin).toBe(false);
+    expect(copy.definition).toEqual({ ...original, meta: { ...original.meta, name: original.meta.name + " — копия" } });
+    expect(copy.books).toHaveLength(1);
+    expect(copy.books[0].id).not.toBe(book.id);
+    expect(svc.search(copy.id, "птица")).toMatchObject([{ ...secret, bookId: copy.books[0].id }]);
+    svc.deleteBook(copy.id, copy.books[0].id);
+    expect(svc.search("dnd5e", "птица")).toHaveLength(1);
+    expect(campaigns.get(campaign.id)?.systemId).toBe("dnd5e");
+    expect(svc.search(svc.copy("island").id, "захват")).toHaveLength(2);
+  });
+
+  it("переносит описание без книг, повторно использует местную систему и читает старый и повреждённый экспорт", () => {
+    const { id, definition } = svc.create({ name: "Путь", edition: "2" });
+    const book = svc.addDraft(id, info, [secret]);
+    svc.saveBook(id, book.id, info.title, []);
+    const campaign = new CampaignService(database.db).create({ name: "Восток", systemId: id });
+    const data = new TransferService(database.db).export(campaign.id)!;
+    expect(data.systemDefinition).toEqual(definition);
+    expect(JSON.stringify(data)).not.toMatch(/Тайный том|секрет|Скрытый путь|Синяя птица/);
+    expect(JSON.stringify(data)).not.toContain(book.id);
+    const other = createDb(":memory:");
+    try {
+      const transfer = new TransferService(other.db);
+      const systems = new GameSystemService(other.db);
+      for (const systemDefinition of [undefined, { ...definition, tracks: [false] }]) {
+        expect(transfer.import({ ...data, systemDefinition })).toMatchObject({ systemId: null, system: "Путь" });
+      }
+      expect(transfer.import(data).systemId).toBe(id);
+      expect(systems.get(id)).toMatchObject({ definition, books: [], toc: [] });
+      systems.update(id, { ...definition, core: "Местная версия" });
+      expect(transfer.import(data).systemId).toBe(id);
+      expect(transfer.import({ ...data, systemDefinition: undefined }).systemId).toBe(id);
+      expect(systems.ready(id)?.core).toBe("Местная версия");
+      expect(systems.list()).toHaveLength(1);
+    } finally { other.sqlite.close(); }
+  });
+});
+
 describe("Выбор и перенос", () => {
   it("сохраняет подпись, разрешает снять выбор и отвергает черновики и неизвестные системы", async () => {
     database.sqlite.exec("INSERT INTO game_systems SELECT 'draft',NULL,'draft',definition,NULL,created_at,updated_at FROM game_systems");

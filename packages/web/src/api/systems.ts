@@ -1,7 +1,7 @@
 import type {
-  BookDetails, GameSystem, GameSystemDetails, GameSystemSummary, RuleHit, SystemRule,
+  BookDetails, GameSystem, GameSystemDetails, GameSystemSummary, RuleHit, SystemDraft, SystemRule,
 } from "@master-ai/shared";
-import { request } from "./client.js";
+import { ApiError, request } from "./client.js";
 
 const path = (id: string) => `/api/systems/${encodeURIComponent(id)}`;
 const bookPath = (id: string, bookId: string) => `${path(id)}/books/${encodeURIComponent(bookId)}`;
@@ -12,8 +12,20 @@ export const systemsApi = {
   definition: (id: string) => request<GameSystem>(`${path(id)}/definition`),
   create: (name: string, edition: string) =>
     request<GameSystemDetails>("/api/systems", { method: "POST", body: JSON.stringify({ name, edition }) }),
-  update: (id: string, name: string, edition: string, core: string) =>
-    request<GameSystemDetails>(path(id), { method: "PUT", body: JSON.stringify({ name, edition, core }) }),
+  update: (id: string, definition: GameSystem) =>
+    request<GameSystemDetails>(path(id), { method: "PUT", body: JSON.stringify(definition) }),
+  copy: (id: string) => request<GameSystemDetails>(path(id) + "/copy", { method: "POST" }),
+  async draft(id: string, campaignId: string | undefined, signal: AbortSignal, onSelected: () => void): Promise<SystemDraft> {
+    const response = await fetch(path(id) + "/draft", {
+      method: "POST", signal, body: JSON.stringify({ campaignId }),
+      headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+    });
+    if (!response.ok) throw new ApiError(response.status, (await response.json()).error);
+    onSelected();
+    const result = JSON.parse((await response.text()).trim().split("\n").at(-1)!);
+    if (result.error) throw new ApiError(502, result.error);
+    return result;
+  },
   delete: (id: string) => request<{ deleted: boolean }>(path(id), { method: "DELETE" }),
   upload: (id: string, file: File, signal: AbortSignal) =>
     request<BookDetails>(`${path(id)}/books?name=${encodeURIComponent(file.name)}`, {

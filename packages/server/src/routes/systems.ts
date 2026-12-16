@@ -1,8 +1,9 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { MAX_SYSTEM_CORE } from "@master-ai/shared";
+import { GameSystemSchema, MAX_SYSTEM_CORE, systemIssue } from "@master-ai/shared";
 import { SystemError } from "../services/game-systems.js";
+import { selectDraftSections } from "../services/system-draft.js";
 import { parseUpload } from "../services/book-upload.js";
 import type { RouteDependencies } from "./dependencies.js";
 
@@ -15,7 +16,12 @@ const bookParams = params.extend({ bookId: id });
 const upload = z.object({ name: z.string().trim().min(1).max(500).regex(/^[^\0\r\n]+$/) }).strict();
 const save = z.object({ title: z.string().trim().min(1).max(300), excluded: z.array(id).default([]) }).strict();
 
-export function registerSystemRoutes(app: FastifyInstance, { systemsSvc }: Pick<RouteDependencies, "systemsSvc">): void {
+const draftRequest = z.object({ campaignId: id.optional() }).strict();
+
+type Dependencies = Pick<RouteDependencies, "systemsSvc" | "campaignsSvc" | "llmFor" | "trackUsage">;
+
+export function registerSystemRoutes(app: FastifyInstance, deps: Dependencies): void {
+  const { systemsSvc } = deps;
   app.get("/api/systems", () => systemsSvc.list());
 
   app.register(async (api) => {
@@ -31,7 +37,35 @@ export function registerSystemRoutes(app: FastifyInstance, { systemsSvc }: Pick<
     });
 
     api.post("/api/systems", (req, reply) => reply.code(201).send(systemsSvc.create(meta.parse(req.body))));
-    api.put("/api/systems/:id", (req) => systemsSvc.update(params.parse(req.params).id, edit.parse(req.body)));
+    api.put("/api/systems/:id", { bodyLimit: 32 * 1024 * 1024 }, (req) => {
+      const { id } = params.parse(req.params);
+      const legacy = edit.safeParse(req.body);
+      if (legacy.success) return systemsSvc.update(id, legacy.data);
+      const result = GameSystemSchema.safeParse(req.body);
+      if (!result.success) throw new SystemError(400, result.error.issues.slice(0, 3).map(systemIssue).join(" "));
+      return systemsSvc.update(id, result.data);
+    });
+    api.post("/api/systems/:id/copy", (req, reply) => {
+      z.object({}).strict().optional().parse(req.body);
+      return reply.code(201).send(systemsSvc.copy(params.parse(req.params).id));
+    });
+    api.post("/api/systems/:id/draft", async (req, reply) => {
+      const { id } = params.parse(req.params);
+      const { campaignId } = draftRequest.parse(req.body);
+      const abort = new AbortController();
+      reply.raw.once("close", () => abort.abort());
+      const finish = await selectDraftSections(deps, id, campaignId, abort.signal);
+      if (req.headers.accept !== "application/x-ndjson") return finish();
+      // Редактору сообщаем о переходе ко второму шагу сразу после выбора разделов.
+      return reply.type("application/x-ndjson").send(Readable.from((async function* () {
+        yield '{"step":2}\n';
+        try {
+          yield JSON.stringify(await finish()) + "\n";
+        } catch (e) {
+          yield JSON.stringify({ error: e instanceof SystemError ? e.message : "Не удалось составить описание. Повторите запрос." }) + "\n";
+        }
+      })()));
+    });
     api.delete("/api/systems/:id", (req) => {
       systemsSvc.delete(params.parse(req.params).id);
       return { deleted: true };

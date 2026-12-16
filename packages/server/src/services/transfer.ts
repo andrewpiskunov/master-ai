@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
-import { ImageAttachmentSchema, ImageUploadSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES, type Campaign } from "@master-ai/shared";
-import { campaigns, conversations, documentImages, documents, images, links, llmUsage, messages, proposals } from "../db/schema.js";
+import { GameSystemSchema, ImageAttachmentSchema, ImageUploadSchema, WorkshopImageAttachmentResultSchema, MAX_MESSAGE_IMAGES, type Campaign } from "@master-ai/shared";
+import { gameSystems, campaigns, conversations, documentImages, documents, images, links, llmUsage, messages, proposals } from "../db/schema.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { validateImage } from "./media.js";
 import { CampaignService } from "./campaigns.js";
@@ -23,6 +23,7 @@ const TransferSchema = z.object({
   format: z.literal(TRANSFER_FORMAT),
   version: z.literal(TRANSFER_VERSION),
   exportedAt: z.string().optional(),
+  systemDefinition: GameSystemSchema.optional().catch(undefined),
   campaign: z.object({
     name: z.string().min(1),
     system: z.string().nullable().optional(),
@@ -76,6 +77,8 @@ export class TransferService {
     const { apiKey: _secret, ...llmSettings } = JSON.parse(campaign.llmSettings) as Record<string, unknown>;
     return {
       format: TRANSFER_FORMAT,
+      ...(z.string().uuid().safeParse(campaign.systemId).success && campaign.systemId
+        ? { systemDefinition: new GameSystemService(this.db).ready(campaign.systemId) } : {}),
       version: TRANSFER_VERSION,
       exportedAt: new Date().toISOString(),
       campaign: {
@@ -137,6 +140,14 @@ export class TransferService {
     };
 
     this.db.transaction((tx) => {
+      const id = data.campaign.systemId;
+      // Свою систему переносим под прежним UUID — к нему привязаны значения на листах.
+      if (!campaignRow.systemId && id && z.string().uuid().safeParse(id).success && data.systemDefinition) {
+        const inserted = tx.insert(gameSystems).values({
+          id, definition: JSON.stringify(data.systemDefinition), createdAt: now, updatedAt: now,
+        }).onConflictDoNothing().run();
+        if (inserted.changes) campaignRow.systemId = id;
+      }
       tx.insert(campaigns).values(campaignRow).run();
       for (const { oldId: _oldId, ...image } of imageRows) tx.insert(images).values(image).run();
 
