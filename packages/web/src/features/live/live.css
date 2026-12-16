@@ -28,7 +28,8 @@
 }
 .live-indicator > svg { color: var(--danger); }
 .live-count { font-weight: 700; color: var(--accent-hover); }
-.live-state { flex: 1 1 270px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.live-state { flex: 1 1 270px; overflow-wrap: anywhere; }
+.live-fault { color: var(--danger); }
 .live-meter { white-space: nowrap; }
 .live-strip meter, .live-panel meter { width: 52px; vertical-align: middle; }
 .live-host { min-height: 0; flex: 1 1 0; display: flex; }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Mic, Pause, X } from "lucide-react";
-import type { Document } from "@master-ai/shared";
+import { Mic, Pause, TriangleAlert, X } from "lucide-react";
+import { speechServer, type Document } from "@master-ai/shared";
 import { roles, sources, type Devices } from "./capture/microphones.js";
 import { useVoice, type UpdateEvents } from "./useVoice.js";
 import { Level, VoiceSetup } from "./VoiceSetup.js";
@@ -16,20 +16,30 @@ type Props = {
 
 const tabs = { hints: "Подсказки", lines: "Расшифровка", setup: "Настройки" };
 
-function LastAnswer({ at }: { at?: number }) {
+const devicesKey = "master-ai:voice-devices";
+function rememberedDevices(): Devices {
+  try {
+    const saved = JSON.parse(localStorage.getItem(devicesKey) ?? "null");
+    if (typeof saved?.gm === "string" && typeof saved.table === "string") return { gm: saved.gm, table: saved.table };
+  } catch { /* Хранилище браузера может быть недоступно. */ }
+  return { gm: "default", table: "" };
+}
+
+function LastAnswer({ at, delay }: { at?: number; delay?: number }) {
   const [, tick] = useState(0);
   useEffect(() => {
     if (!at) return;
     const timer = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [at]);
-  return at ? <>Последний ответ {Math.max(0, Math.floor((Date.now() - at) / 1000))} с назад</> : <>Анализ ждёт речь</>;
+  return at ? <>Последний ответ {Math.max(0, Math.floor((Date.now() - at) / 1000))} с назад
+    {delay != null && ` · ответ через ${delay} с после фразы`}</> : <>Анализ ждёт речь</>;
 }
 
 export function LiveMode({ sessionId, documents, playerView, header, panel, systemId, onEvents, addNote }: Props) {
   const voice = useVoice(sessionId, onEvents);
   const { phase, stop, settings } = voice;
-  const [devices, setDevices] = useState<Devices>({ gm: "default", table: "" });
+  const [devices, setDevices] = useState<Devices>(rememberedDevices);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<keyof typeof tabs>("setup");
   const button = useRef<HTMLButtonElement>(null);
@@ -42,6 +52,14 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   const preview = phase === "preview" || phase === "checking";
   const active = phase === "live" || phase === "starting";
   const paused = phase === "paused";
+  const fault = sources.some((source) => !!voice.inputs[source]?.message);
+  const recipient = voice.speech.view?.settings && speechServer(voice.speech.view.settings.baseUrl)?.host;
+
+  function choose(next: Devices) {
+    setDevices(next);
+    try { localStorage.setItem(devicesKey, JSON.stringify(next)); }
+    catch { /* Выбор останется до закрытия страницы. */ }
+  }
 
   function agree(value: boolean) {
     setConsent(value);
@@ -81,11 +99,13 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
     return () => window.removeEventListener("keydown", shortcut);
   }, [playerView, phase, voice.force]);
 
-  const indicator = (active || preview) && <div className="live-indicator">
-    <Mic size={16} /> {phase === "starting" || phase === "checking" ? "Включаем микрофоны…" : "Микрофоны включены"}
-    <button type="button" className="btn-ghost" onClick={() => stop(phase === "live" ? "paused" : "off")}>
+  const indicator = (active || preview || (playerView && voice.error && !paused)) && <div className="live-indicator">
+    {fault || voice.error ? <TriangleAlert size={18} role="img" aria-label="Сбой записи" /> : <Mic size={16} />}
+    {phase === "off" ? "Запись остановлена" : phase === "starting" || phase === "checking" ? "Включаем микрофоны…"
+      : fault ? "Проверьте микрофоны" : "Микрофоны включены"}
+    {phase !== "off" && <button type="button" className="btn-ghost" onClick={() => stop(phase === "live" ? "paused" : "off")}>
       <Pause size={13} /> {phase === "live" ? "Пауза" : "Отмена"}
-    </button>
+    </button>}
   </div>;
 
   const content = open && !playerView && <section className="live-panel" aria-label="Голосовой режим"
@@ -100,10 +120,14 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
       {voice.loadError && <div role="alert">Не удалось загрузить голосовой режим. <button type="button" onClick={voice.retry}>Повторить</button></div>}
       {voice.error && <div role="alert">{voice.error}</div>}
       {voice.analysis.error && <div role="alert">{voice.analysis.error}</div>}
-      {tab === "setup" && <VoiceSetup voice={voice} devices={devices} choose={setDevices} consent={consent} agree={agree}
+      {tab === "setup" && <VoiceSetup voice={voice} devices={devices} choose={choose} consent={consent} agree={agree}
         enable={() => { void voice.start(devices); setTab("hints"); }} />}
-      {tab === "hints" && <Hints hints={voice.hints} systemId={systemId} addNote={addNote} hide={voice.hide} />}
-      {tab === "lines" && <Transcript sessionId={sessionId} lines={voice.lines} setLines={voice.setLines} documents={documents} stop={stop} />}
+      {tab === "hints" && settings && <label>
+        <input type="checkbox" checked={settings.hints} disabled={voice.saving}
+          onChange={() => void voice.save({ ...settings, hints: !settings.hints })} /> Показывать подсказки
+      </label>}
+      {tab === "hints" && settings?.hints && <Hints hints={voice.hints} systemId={systemId} addNote={addNote} hide={voice.hide} />}
+      {tab === "lines" && <Transcript sessionId={sessionId} lines={voice.lines} setLines={voice.setLines} documents={documents} clear={voice.clear} />}
     </div>
   </section>;
 
@@ -120,11 +144,24 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
       }}>
         <Mic size={15} /> Голос{(active || paused) && voice.hints.length > 0 && <span className="live-count">{voice.hints.length}</span>}
       </button>
-      {paused && <button type="button" onClick={() => void voice.start(devices)}>Продолжить</button>}
+      {paused && <button type="button" disabled={!voice.ready} onClick={() => void voice.start(devices)}>Продолжить</button>}
+      {paused && !voice.ready && (!open || tab !== "setup") &&
+        <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>Сохранить и проверить</button>}
+      {(active || paused) && recipient && <span className="muted">Звук → {recipient}</span>}
+      {(active || preview || paused) && sources.map((source) => {
+        const status = voice.inputs[source];
+        if (!devices[source]) return null;
+        return <span className="live-row" key={source}>
+          <span className="live-meter">{roles[source]} <Level source={source} levels={voice.levels} /></span>
+          {status?.state === "connecting" && (status.message || "Подключаем…")}
+          {status?.state === "ready" && <span className="muted">Подключён</span>}
+          {status?.state === "lost" && <>
+            <span className="live-fault" role="alert">{status.message}</span>
+            <button type="button" onClick={() => void voice.reconnect(source)}>Подключить снова · {roles[source]}</button>
+          </>}
+        </span>;
+      })}
       {(active || paused) && settings && <>
-        {sources.map((source) => devices[source] && <span className="live-meter" key={source}>
-          {roles[source]} <Level source={source} level={voice.levels[source]} />
-        </span>)}
         <button type="button" className="btn-ghost" disabled={phase !== "live" || voice.analysis.busy} onClick={() => void voice.force()}
           title="Подскажи сейчас (Alt+H)" aria-keyshortcuts="Alt+H">Подскажи сейчас</button>
         <label><input type="checkbox" checked={settings.music} disabled={voice.saving}
@@ -133,10 +170,12 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
         <div className="live-state muted">
           {paused ? "На паузе" : voice.retrying ? <span title={voice.retrying}>Распознавание не отвечает, повторяем. {voice.retrying}</span> : voice.sending ? "Распознаём…" : "Ждём речь"}
           {!paused && <> · {voice.analysis.busy ? "Анализ…" : voice.analysis.error
-            ? <span title={voice.analysis.error}>Ошибка анализа</span> : <LastAnswer at={voice.lastAnswer} />}</>}
+            ? <span title={voice.analysis.error}>Ошибка анализа</span> : <LastAnswer {...voice.lastAnswer} />}</>}
         </div>
       </>}
-      {!!voice.lost && (open || active || paused) && <span role="status">Потеряно фрагментов — {voice.lost}</span>}
+      {!!voice.lost && <span className="live-fault" role="status">Потеряно фрагментов — {voice.lost}
+        {voice.lastLost && ` · последний — ${roles[voice.lastLost.source]}, ${new Date(voice.lastLost.at).toLocaleTimeString("ru-RU")}`}
+      </span>}
       {!open && active && voice.error && <span role="alert">{voice.error}</span>}
     </div>}
     {panel ? createPortal(content, panel) : content}

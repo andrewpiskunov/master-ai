@@ -57,3 +57,59 @@ it("после остановки игнорирует ответ, пришед�
   expect(analyze.mock.calls[0][1].aborted).toBe(true);
   expect(apply).not.toHaveBeenCalled();
 });
+
+it("учитывает остаток интервала при входе и очередь после анализа даже в тишине", async () => {
+  const analyze = vi.fn().mockResolvedValueOnce({ status: "idle", pending: 2, retryAfterMs: 7300 })
+    .mockResolvedValueOnce({ status: "busy", pending: 2, retryAfterMs: 1200 })
+    .mockResolvedValueOnce({ status: "done", pending: 1, retryAfterMs: 23_000 })
+    .mockResolvedValue({ status: "done", pending: 0 });
+  const result = vi.fn();
+  const loop = new Analysis(20, analyze, result, vi.fn());
+  loop.received();
+  await vi.advanceTimersByTimeAsync(7299);
+  expect(analyze).toHaveBeenCalledOnce();
+  expect(result).toHaveBeenCalledWith(expect.objectContaining({ status: "idle" }));
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(analyze).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(23_000);
+  expect(analyze).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(analyze).toHaveBeenCalledTimes(4);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("при сбое модели ждёт 30, 60 и 120 секунд, прекращает повторы устаревшей речи", async () => {
+  const analyze = vi.fn().mockResolvedValue({ status: "failed", pending: 1, message: "Сбой" });
+  const loop = new Analysis(20, analyze, vi.fn(), vi.fn());
+  loop.received();
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(analyze).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(analyze).toHaveBeenCalledTimes(2);
+  loop.received();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(analyze).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(analyze).toHaveBeenCalledTimes(4);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("освобождает зависший запрос через 65 секунд даже если провайдер игнорирует отмену", async () => {
+  let complete!: () => void;
+  const analyze = vi.fn().mockImplementationOnce(() => new Promise((resolve) => {
+    complete = () => resolve({ status: "done" });
+  })).mockResolvedValue({ status: "done" });
+  const result = vi.fn(), status = vi.fn();
+  const loop = new Analysis(20, analyze, result, status);
+  loop.received();
+  await vi.advanceTimersByTimeAsync(64_999);
+  expect(analyze.mock.calls[0][1].aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(analyze.mock.calls[0][1].aborted).toBe(true);
+  expect(status).toHaveBeenLastCalledWith(false, expect.stringContaining("Нет ответа"));
+  await vi.advanceTimersByTimeAsync(30_000);
+  complete();
+  await vi.runAllTimersAsync();
+  expect(analyze).toHaveBeenCalledTimes(2);
+  expect(result).toHaveBeenCalledOnce();
+});

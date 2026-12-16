@@ -18,7 +18,7 @@ const cloudModels: ModelOption[] = [
 ];
 const defaults = SpeechSettingsSchema.parse({ baseUrl: "http://127.0.0.1:8080", model: "large-v3-turbo" });
 
-export function SpeechSettingsForm() {
+export function useSpeechSettings() {
   const [view, setView] = useState<SpeechSettingsView | null>(null);
   const [settings, setSettings] = useState(defaults);
   const [configured, setConfigured] = useState(false);
@@ -28,6 +28,7 @@ export function SpeechSettingsForm() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
     speechApi.get().then((data) => {
@@ -39,16 +40,22 @@ export function SpeechSettingsForm() {
       if (active) setError("Не удалось загрузить настройки речи. Обновите страницу.");
     });
     return () => { active = false; };
-  }, []);
+  }, [revision]);
 
-  if (!view) return error ? <p role="alert">{error}</p> : <p className="muted">Загрузка настроек речи…</p>;
+  function reload() {
+    setView(null);
+    setError("");
+    setMessage("");
+    setKey("");
+    setRemove(false);
+    setRevision((n) => n + 1);
+  }
 
-  const url = speechServer(settings.baseUrl);
-  const changedServer = view.hasApiKey && url && url.origin !== speechServer(view.settings?.baseUrl ?? "")?.origin;
-  const dirty = !view.settings || Object.entries(settings).some(([field, value]) =>
+  const dirty = !view?.settings || Object.entries(settings).some(([field, value]) =>
     view.settings?.[field as keyof typeof settings] !== value) || !!key || remove;
+  const ready = !busy && !dirty && !!view?.fingerprint && !error;
 
-  async function submit(test: boolean) {
+  async function submit() {
     const input = SpeechUpdateSchema.safeParse({ settings, apiKey: remove ? null : key.trim() || undefined });
     if (!input.success) {
       setError("Проверьте адрес HTTP или HTTPS, путь с / и ключ API без пробелов.");
@@ -58,29 +65,74 @@ export function SpeechSettingsForm() {
     setError("");
     setMessage("");
     try {
-      if (test) {
-        const result = await speechApi.test();
-        if (result.ok) setMessage(result.message + " " + result.ms + " мс.");
-        else setError(result.message);
-      } else {
-        const saved = await speechApi.save(input.data);
+      let saved = view;
+      if (dirty) {
+        saved = await speechApi.save(input.data);
         setView(saved);
         setSettings(saved.settings ?? defaults);
         setKey("");
         setRemove(false);
-        setMessage("Настройки сохранены.");
       }
+      if (!saved?.fingerprint) { reload(); return; }
+      const result = await speechApi.test(saved.fingerprint);
+      if (result.ok) setMessage(result.message + " " + result.ms + " мс.");
+      else setError(result.message);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) reload();
       setError(e instanceof ApiError ? e.message : "Нет связи с приложением. Повторите попытку.");
     } finally {
       setBusy(false);
     }
   }
 
+  return {
+    view, settings, setSettings, configured, key, setKey, remove, setRemove, busy, error, setError, message, setMessage,
+    dirty, ready, reload, submit,
+  };
+}
+
+export type SpeechForm = ReturnType<typeof useSpeechSettings>;
+
+function WhisperHelp({ url, path }: { url: URL; path: string }) {
+  const [copied, setCopied] = useState("");
+  // В копируемую команду не подставляем произвольный текст из полей формы.
+  if (url.protocol !== "http:" || url.pathname !== "/" || !/^\/[a-z0-9./_-]+$/i.test(path)) return null;
+  const host = url.hostname === "localhost" ? "127.0.0.1" : url.hostname.replace(/[\[\]]/g, "");
+  const command = `.\\whisper-server.exe -m .\\ggml-large-v3-turbo.bin -l ru --host ${host} --port ${url.port || 80} --inference-path ${path}`;
+  async function copy() {
+    try { await navigator.clipboard.writeText(command); setCopied("Скопировано"); }
+    catch { setCopied("Выделите команду и нажмите Ctrl+C."); }
+  }
+  return <details>
+    <summary>Как запустить whisper.cpp в Windows</summary>
+    <p>Распакуйте сборку whisper.cpp. Положите файл модели ggml-large-v3-turbo.bin рядом с whisper-server.exe.
+      Откройте PowerShell в этой папке, выполните команду и оставьте окно открытым.</p>
+    <code>{command}</code>
+    <div className="live-row">
+      <button type="button" className="btn-ghost" onClick={() => void copy()}>Скопировать команду</button>
+      <small role="status">{copied}</small>
+    </div>
+  </details>;
+}
+
+export function SpeechSettingsForm({ form }: { form: SpeechForm }) {
+  const {
+    view, settings, setSettings, configured, key, setKey, remove, setRemove, busy, error, setError, message, setMessage,
+    dirty, reload, submit,
+  } = form;
+  if (!view) return <>
+    {error ? <p role="alert">{error} <button type="button" onClick={reload}>Повторить загрузку</button></p>
+      : <p className="muted">Загрузка настроек речи…</p>}
+    <button type="button" disabled>Сохранить и проверить</button>
+  </>;
+  const url = speechServer(settings.baseUrl);
+  const changedServer = view.hasApiKey && url && url.origin !== speechServer(view.settings?.baseUrl ?? "")?.origin;
+  const saved = view.settings && speechServer(view.settings.baseUrl);
+
   return (
     <form className="speech-settings" aria-label="Распознавание речи"
       onChange={() => { setError(""); setMessage(""); }}
-      onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
+      onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       {/* Настроенный сервер сворачиваем: перед игрой важнее микрофоны. */}
       <details open={!configured}>
         <summary>Распознавание речи{view.settings && <span className="muted"> · {speechServer(view.settings.baseUrl)?.host}</span>}</summary>
@@ -111,19 +163,20 @@ export function SpeechSettingsForm() {
               Удалить сохранённый ключ
             </label>
           )}
+          {url && isLocalSpeechServer(url) && <WhisperHelp key={settings.baseUrl + settings.path} url={url} path={settings.path} />}
         </fieldset>
       </details>
       <div className="speech-destination" aria-live="polite">
-        <strong>{!url ? "Укажите адрес сервера." : isLocalSpeechServer(url)
-          ? "Звук остаётся на компьютере." : "Звук уходит на " + url.host + "."}</strong>
+        <strong>{saved ? "Сейчас звук получит " + saved.host + "." : "Получатель звука не задан."}</strong>
+        {view.settings && <div className="muted">{view.settings.baseUrl.replace(/\/+$/, "")}{view.settings.path}</div>}
+        {saved && <div>{view.local ? "Звук остаётся на компьютере." : "Звук покидает компьютер."}</div>}
         <div className="muted">Для живого анализа текст реплик получает нейросеть кампании.</div>
       </div>
       <div className="speech-actions">
-        {dirty && <button type="submit" disabled={busy}>Сохранить</button>}
-        <button type="button" className="btn-ghost" disabled={dirty || busy} onClick={() => void submit(true)}>Проверить</button>
+        <button type="submit" disabled={busy}>{dirty ? "Сохранить и проверить" : "Проверить"}</button>
       </div>
       {error && <p role="alert">{error}</p>}
-      <div role="status" className="muted">{busy ? "Подождите…" : message || (dirty && "Сохраните настройки перед проверкой.")}</div>
+      <div role="status" className="muted">{busy ? "Подождите…" : message || (dirty && "До сохранения запись недоступна. Проверка отправит секунду тишины.")}</div>
     </form>
   );
 }

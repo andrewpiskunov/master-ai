@@ -44,10 +44,9 @@ export class LiveService {
       .orderBy(desc(utterances.startedAt), desc(utterances.id)).limit(limit).all().reverse() as Utterance[];
   }
 
-  addUtterance(utterance: Omit<Utterance, "id" | "speaker" | "relevant">): Utterance {
+  addUtterance(utterance: Omit<Utterance, "id" | "speaker" | "relevant">, fragmentId?: string): Utterance {
     const row: Utterance = { ...utterance, id: randomUUID(), speaker: null, relevant: null };
-    this.db.insert(utterances).values(row).run();
-    return row;
+    return this.db.insert(utterances).values({ ...row, fragmentId }).returning().get() as Utterance;
   }
 
   patchUtterance(sessionId: string, id: string, patch: Partial<Pick<Utterance, "speaker" | "relevant" | "text">>): Utterance | undefined {
@@ -55,19 +54,31 @@ export class LiveService {
       .where(and(eq(utterances.id, id), eq(utterances.sessionId, sessionId))).returning().get() as Utterance | undefined;
   }
 
-  saveSpeech(input: Omit<Utterance, "id" | "speaker" | "relevant">): UtteranceResult {
+  fragmentResult(sessionId: string, epoch: number, fragmentId: string): UtteranceResult | undefined {
+    if (this.epoch(sessionId) !== epoch) return { utterance: null, skipped: "cleared", replacedIds: [] };
+    const saved = this.db.select().from(utterances)
+      .where(and(eq(utterances.sessionId, sessionId), eq(utterances.fragmentId, fragmentId))).get();
+    if (saved) return { utterance: saved as Utterance, skipped: null, replacedIds: [] };
+  }
+
+  saveSpeech(input: Omit<Utterance, "id" | "speaker" | "relevant">, epoch: number, fragmentId: string): UtteranceResult {
     const { sessionId, source, startedAt, endedAt, text } = input;
     const before = new Date(Date.parse(startedAt) - 1500).toISOString();
     const after = new Date(Date.parse(endedAt) + 1500).toISOString();
     return this.db.transaction((tx) => {
-      const nearby = tx.select({ id: utterances.id, text: utterances.text }).from(utterances).where(and(
+      const live = new LiveService(tx);
+      const previous = live.fragmentResult(sessionId, epoch, fragmentId);
+      if (previous) return previous;
+      const nearby = tx.select({
+        id: utterances.id, text: utterances.text, start: utterances.startedAt, end: utterances.endedAt,
+      }).from(utterances).where(and(
         eq(utterances.sessionId, sessionId), eq(utterances.source, source === "gm" ? "table" : "gm"),
         lte(utterances.startedAt, after), gte(utterances.endedAt, before),
       )).all();
-      const copies = nearby.filter((row) => sameSpeech(row.text, text)).map((row) => row.id);
+      const copies = nearby.filter((row) => sameSpeech(row.text, text, row.start < endedAt && row.end > startedAt)).map((row) => row.id);
       if (copies.length && source === "table") return { utterance: null, skipped: "echo", replacedIds: [] };
       if (copies.length) tx.delete(utterances).where(inArray(utterances.id, copies)).run();
-      const utterance = new LiveService(tx).addUtterance(input);
+      const utterance = live.addUtterance(input, fragmentId);
       return { utterance, skipped: null, replacedIds: copies };
     });
   }
@@ -80,12 +91,15 @@ export class LiveService {
     return this.row(sessionId)?.epoch ?? 0;
   }
 
-  clearTranscript(sessionId: string): void {
+  clearTranscript(sessionId: string, clearSummary = false): void {
     this.db.transaction((tx) => {
       tx.delete(utterances).where(eq(utterances.sessionId, sessionId)).run();
       const updatedAt = new Date().toISOString();
       tx.insert(liveScenes).values({ sessionId, epoch: 1, updatedAt })
-        .onConflictDoUpdate({ target: liveScenes.sessionId, set: { epoch: sql`${liveScenes.epoch} + 1`, updatedAt } }).run();
+        .onConflictDoUpdate({ target: liveScenes.sessionId, set: {
+          epoch: sql`${liveScenes.epoch} + 1`, updatedAt,
+          ...(clearSummary && { scene: sql`json_set(${liveScenes.scene}, '$.summary', '')` }),
+        } }).run();
     });
   }
 

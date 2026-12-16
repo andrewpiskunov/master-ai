@@ -10,8 +10,7 @@ export function isSpeechNoise(text: string, prompt: string): boolean {
   const line = tokens.join(" ");
   if (/^(субтитры (сделал|создал|подготовил|добавил|от )|редактор субтитров|продолжение следует|спасибо за просмотр)/.test(line)) return true;
   const hint = words(prompt).join(" ");
-  if (line === hint) return true;
-  if (tokens.length >= 4 && (" " + hint + " ").includes(" " + line + " ")) return true;
+  if (prompt.includes(", ") && (line === hint || (tokens.length >= 4 && (" " + hint + " ").includes(" " + line + " ")))) return true;
   for (let period = 1; period * (period === 1 ? 4 : 3) <= tokens.length; period++) {
     if (tokens.every((word, i) => word === tokens[i % period])) return true;
   }
@@ -38,9 +37,11 @@ function overlap(a: string[], b: string[]) {
   return matches / Math.max(a.length, b.length);
 }
 
-export function sameSpeech(first: string, second: string): boolean {
+export function sameSpeech(first: string, second: string, simultaneous = true): boolean {
   const a = words(first), b = words(second);
   if (!a.length || !b.length) return false;
+  // Короткое «да» или «я иду» вслед за мастером может быть самостоятельным ответом.
+  if (!simultaneous && Math.min(a.length, b.length) <= 2) return false;
   const left = a.join(" "), right = b.join(" ");
   if (left === right) return true;
   if (Math.min(left.length, right.length) < 6 || a.includes("не") !== b.includes("не")) return false;

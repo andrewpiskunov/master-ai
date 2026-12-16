@@ -3,6 +3,7 @@ import { z } from "zod";
 import { SpeechSourceSchema, SpeechUpdateSchema, UtteranceSchema } from "@master-ai/shared";
 import { SpeechClient, SpeechError } from "../services/speech.js";
 import { isSpeechNoise } from "../services/speech-filter.js";
+import { speechFingerprint } from "../services/speech-store.js";
 import { bytesPerSecond, makeWav, maxSpeechBytes, readPcm, wavError } from "../services/speech-wav.js";
 import type { RouteDependencies } from "./dependencies.js";
 
@@ -10,9 +11,13 @@ const id = z.string().min(1).max(100);
 const sessionParams = z.object({ id });
 const itemParams = sessionParams.extend({ utteranceId: id });
 const timestamp = z.string().datetime().transform((value) => new Date(value).toISOString());
+const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const fragment = z.object({
   source: SpeechSourceSchema, startedAt: timestamp, endedAt: timestamp,
+  fragmentId: z.string().uuid(), epoch: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe()),
+  fingerprint: fingerprintSchema,
 }).strict().refine((value) => value.endedAt > value.startedAt);
+const clearQuery = z.object({ scene: z.literal("1").optional() }).strict();
 const patch = UtteranceSchema.pick({ speaker: true, text: true, relevant: true }).extend({
   text: z.string().trim().min(1).max(4_000),
   speaker: z.string().trim().min(1).max(120).nullable(),
@@ -57,9 +62,13 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
   });
 
   app.post("/api/speech/test", async (req, reply) => {
-    if (!z.object({}).strict().optional().safeParse(req.body).success) return reply.code(400).send({ error: "Для проверки не нужны данные." });
+    const probe = z.object({ fingerprint: fingerprintSchema }).strict().optional().safeParse(req.body);
+    if (!probe.success) return reply.code(400).send({ error: "Обновите настройки речи и повторите проверку." });
     const config = speechStore.config();
     if (!config) return { ok: false, ms: 0, message: noSettings };
+    if (probe.data && probe.data.fingerprint !== speechFingerprint(config)) {
+      return reply.code(409).send({ error: "Получатель звука изменился. Проверьте адрес." });
+    }
     const start = performance.now();
     const ms = () => Math.round(performance.now() - start);
     try {
@@ -81,8 +90,15 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     if (pcm.data.length > maxSpeechBytes) return reply.code(413).send({ error: "Сократите фрагмент до 60 секунд." });
     const session = documentsSvc.get(params.data.id);
     if (session?.type !== "session") return reply.code(404).send(missingSession);
+    const { epoch, fragmentId, fingerprint, ...phrase } = query.data;
+    const previous = liveSvc.fragmentResult(session.id, epoch, fragmentId);
+    if (previous?.skipped === "cleared") return previous;
     const config = speechStore.config();
     if (!config) return reply.code(400).send({ error: noSettings });
+    if (speechFingerprint(config) !== fingerprint) {
+      return reply.code(409).send({ error: "Получатель звука изменился. Запись остановлена. Проверьте адрес и включите голос заново." });
+    }
+    if (previous) return previous;
 
     const prompt = speechStore.prompt(session);
     const controller = connection(reply);
@@ -92,14 +108,16 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
       text = await client.transcribe(config, makeWav(pcm.data), prompt, controller.signal);
       controller.signal.throwIfAborted();
     } catch (error) {
-      return reply.code(502).send({ error: errorMessage(error) });
+      const saved = liveSvc.fragmentResult(session.id, epoch, fragmentId);
+      if (saved) return saved;
+      return reply.code(error instanceof SpeechError && error.permanent ? 422 : 502).send({ error: errorMessage(error) });
     } finally {
       pending.delete(controller);
     }
-    if (text.length > 4_000) return reply.code(502).send({ error: "Ответ слишком длинный. Проверьте модель распознавания." });
+    if (text.length > 4_000) return reply.code(422).send({ error: "Ответ слишком длинный. Проверьте модель распознавания." });
     if (isSpeechNoise(text, prompt)) return { skipped: "noise", utterance: null, replacedIds: [] };
     if (documentsSvc.get(session.id)?.type !== "session") return reply.code(404).send(missingSession);
-    return liveSvc.saveSpeech({ ...query.data, sessionId: session.id, text });
+    return liveSvc.saveSpeech({ ...phrase, sessionId: session.id, text }, epoch, fragmentId);
   });
 
   app.patch(path + "/:utteranceId", (req, reply) => {
@@ -122,13 +140,14 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
 
   app.delete(path, (req, reply) => {
     const params = sessionParams.safeParse(req.params);
-    if (!params.success) return reply.code(400).send({ error: "Проверьте адрес сессии." });
+    const query = clearQuery.safeParse(req.query);
+    if (!params.success || !query.success) return reply.code(400).send({ error: "Проверьте адрес сессии и параметр очистки сводки." });
     const { id } = params.data;
     if (documentsSvc.get(id)?.type !== "session") return reply.code(404).send(missingSession);
+    liveSvc.clearTranscript(id, query.data.scene === "1");
     for (const [controller, sessionId] of pending) {
       if (sessionId === id) controller.abort();
     }
-    liveSvc.clearTranscript(id);
-    return { deleted: true };
+    return { deleted: true, epoch: liveSvc.epoch(id) };
   });
 }

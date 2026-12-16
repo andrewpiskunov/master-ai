@@ -8,12 +8,13 @@ it("отправляет WAV с параметрами времени речи, 
   vi.stubGlobal("fetch", fetch);
   const bytes = new ArrayBuffer(8);
   const signal = new AbortController().signal;
-  expect(await liveApi.recognize("A/B", "table", 300, 1800, bytes, signal)).toEqual({ utterance: null, skipped: "echo", replacedIds: [] });
+  const ids = { epoch: 5, fingerprint: "a".repeat(64), fragmentId: crypto.randomUUID() };
+  expect(await liveApi.recognize("A/B", "table", 300, 1800, bytes, signal, ids)).toEqual({ utterance: null, skipped: "echo", replacedIds: [] });
   const [url, options] = fetch.mock.calls[0];
   const [path, query] = url.split("?");
   expect(path).toBe("/api/documents/A%2FB/live/utterances");
   expect(Object.fromEntries(new URLSearchParams(query))).toEqual({
-    source: "table", startedAt: "1970-01-01T00:00:00.300Z", endedAt: "1970-01-01T00:00:01.800Z",
+    ...ids, epoch: "5", source: "table", startedAt: "1970-01-01T00:00:00.300Z", endedAt: "1970-01-01T00:00:01.800Z",
   });
   expect(options).toEqual({ method: "POST", body: bytes, headers: { "content-type": "audio/wav" }, signal });
 });
@@ -26,4 +27,13 @@ it("передаёт причину сбоя от сервера, отклоня
   expect(fetch).toHaveBeenCalledWith("/api/documents/s/live/utterances/1%2F2", { method: "DELETE" });
   await expect(liveApi.clear("s")).rejects.toThrow("Сессия не найдена.");
   await expect(liveApi.analyze("s", true, new AbortController().signal)).rejects.toThrow();
+});
+
+it("удаляет сводку только при явном выборе и возвращает поколение", async () => {
+  const fetch = vi.fn(async () => Response.json({ deleted: true, epoch: 5 }));
+  vi.stubGlobal("fetch", fetch);
+  await liveApi.clear("s", false);
+  expect(fetch).toHaveBeenLastCalledWith("/api/documents/s/live/utterances", { method: "DELETE" });
+  expect(await liveApi.clear("s", true)).toMatchObject({ epoch: 5 });
+  expect(fetch).toHaveBeenLastCalledWith("/api/documents/s/live/utterances?scene=1", { method: "DELETE" });
 });

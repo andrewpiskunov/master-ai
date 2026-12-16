@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { SpeechSettings } from "@master-ai/shared";
 
 export type SpeechConfig = { settings: SpeechSettings; apiKey?: string | null };
-export class SpeechError extends Error {}
+export class SpeechError extends Error {
+  constructor(message: string, readonly permanent = false) { super(message); }
+}
 
 const transcription = z.union([
   z.object({ text: z.string() }),
@@ -12,7 +14,7 @@ const transcription = z.union([
 ]);
 
 function parseResponse(body: string, json: boolean, key?: string | null): string {
-  const invalid = new SpeechError("Не удалось прочитать ответ распознавания. Проверьте путь к API и модель.");
+  const invalid = new SpeechError("Не удалось прочитать ответ распознавания. Проверьте путь к API и модель.", true);
   let text = body.trim();
   if (json || /^[{[]/.test(text)) {
     let value: unknown;
@@ -26,14 +28,14 @@ function parseResponse(body: string, json: boolean, key?: string | null): string
 }
 
 function statusError(status: number, body: string): SpeechError {
-  if (status === 401 || status === 403) return new SpeechError("Сервер отклонил ключ API. Проверьте ключ распознавания.");
+  if (status === 401 || status === 403) return new SpeechError("Сервер отклонил ключ API. Проверьте ключ распознавания.", true);
   if (status === 408 || status === 504) return timeoutError();
   if ([400, 404, 422].includes(status) && /model|модел/i.test(body)) {
-    return new SpeechError("Неизвестная модель распознавания. Проверьте её название.");
+    return new SpeechError("Неизвестная модель распознавания. Проверьте её название.", true);
   }
-  if (status === 404) return new SpeechError("Не найден путь распознавания. Проверьте путь к API и название модели.");
+  if (status === 404) return new SpeechError("Не найден путь распознавания. Проверьте путь к API и название модели.", true);
   if (status === 429) return new SpeechError("Сервер распознавания перегружен. Повторите позже.");
-  return new SpeechError("Сервер не распознал звук (HTTP " + status + "). Проверьте адрес, путь и модель.");
+  return new SpeechError("Сервер не распознал звук (HTTP " + status + "). Проверьте адрес, путь и модель.", status < 500);
 }
 
 function timeoutError() {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError } from "../../../api/client.js";
 import { wav } from "./wav.js";
 import { SpeechQueue } from "./queue.js";
 
@@ -27,7 +28,35 @@ it("повторяет по порядку с исходным временем 
   expect(send).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1000);
   expect(send.mock.calls.map(([p]) => p.startedAt)).toEqual([-1500, -1500, -500]);
+  const [first, retry, next] = send.mock.calls.map(([p]) => p.fragmentId);
+  expect(retry).toBe(first);
+  expect(next).not.toBe(first);
   expect(receive).not.toHaveBeenCalled();
+});
+
+it.each([400, 413, 422])("считает HTTP %i потерей и сразу отправляет следующий фрагмент", async (status) => {
+  const send = vi.fn().mockRejectedValueOnce(new ApiError(status, "Проверьте модель")).mockResolvedValue(noise);
+  const notify = vi.fn();
+  const queue = new SpeechQueue(send, vi.fn(), notify);
+  queue.enqueue(packet(-1000));
+  queue.enqueue(packet(0));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send.mock.calls.map(([p]) => p.endedAt)).toEqual([-1000, 0]);
+  expect(notify).toHaveBeenCalledWith("idle", 1, expect.any(ApiError), -1000);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("повторяет перегрузку и обрыв, при очистке не повторяет ни этот, ни следующие фрагменты", async () => {
+  const send = vi.fn().mockRejectedValueOnce(new ApiError(429, "Позже")).mockRejectedValueOnce(new ApiError(502, "Сбой"))
+    .mockResolvedValue({ ...noise, skipped: "cleared" });
+  const invalid = vi.fn();
+  const queue = new SpeechQueue(send, vi.fn(), vi.fn(), invalid);
+  queue.enqueue(packet(-1000));
+  queue.enqueue(packet(0));
+  await vi.runAllTimersAsync();
+  expect(invalid).toHaveBeenCalledWith("cleared");
+  expect(send.mock.calls.map(([p]) => p.endedAt)).toEqual([-1000, -1000, -1000]);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("считает просроченные фрагменты и после сбоя отправляет только свежие", async () => {
@@ -36,13 +65,13 @@ it("считает просроченные фрагменты и после с�
   const queue = new SpeechQueue(send, vi.fn(), notify);
   queue.enqueue(packet(-1000));
   queue.enqueue(packet(0));
-  await vi.advanceTimersByTimeAsync(58_000);
-  queue.enqueue(packet(58_000));
+  await vi.advanceTimersByTimeAsync(178_000);
+  queue.enqueue(packet(178_000));
   await vi.advanceTimersByTimeAsync(1900);
   send.mockResolvedValue(noise);
   await vi.advanceTimersByTimeAsync(300);
   expect(notify.mock.calls.reduce((sum, [, count]) => sum + count, 0)).toBe(2);
-  expect(send.mock.calls.at(-1)?.[0].endedAt).toBe(58_000);
+  expect(send.mock.calls.at(-1)?.[0].endedAt).toBe(178_000);
 });
 
 it("отменяет запрос, освобождает очередь и не принимает запоздалый ответ", async () => {
@@ -56,4 +85,19 @@ it("отменяет запрос, освобождает очередь и не
   await vi.runAllTimersAsync();
   expect(receive).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledOnce();
+});
+
+it("прерывает зависшую отправку и повторяет тот же фрагмент до истечения срока", async () => {
+  const send = vi.fn().mockImplementationOnce((_, signal: AbortSignal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason));
+  })).mockResolvedValue(noise);
+  const notify = vi.fn();
+  const queue = new SpeechQueue(send, vi.fn(), notify);
+  queue.enqueue(packet(0));
+  await vi.advanceTimersByTimeAsync(65_000);
+  expect(send.mock.calls[0][1].aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send.mock.calls[1][0].fragmentId).toBe(send.mock.calls[0][0].fragmentId);
+  expect(notify.mock.calls.every(([, lost]) => lost === 0)).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
 });

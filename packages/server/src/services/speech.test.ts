@@ -103,7 +103,8 @@ describe("Текст", () => {
     expect(isSpeechNoise(text, "Ильва, Тёмный лес")).toBe(false);
   });
   it("различает ошибки в окончаниях, опечатки и другую реплику", () => {
-    expect(isSpeechNoise("Дракмар!", "Дракмар")).toBe(true);
+    expect(isSpeechNoise("Дракмар!", "Дракмар")).toBe(false);
+    expect(isSpeechNoise("Ларс из Тёмного леса!", "Ларс из Тёмного леса")).toBe(false);
     expect(sameSpeech("Вы видите старые ворота", "вы видите старых ворот")).toBe(true);
     expect(sameSpeech("У ворот стоит стражник", "У варот стоит стражник.")).toBe(true);
     expect(sameSpeech("Да.", "ДА!")).toBe(true);

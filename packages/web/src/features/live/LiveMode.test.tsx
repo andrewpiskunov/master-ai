@@ -4,12 +4,16 @@ import { LiveAnalysisSchema, LiveStateSchema } from "@master-ai/shared";
 import { ApiError } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
 import { speechApi } from "../../api/speech.js";
+import { musicScene } from "../audio/music-scene.js";
 import { LiveMode } from "./LiveMode.js";
-import { fakeAudio, fakeStream, resetAudio } from "./capture/media.test-utils.js";
+import * as panel from "./LivePanel.js";
+import { fakeAudio, fakeStream, resetAudio, savedSpeech } from "./capture/media.test-utils.js";
 
 vi.mock("../../api/live.js");
 vi.mock("../../api/speech.js");
 const props = { sessionId: "s", playerView: false, documents: [] };
+const cloud = { ...savedSpeech, local: false, fingerprint: "b".repeat(64), settings: { ...savedSpeech.settings, baseUrl: "https://voice.example" } };
+const noise = { skipped: "noise" as const, utterance: null, replacedIds: [] };
 let audio: ReturnType<typeof fakeAudio>;
 const button = (name: string) => screen.getByRole("button", { name });
 
@@ -18,7 +22,7 @@ beforeEach(() => {
   sessionStorage.clear();
   audio = fakeAudio();
   vi.mocked(liveApi.state).mockResolvedValue(LiveStateSchema.parse({ settings: {}, scene: {}, events: [], utterances: [] }));
-  vi.mocked(speechApi.get).mockResolvedValue({ local: true, settings: null, hasApiKey: false });
+  vi.mocked(speechApi.get).mockResolvedValue(savedSpeech);
   vi.mocked(liveApi.analyze).mockResolvedValue(LiveAnalysisSchema.parse({ status: "done", scene: {} }));
 });
 afterEach(resetAudio);
@@ -70,12 +74,12 @@ it.each([["NotAllowedError", /Разрешите сайту/], ["NotReadableErro
     await setup();
     fireEvent.click(button("Включить голос"));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    fireEvent.click(button("Включить голос"));
-    await screen.findByText("Пауза");
+    fireEvent.click(button("Подключить снова · Мастер"));
+    await screen.findByText("Подключён");
     await act(async () => { a.track.onended?.(); });
     expect(screen.getByRole("alert")).toHaveTextContent(/отключён/);
     expect(a.track.stop).toHaveBeenCalledOnce();
-    expect(button("Включить голос")).toBeEnabled();
+    expect(button("Подключить снова · Мастер")).toBeEnabled();
   },
 );
 
@@ -93,18 +97,18 @@ it("останавливает оба потока при выходе во вр
   expect(a.track.stop).toHaveBeenCalledOnce();
   grant(b.stream);
   await waitFor(() => expect(b.track.stop).toHaveBeenCalledOnce());
-  expect(audio.close).toHaveBeenCalledOnce();
+  expect(audio.close).toHaveBeenCalledTimes(2);
 });
 
-it("замечает совпадение устройства по умолчанию с явно выбранным и освобождает оба потока", async () => {
+it("замечает совпадение устройства по умолчанию с явно выбранным и освобождает дублирующий поток", async () => {
   const first = fakeStream("b"), second = fakeStream("b");
   audio.getUserMedia.mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
   await setup(true);
   fireEvent.click(button("Включить голос"));
   expect(await screen.findByRole("alert")).toHaveTextContent("один микрофон");
-  expect(first.track.stop).toHaveBeenCalledOnce();
+  expect(first.track.stop).not.toHaveBeenCalled();
   expect(second.track.stop).toHaveBeenCalledOnce();
-  expect(audio.ports).toHaveLength(0);
+  expect(audio.ports).toHaveLength(1);
 });
 
 it("не передаёт фрагменты между очередями и останавливает все дорожки при pagehide", async () => {
@@ -162,9 +166,242 @@ it("убирает копию речи мастера и показывает п
   await screen.findByText("Пауза");
   fireEvent.click(button("Расшифровка"));
   expect(screen.getByText("Эхо")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Изменить реплику/ }));
   await act(async () => { audio.talk(); });
   expect(screen.getByText("Речь")).toBeInTheDocument();
   expect(screen.queryByText("Эхо")).toBeNull();
+  expect(screen.getByRole("button", { name: /Изменить реплику/ })).toBeEnabled();
+  fireEvent.click(button("Настройки"));
+  expect(screen.getByText("Первая фраза — Речь")).toBeVisible();
   await act(async () => { audio.talk(0, 80); });
   expect(screen.getByText(/Укажите сервер распознавания/)).toBeInTheDocument();
+});
+
+it("требует загруженного сохранённого получателя, сохраняет и проверяет его до записи", async () => {
+  let load!: (value: Awaited<ReturnType<typeof speechApi.get>>) => void;
+  vi.mocked(speechApi.get).mockReturnValueOnce(new Promise((resolve) => { load = resolve; }));
+  vi.mocked(speechApi.save).mockResolvedValue(savedSpeech);
+  vi.mocked(speechApi.test).mockResolvedValue({ ok: true, message: "Готово", ms: 10 });
+  await setup();
+  expect(button("Включить голос")).toBeDisabled();
+  await act(async () => load({ settings: null, hasApiKey: false, fingerprint: null, local: false }));
+  expect(button("Включить голос")).toBeDisabled();
+  expect(screen.getByText("Получатель звука не задан.")).toBeVisible();
+  expect(audio.getUserMedia).not.toHaveBeenCalled();
+  fireEvent.click(button("Сохранить и проверить"));
+  await waitFor(() => expect(button("Включить голос")).toBeEnabled());
+  expect(speechApi.save).toHaveBeenCalledOnce();
+  expect(speechApi.test).toHaveBeenCalledWith(savedSpeech.fingerprint);
+});
+
+it("при ошибке загрузки не предполагает локальное распознавание и даёт повторить", async () => {
+  vi.mocked(speechApi.get).mockRejectedValueOnce(new Error());
+  await setup();
+  expect(button("Включить голос")).toBeDisabled();
+  fireEvent.click(button("Повторить загрузку"));
+  await waitFor(() => expect(button("Включить голос")).toBeEnabled());
+});
+
+it("правки адреса не меняют показанного получателя, блокируют запуск и продолжение даже при закрытии панели", async () => {
+  vi.mocked(speechApi.get).mockResolvedValue(cloud);
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  await setup();
+  const address = (value: string) => fireEvent.change(screen.getByLabelText("Адрес сервера"), { target: { value } });
+  address(savedSpeech.settings.baseUrl);
+  expect(screen.getByText("Сейчас звук получит voice.example.")).toBeVisible();
+  expect(screen.queryByText("Звук остаётся на компьютере.")).toBeNull();
+  expect(button("Включить голос")).toBeDisabled();
+  address(cloud.settings.baseUrl);
+  fireEvent.click(button("Включить голос"));
+  fireEvent.click(await screen.findByText("Пауза"));
+  fireEvent.click(button("Настройки"));
+  address(savedSpeech.settings.baseUrl);
+  expect(button("Продолжить")).toBeDisabled();
+  fireEvent.click(button("Закрыть панель голоса"));
+  expect(button("Продолжить")).toBeDisabled();
+  await act(async () => { fireEvent.click(button("Сохранить и проверить")); });
+  expect(screen.getByLabelText("Адрес сервера")).toHaveValue(savedSpeech.settings.baseUrl);
+  expect(audio.getUserMedia).toHaveBeenCalledOnce();
+});
+
+it("проверяет адрес после паузы и не запускает микрофон при смене получателя в другом окне", async () => {
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  await setup();
+  fireEvent.click(button("Включить голос"));
+  fireEvent.click(await screen.findByText("Пауза"));
+  vi.mocked(speechApi.get).mockResolvedValue(cloud);
+  fireEvent.click(button("Продолжить"));
+  await screen.findByText(/Получатель звука изменился/);
+  expect(await screen.findByText("Сейчас звук получит voice.example.")).toBeVisible();
+  expect(audio.getUserMedia).toHaveBeenCalledOnce();
+  expect(liveApi.recognize).not.toHaveBeenCalled();
+});
+
+it("при 409 выключает захват и передаёт с каждой попыткой исходный отпечаток и поколение", async () => {
+  const stream = fakeStream();
+  audio.getUserMedia.mockResolvedValue(stream.stream);
+  vi.mocked(liveApi.state).mockResolvedValue(LiveStateSchema.parse({ settings: {}, scene: {}, epoch: 5, events: [], utterances: [] }));
+  vi.mocked(liveApi.recognize).mockRejectedValue(new ApiError(409, "Адрес изменился"));
+  await setup();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  await act(async () => { audio.talk(); audio.talk(0, 80); });
+  expect(screen.getByText(/Получатель звука изменился/)).toBeVisible();
+  expect(stream.track.stop).toHaveBeenCalledOnce();
+  expect(liveApi.recognize).toHaveBeenCalledOnce();
+  expect(vi.mocked(liveApi.recognize).mock.calls[0][6]).toEqual({
+    fragmentId: expect.any(String), epoch: 5, fingerprint: savedSpeech.fingerprint,
+  });
+  expect(screen.getByText(/Потеряно фрагментов — 2/)).toHaveTextContent(/последний — Мастер, \d\d:\d\d:\d\d/);
+});
+
+it("запоминает устройства на компьютере, но запрашивает согласие для другой сессии", async () => {
+  const view = await setup(true);
+  view.unmount();
+  render(<LiveMode {...props} sessionId="другая" />);
+  fireEvent.click(button("Голос"));
+  await screen.findByText("Анализ сцены");
+  expect(screen.getByLabelText("Микрофон — Игроки")).toHaveValue("b");
+  expect(screen.getByLabelText(/Все участники/)).not.toBeChecked();
+  expect(button("Включить голос")).toBeDisabled();
+});
+
+it("держит блокировку сессии до паузы и отклоняет запись во втором окне без захвата", async () => {
+  let locked = true;
+  const request = vi.fn(async (_: string, _options: LockOptions, callback: LockGrantedCallback<void>) => {
+    if (locked) return callback(null);
+    locked = true;
+    await callback({} as Lock);
+    locked = false;
+  });
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  await setup();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Запись уже идёт в другом окне");
+  expect(request).toHaveBeenCalledWith("master-ai:voice:s", { ifAvailable: true }, expect.any(Function));
+  expect(audio.getUserMedia).not.toHaveBeenCalled();
+  locked = false;
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  expect(locked).toBe(true);
+  await act(async () => { fireEvent.click(button("Пауза")); });
+  expect(locked).toBe(false);
+});
+
+it("при потере одного входа оставляет обе очереди и рабочий поток, восстанавливает устройство при появлении", async () => {
+  const a = fakeStream(), b = fakeStream("b");
+  audio.getUserMedia.mockResolvedValueOnce(a.stream).mockResolvedValueOnce(b.stream).mockResolvedValueOnce(fakeStream("b").stream);
+  let resolve!: (value: typeof noise) => void;
+  const wait = new Promise<typeof noise>((done) => { resolve = done; });
+  vi.mocked(liveApi.recognize).mockReturnValueOnce(wait).mockReturnValueOnce(wait).mockResolvedValue(noise);
+  const view = await setup(true);
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  act(() => {
+    audio.talk();
+    audio.talk(1);
+    audio.talk(1, 80);
+    b.track.onended?.();
+    audio.talk(0, 80);
+  });
+  expect(a.track.stop).not.toHaveBeenCalled();
+  expect(screen.getByText(/Микрофон отключён/)).toBeVisible();
+  expect(vi.mocked(liveApi.recognize).mock.calls.every((args) => !args[5].aborted)).toBe(true);
+  view.rerender(<LiveMode {...props} playerView />);
+  expect(screen.getByLabelText("Сбой записи")).toBeVisible();
+  expect(screen.queryByText(/Микрофон отключён|127.0.0.1|Игроки/)).toBeNull();
+  await act(async () => { resolve(noise); });
+  expect(vi.mocked(liveApi.recognize).mock.calls.map((args) => args[1]).sort()).toEqual(["gm", "gm", "table", "table"]);
+  await act(async () => { audio.media.dispatchEvent(new Event("devicechange")); });
+  expect(screen.queryByLabelText("Сбой записи")).toBeNull();
+  expect(audio.getUserMedia).toHaveBeenCalledTimes(3);
+  await act(async () => { audio.talk(2); });
+  expect(vi.mocked(liveApi.recognize).mock.calls.at(-1)?.[1]).toBe("table");
+});
+
+it("передаёт плееру границы общей речи, включая паузу в середине фразы", async () => {
+  audio.getUserMedia.mockResolvedValueOnce(fakeStream().stream).mockResolvedValueOnce(fakeStream("b").stream);
+  vi.mocked(liveApi.recognize).mockResolvedValue(noise);
+  await setup(true);
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  const speaking = vi.fn();
+  const disconnect = musicScene.connectSpeech(speaking);
+  try {
+    await act(async () => {
+      audio.talk(0, 0, 0, 45);
+      audio.talk(1, 0, 0, 45);
+      audio.talk(0, 0, 45);
+    });
+    expect(speaking.mock.calls).toEqual([[true]]);
+    await act(async () => { audio.talk(1, 0, 45); audio.talk(0, 80, 0, 45); });
+    fireEvent.click(button("Пауза"));
+    expect(speaking.mock.calls).toEqual([[true], [false], [true], [false]]);
+  } finally { disconnect(); }
+});
+
+it("подхватывает необработанную речь только при запуске и показывает пропуски даже при idle", async () => {
+  const at = new Date().toISOString();
+  const line = { id: "m", sessionId: "s", source: "table", startedAt: at, endedAt: at, text: "Кто там?", speaker: null, relevant: null };
+  vi.mocked(liveApi.state).mockResolvedValue(LiveStateSchema.parse({ settings: {}, scene: {}, events: [], utterances: [line] }));
+  vi.mocked(liveApi.analyze).mockResolvedValue(LiveAnalysisSchema.parse({
+    status: "idle", scene: {}, utterances: [{ ...line, missed: true, relevant: false }],
+  }));
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  await setup();
+  expect(liveApi.analyze).not.toHaveBeenCalled();
+  fireEvent.click(button("Включить голос"));
+  await waitFor(() => expect(liveApi.analyze).toHaveBeenCalledWith("s", false, expect.any(AbortSignal)));
+  fireEvent.click(button("Расшифровка"));
+  expect(await screen.findByText("Не анализировалось")).toBeVisible();
+  expect(screen.queryByText("Вне игры")).toBeNull();
+  expect(screen.queryByText(/Последний ответ/)).toBeNull();
+});
+
+it("показывает задержку от конца последней разобранной фразы, даёт отключить подсказки, шкала не обновляет карточки", async () => {
+  const at = new Date().toISOString();
+  const line = { id: "m", sessionId: "s", source: "table", startedAt: at, text: "Кто там?", speaker: null, relevant: true };
+  const hints = vi.spyOn(panel, "Hints");
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  vi.mocked(liveApi.analyze).mockImplementation(async () => LiveAnalysisSchema.parse({
+    status: "done", scene: {}, hints: [{ id: "h", createdAt: at, moment: "action", title: "Заявка", rule: null }],
+    utterances: [
+      { ...line, endedAt: new Date(Date.now() - 7000).toISOString() },
+      { ...line, id: "old", endedAt: new Date(Date.now() - 10_000).toISOString() },
+      { ...line, id: "skipped", endedAt: at, missed: true },
+    ],
+  }));
+  try {
+    await setup();
+    fireEvent.click(button("Включить голос"));
+    await screen.findByText("Пауза");
+    fireEvent.click(button("Подскажи сейчас"));
+    await screen.findByText("Раздел правил не найден");
+    expect(screen.getByText(/ответ через 7 с после фразы/)).toBeVisible();
+    const before = hints.mock.calls.length;
+    expect(before).toBeGreaterThan(0);
+    act(() => { audio.talk(0, 0, 0, 40); });
+    expect((screen.getByLabelText("Уровень — Мастер") as HTMLMeterElement).value).toBeGreaterThan(0);
+    expect(hints.mock.calls.length).toBe(before);
+    fireEvent.click(screen.getByLabelText("Показывать подсказки"));
+    await waitFor(() => expect(screen.queryByText("Заявка")).toBeNull());
+    expect(liveApi.settings).toHaveBeenCalledWith("s", expect.objectContaining({ hints: false }));
+  } finally { hints.mockRestore(); }
+});
+
+it("при ответе cleared удаляет старый текст и использует новое поколение после запуска", async () => {
+  const state = LiveStateSchema.parse({ settings: {}, scene: {}, events: [], utterances: [] });
+  vi.mocked(liveApi.state).mockResolvedValueOnce(state).mockResolvedValue({ ...state, epoch: 1 });
+  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
+  vi.mocked(liveApi.recognize).mockResolvedValueOnce({ ...noise, skipped: "cleared" }).mockResolvedValue(noise);
+  await setup();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  await act(async () => { audio.talk(); });
+  expect(screen.getByText(/Расшифровку удалили/)).toBeVisible();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  await act(async () => { audio.talk(1); });
+  expect(vi.mocked(liveApi.recognize).mock.calls.map((args) => args[6].epoch)).toEqual([0, 1]);
 });

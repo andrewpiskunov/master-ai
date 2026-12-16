@@ -40,6 +40,12 @@ export class Segmenter {
   private calibrated = false;
   speaking = false;
 
+  // При обрыве потока завершающей паузы уже не будет.
+  finish(): Phrase | undefined {
+    const phrase = this.blocks.slice(0, this.blocks.length - this.quiet);
+    if (this.speaking && phrase.filter((b) => b.voiced).length >= minimum) return join(phrase);
+  }
+
   push(samples: Float32Array, at: number, level = rms(samples)): Phrase | undefined {
     if (samples.length !== blockSize || !Number.isFinite(at) || at <= this.last || !Number.isFinite(level)) return;
     if (at - this.last > blockMs * 2) {

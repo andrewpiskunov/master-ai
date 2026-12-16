@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { z } from "zod";
@@ -7,6 +8,11 @@ import {
 import { appSettings, conversations, documents, links, messages } from "../db/schema.js";
 
 const combatSchema = z.object({ combatants: z.array(z.object({ name: z.string() })) });
+
+// Только публичные поля. Отпечаток остаётся тем же после перезапуска приложения.
+export function speechFingerprint({ settings }: SpeechUpdate): string {
+  return createHash("sha256").update(JSON.stringify(settings)).digest("hex");
+}
 
 export class SpeechStore {
   constructor(private db: BetterSQLite3Database) {}
@@ -20,6 +26,7 @@ export class SpeechStore {
     const config = this.config();
     return {
       settings: config?.settings ?? null,
+      fingerprint: config ? speechFingerprint(config) : null,
       local: !!config && isLocalSpeechServer(new URL(config.settings.baseUrl)),
       hasApiKey: !!config?.apiKey,
     };
@@ -44,9 +51,11 @@ export class SpeechStore {
     const refs = this.db.select().from(links).where(and(eq(links.campaignId, campaignId),
       or(eq(links.fromDocId, id), eq(links.toDocId, id)))).all();
     for (const ref of refs) priority.add(ref.fromDocId === id ? ref.toDocId : ref.fromDocId);
-    const actors = this.db.selectDistinct({ id: sql<string>`json_extract(${messages.meta}, '$.actorId')` }).from(messages)
-      .innerJoin(conversations, eq(messages.conversationId, conversations.id))
-      .where(eq(conversations.documentId, id)).all();
+    // Сначала ограничиваем чтение с конца, иначе для пустого чата SQLite просматривает все сообщения базы.
+    const recent = this.db.select({ chat: messages.conversationId, meta: messages.meta })
+      .from(messages).orderBy(sql`rowid DESC`).limit(64).as("recent");
+    const actors = this.db.select({ id: sql<string>`CASE WHEN json_valid(${recent.meta}) THEN json_extract(${recent.meta}, '$.actorId') END` })
+      .from(recent).innerJoin(conversations, eq(recent.chat, conversations.id)).where(eq(conversations.documentId, id)).all();
     for (const actor of actors) priority.add(actor.id);
 
     const cards = this.db.select({ id: documents.id, title: documents.title, type: documents.type }).from(documents)
