@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Mic, Pause, TriangleAlert, X } from "lucide-react";
 import { parseCombat, speechServer, type ActiveSystem, type CombatState, type Document } from "@master-ai/shared";
 import { LocalHint } from "../play/LocalHint.js";
+import type { MusicControl } from "../audio/music-scene.js";
 import { SceneCombat } from "../play/SceneCombat.js";
 import { devicesKey, isPlayer, rememberedDevices, roles, sources, type Devices } from "./capture/devices.js";
 import { useVoice, type UpdateEvents, type Voice } from "./useVoice.js";
@@ -12,6 +13,7 @@ import "./live.css";
 
 type Props = {
   sessionId: string; documents: Document[]; playerView: boolean;
+  musicRef?: Ref<MusicControl | null>;
   finishRef?: Ref<Pick<Voice, "finish"> | null>; ending?: boolean;
   systemId?: string | null; header?: HTMLElement | null; panel?: HTMLElement | null;
   onEvents?: UpdateEvents; addNote?: AddNote;
@@ -33,7 +35,7 @@ function LastAnswer({ at, delay }: { at?: number; delay?: number }) {
 }
 
 export function LiveMode({ sessionId, documents, playerView, header, panel, systemId, onEvents, addNote, finishRef, ending,
-  system, combat, onCombat, openCard }: Props) {
+  system, combat, onCombat, openCard, musicRef }: Props) {
   const voice = useVoice(sessionId, onEvents, system);
   const { phase, stop, settings } = voice;
   const [devices, setDevices] = useState<Devices>(rememberedDevices);
@@ -50,6 +52,10 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   });
   const preview = phase === "preview" || phase === "checking";
   const active = phase === "live" || phase === "starting";
+  useImperativeHandle(musicRef, () => settings ? {
+    enabled: settings.music, voiceActive: active, saving: voice.saving,
+    toggle: () => void voice.save({ ...settings, music: !settings.music }),
+  } : null, [settings, active, voice.saving]);
   useImperativeHandle(finishRef, () => active ? { finish: voice.finish } : null, [active, voice.finish]);
   const paused = phase === "paused";
   const fault = sources.some((source) => !!voice.inputs[source]?.message);
@@ -205,8 +211,6 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
         </span>;
       })}</div>}
       {(active || paused) && settings && <>
-        <label><input type="checkbox" checked={settings.music} disabled={voice.saving}
-          onChange={() => void voice.save({ ...settings, music: !settings.music })} /> Музыка сама</label>
         <button type="button" className="btn-ghost" onClick={() => { stop(); setOpen(false); }}>Выключить голос</button>
         <div className="live-state muted">
           {paused ? "На паузе" : voice.retrying ? <span title={voice.retrying}>Распознавание не отвечает, повторяем. {voice.retrying}</span> : voice.sending ? "Распознаём…" : "Ждём речь"}

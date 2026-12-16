@@ -2,10 +2,6 @@ import { AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, type AudioTrack } from "@maste
 
 export const kindNames = { music: "Музыка", ambient: "Фон", effect: "Эффект" };
 
-export function matchesSearch(track: AudioTrack, text: string) {
-  return [track.title, track.artist, track.album].some((s) => s?.toLowerCase().includes(text.trim().toLowerCase()));
-}
-
 export function tagsText({ tags }: AudioTrack) {
   return [
     ...tags.scenes.map((s) => AUDIO_SCENES[s]),

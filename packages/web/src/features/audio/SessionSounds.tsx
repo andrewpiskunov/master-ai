@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { docToMarkdown, type AudioLink, type AudioTrack, type Document } from "@master-ai/shared";
-import { audioApi } from "../../api/audio.js";
+import { changeLink, useAudioLibrary } from "./useAudioLibrary.js";
 import { Modal } from "../../ui/Modal.js";
-import { audioError, kindNames, matchesSearch } from "./track-info.js";
+import { audioError, kindNames } from "./track-info.js";
+import { AudioSearch, SearchHeading, useAudioSearch } from "./AudioSearch.js";
 import "./audio.css";
 
 type SessionList = { tracks: AudioTrack[]; links: AudioLink[]; sessionId: string };
@@ -33,28 +34,12 @@ export function SessionSounds({ session, documents, content }: {
   session: Pick<Document, "id" | "campaignId">; documents: Pick<Document, "id" | "title" | "type">[]; content: unknown;
 }) {
   const { campaignId, id: sessionId } = session;
-  const [tracks, setTracks] = useState<AudioTrack[]>([]);
-  const [links, setLinks] = useState<AudioLink[]>([]);
+  const { visible: available, links, error: loadError } = useAudioLibrary(campaignId);
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [limit, setLimit] = useState(40);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([audioApi.list(), audioApi.links(campaignId)]).then(([list, assigned]) => {
-      if (!active) return;
-      setTracks(list ?? []);
-      setLinks(assigned ?? []);
-    }).catch((e) => { if (active) setError(audioError(e)); });
-    return () => { active = false; };
-  }, [campaignId]);
-
-  const available = useMemo(() => {
-    const excluded = new Set(links.filter((l) => l.relation === "excluded").map((l) => l.trackId));
-    return tracks.filter((t) => !excluded.has(t.id));
-  }, [tracks, links]);
   const chosen = useMemo(() => assigned({ tracks: available, links, sessionId }), [available, links, sessionId]);
   const themes = useMemo(() => {
     if (!open) return new Map<string, string>();
@@ -68,21 +53,16 @@ export function SessionSounds({ session, documents, content }: {
     }
     return titles;
   }, [open, documents, content, links]);
-  const options = open ? available.filter((t) => matchesSearch(t, text) || themes.get(t.id)?.toLowerCase().includes(text.trim().toLowerCase()))
-    .sort((a, b) => Number(themes.has(b.id)) - Number(themes.has(a.id))) : [];
+  const ordered = useMemo(() => [...available].sort((a, b) => Number(themes.has(b.id)) - Number(themes.has(a.id))), [available, themes]);
+  const search = useAudioSearch(ordered, { campaignId, active: open, aliases: themes });
+  const options = search.items;
 
   async function toggle(trackId: string) {
     setBusy(true);
     setError("");
     try {
       const current = links.find((l) => l.trackId === trackId && l.documentId === sessionId);
-      if (current) {
-        await audioApi.unlink(campaignId, current.id);
-        setLinks(links.filter((l) => l !== current));
-      } else {
-        const link = await audioApi.link(campaignId, trackId, "pinned", sessionId);
-        setLinks([...links, link]);
-      }
+      await changeLink(campaignId, trackId, "pinned", sessionId, current);
     } catch (e) {
       setError(audioError(e));
     } finally {
@@ -93,19 +73,22 @@ export function SessionSounds({ session, documents, content }: {
   return <section className="audio-session audio-tools" aria-label="Звук встречи">
     <strong>Звук встречи</strong>
     {chosen.map((t) => <span key={t.id} className="muted">{t.title}</span>)}
-    <button type="button" className="btn-ghost" onClick={() => { setText(""); setOpen(true); }}>Выбрать звуки</button>
-    {!open && error && <span role="alert">{error}</span>}
+    <button type="button" className="btn-ghost" onClick={() => { search.setText(""); setOpen(true); }}>Выбрать звуки</button>
+    {!open && (error || loadError) && <span role="alert">{error || loadError}</span>}
     {open && <Modal title="Звук встречи" className="audio-modal" onClose={() => setOpen(false)}>
-      <input type="search" autoFocus aria-label="Поиск звука" placeholder="Название, исполнитель или карточка из плана"
-        value={text} onChange={(e) => setText(e.target.value)} />
-      {error && <p role="alert">{error}</p>}
+      <AudioSearch search={search} label="Поиск звука" autoFocus />
+      {(error || loadError) && <p role="alert">{error || loadError}</p>}
       <div className="audio-options">
         {!options.length && <p className="muted">Измените запрос или добавьте записи в фонотеку.</p>}
-        {options.slice(0, limit).map((track) => <label key={track.id} className="audio-row">
+        {options.slice(0, limit).map((track) => <div key={track.id}>
+          <SearchHeading search={search} id={track.id} />
+          <label className="audio-row">
           <input type="checkbox" disabled={busy} checked={chosen.some((t) => t.id === track.id)} onChange={() => toggle(track.id)} />
           <span>{track.title} <small className="muted">{kindNames[track.kind]}
-            {themes.has(track.id) && ` · Тема из плана «${themes.get(track.id)}»`}</small></span>
-        </label>)}
+            {themes.has(track.id) && ` · Тема из плана «${themes.get(track.id)}»`}</small>
+            <small className="audio-match">{search.reasons.get(track.id)}</small></span>
+          </label>
+        </div>)}
         {options.length > limit && <button className="btn-ghost" onClick={() => setLimit(limit + 40)}>Показать ещё</button>}
       </div>
       <div className="modal-actions"><button onClick={() => setOpen(false)}>Закрыть</button></div>

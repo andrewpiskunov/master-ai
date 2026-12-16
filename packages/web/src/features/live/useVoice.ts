@@ -80,9 +80,13 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
   const epoch = useRef(0);
   const channel = useRef<BroadcastChannel>();
   const capture = useRef<Capture>();
+  const musicRevision = useRef(0);
   const [loop] = useState(() => new Analysis(
     20,
-    (force, signal) => liveApi.analyze(sessionId, force, signal),
+    (force, signal) => {
+      musicRevision.current = musicScene.revision;
+      return liveApi.analyze(sessionId, force, signal);
+    },
     (result) => {
       if (capture.current) capture.current.pending = result.pending;
       const final = capture.current?.final;
@@ -107,7 +111,9 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
         return [...result.hints, ...prev.filter((h) => !ids.has(h.id))].slice(0, 30);
       });
       if (result.events.length) onEvents?.((prev) => [...prev, ...result.events.filter((e) => !prev.some((p) => p.id === e.id))]);
-      if (options.current?.music && result.sceneChecked) musicScene.send(result.scene, result.moment);
+      if (options.current?.music && result.sceneChecked && musicRevision.current === musicScene.revision) {
+        musicScene.send(result.scene, result.moment);
+      }
     },
     (busy, error) => setAnalysis({ busy, error }),
     setWaiting,

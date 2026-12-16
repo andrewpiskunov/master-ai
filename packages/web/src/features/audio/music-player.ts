@@ -116,7 +116,12 @@ export class MusicPlayer {
   }
 
   private playFile(src?: string, gain?: number) {
-    void this.files.play(src, gain).catch(() => this.fileError());
+    void this.files.play(src, gain).catch((error) => {
+      if (error?.name === "NotAllowedError") {
+        this.events.state(false);
+        this.events.blocked();
+      } else this.fileError();
+    });
   }
 
   fileError() {

@@ -22,6 +22,7 @@ const list = [track(1), track(2)];
 beforeEach(() => {
   vi.spyOn(audioApi, "list").mockResolvedValue(list);
   vi.spyOn(audioApi, "hidden").mockResolvedValue({ count: 0 });
+  vi.spyOn(audioApi, "trackLinks").mockResolvedValue([]);
   vi.spyOn(audioApi, "links").mockResolvedValue([]);
   vi.spyOn(api, "listCampaigns").mockResolvedValue([]);
 });
@@ -67,7 +68,8 @@ it("ищет по всей фонотеке, удаляет только пос�
   fireEvent.click(within(screen.getByRole("dialog")).getByText("Удалить"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(remove).toHaveBeenCalledOnce();
-  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(screen.queryByLabelText("Удалить Трек 499")).toBeNull();
+  expect(screen.getByText("Точного совпадения нет, самые похожие")).toBeInTheDocument();
 });
 
 it("отправляет добавление и снятие массовых меток, не меняет остальное", async () => {
@@ -173,7 +175,7 @@ it("добавляет ссылки построчно, сообщает о по
   fireEvent.click(screen.getByText("Добавить"));
   expect(await screen.findByText(/Уже в фонотеке — 1.*карандаш/)).toBeInTheDocument();
   expect(add.mock.calls.flat()).toEqual(["https://youtu.be/abcdefghijk", "https://youtu.be/abcdefghijk?t=42"]);
-  fireEvent.click(screen.getByLabelText("Изменить Трек 4"));
+  await act(async () => { fireEvent.click(screen.getByLabelText("Изменить Трек 4")); });
   expect(screen.getByLabelText("Вид")).toBeDisabled();
 });
 
@@ -224,6 +226,20 @@ async function game(items: AudioTrack[]) {
 
 const press = (label: string) => fireEvent.click(screen.getByLabelText(label));
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+it("оставляет встроенный плеер YouTube видимым при показе игрокам, скрывает название в панели", async () => {
+  const players = stubPlayer();
+  const { rerender, container } = await game([video(1)]);
+  press("Воспроизвести");
+  await tick(0);
+  const { events } = players[0].options;
+  act(() => { events.onReady(); events.onStateChange({ data: 1 }); });
+  const frame = container.querySelector("iframe");
+  rerender(<AudioPlayer campaignId="c" sessionId="s" playerView />);
+  expect(frame).toBeVisible();
+  expect(players[0].destroy).not.toHaveBeenCalled();
+  expect(container.innerHTML).not.toContain("Трек 1");
+});
 
 it("затухает файл → YouTube → файл, синхронизирует время, повтор, паузу и громкость", async () => {
   const players = stubPlayer();
@@ -359,7 +375,7 @@ it("при прослушивании в фонотеке оставляет о�
   await waitFor(() => expect(players).toHaveLength(2));
   expect(players[0].destroy).toHaveBeenCalledOnce();
   expect(container.querySelectorAll("iframe")).toHaveLength(1);
-  press("Изменить Трек 1");
+  await act(async () => { press("Изменить Трек 1"); });
   expect(players[1].destroy).toHaveBeenCalledOnce();
   expect(container.querySelector("iframe")).toBeNull();
 });

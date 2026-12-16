@@ -35,7 +35,8 @@ describe("usePlayerScreen", () => {
     const player = new TestBroadcastChannel(playerChannelName(channelId));
     act(() => player.postMessage({ type: "ready", channelId }));
     await waitFor(() => expect(controller.sent.at(-1)).toEqual({ type: "state", channelId, image: null, captionVisible: false }));
-    act(() => result.current.show({ ...picture, secret: "Заметки мастера" } as typeof picture));
+    act(() => result.current.show({ ...picture, secret: "Заметки мастера" } as typeof picture, false, "secret-card"));
+    expect(result.current.cardId).toBe("secret-card");
     expect(result.current.image).toEqual(picture);
     expect(controller.sent.at(-1)).toEqual({ type: "state", channelId, image: picture, captionVisible: false });
     act(() => result.current.show(secondPicture, true));
