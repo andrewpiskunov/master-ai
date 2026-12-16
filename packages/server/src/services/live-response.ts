@@ -1,0 +1,108 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  AudioMoodSchema, AudioSceneSchema, LiveMomentSchema,
+  type LiveEvent, type LiveHint, type LiveScene, type LiveSettings, type SystemCheck, type SystemRule, type Utterance,
+} from "@master-ai/shared";
+import { ruleTokens } from "./russian-stemmer.js";
+
+const short = (limit: number) => z.string().trim().min(1).transform((text) => text.replace(/\s+/g, " ").slice(0, limit));
+const number = z.number().int().positive();
+const items = z.array(z.unknown()).catch([]);
+const answer = z.object({
+  summary: short(600).optional().catch(undefined),
+  scene: AudioSceneSchema.nullish().catch(undefined),
+  moods: items,
+  energy: z.number().int().min(1).max(5).nullable().catch(null),
+  confidence: z.number().min(0).max(1).optional().catch(undefined),
+  moment: LiveMomentSchema.nullable().catch(null),
+  utterances: items, events: items, hints: items,
+});
+const classification = z.object({ n: number, relevant: z.boolean(), speaker: short(120).nullable().catch(null) });
+const event = z.object({ n: number, title: short(200), important: z.boolean().catch(false) });
+const hint = z.object({ title: short(160), check: short(300), outcomes: items, rule: number.nullable().catch(null) });
+const outcome = z.object({ name: short(80), text: short(600) });
+
+function outcomes(raw: unknown[], checks: SystemCheck[]): LiveHint["outcomes"] {
+  const values = raw.flatMap((item) => {
+    const parsed = outcome.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+  if (!checks.length) return values.slice(0, 3);
+  // Набор названий должен относиться к одной проверке. Для ходов с тремя
+  // диапазонами потеря среднего исхода меняет смысл хода.
+  for (const check of checks) {
+    const valid = new Map<string, string>();
+    for (const { name, text } of values) {
+      const match = check.outcomes.find((o) => o.name.toLowerCase() === name.toLowerCase() || o.id === name);
+      if (match) valid.set(match.name, text);
+    }
+    const min = check.kind === "bands" && check.outcomes.length === 3 ? 3 : 2;
+    if (valid.size >= min) return [...valid].slice(0, 3).map(([name, text]) => ({ name, text }));
+  }
+  return [];
+}
+
+export function sameEvent(left: string, right: string): boolean {
+  const negative = /(?:^|\s)не\s/iu;
+  if (negative.test(left) !== negative.test(right)) return false;
+  const words = (s: string) => new Set(ruleTokens(s).map(({ stem }) => stem));
+  const a = words(left), b = words(right);
+  if (!a.size || !b.size) return left.toLowerCase() === right.toLowerCase();
+  const common = [...a].filter((word) => b.has(word)).length;
+  return common * 2 / (a.size + b.size) >= 0.7;
+}
+
+type Context = { included: Utterance[]; rules: SystemRule[]; checks: SystemCheck[] };
+
+export function parseLiveResponse(
+  text: string, { included, rules, checks }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
+) {
+  const wrapped = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
+  const raw = wrapped.slice(wrapped.indexOf("{"), wrapped.lastIndexOf("}") + 1);
+  const data = answer.parse(JSON.parse(raw));
+  const changes = new Map<number, Utterance>();
+  for (const item of data.utterances) {
+    const parsed = classification.safeParse(item);
+    if (!parsed.success) continue;
+    const { n, relevant, speaker } = parsed.data;
+    const u = included[n - 1];
+    if (!u || u.relevant !== null || changes.has(n)) continue;
+    changes.set(n, { ...u, relevant, speaker: u.speaker ?? (relevant ? speaker : null) });
+  }
+  if (!data.summary && !changes.size) throw new Error("Нет сводки и разобранных реплик");
+  const inGame = !changes.size || [...changes.values()].some((u) => u.relevant);
+  const moment = inGame ? data.moment : null;
+  const moods = data.moods.flatMap((value) => {
+    const mood = AudioMoodSchema.safeParse(value);
+    return mood.success ? [mood.data] : [];
+  });
+  const scene: LiveScene = inGame ? {
+    summary: data.summary ?? previous.summary,
+    scene: data.scene === undefined ? previous.scene : data.scene,
+    moods: [...new Set(moods)].slice(0, 3), energy: data.energy, confidence: data.confidence,
+  } : previous;
+  const events: Omit<LiveEvent, "id">[] = [];
+  if (settings.journal) for (const item of data.events) {
+    const parsed = event.safeParse(item);
+    if (!parsed.success) continue;
+    const { n, title, important } = parsed.data;
+    const u = changes.get(n);
+    if (u?.relevant) events.push({ sessionId: u.sessionId, at: u.startedAt, title, important });
+  }
+  const hints: LiveHint[] = [];
+  if (settings.hints && moment) for (const item of data.hints) {
+    const parsed = hint.safeParse(item);
+    if (!parsed.success) continue;
+    const { title, check, rule } = parsed.data;
+    const source = rule && rules[rule - 1];
+    const results = outcomes(parsed.data.outcomes, checks);
+    if (results.length < 2) continue;
+    hints.push({
+      id: randomUUID(), moment, title, check, outcomes: results, createdAt,
+      rule: source ? { id: source.id, title: [source.bookTitle, source.path.join(" → ")].filter(Boolean).join(": "), page: source.page } : null,
+    });
+    if (hints.length === 2) break;
+  }
+  return { scene, moment, hints, events, changes: [...changes.values()] };
+}

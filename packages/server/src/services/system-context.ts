@@ -16,24 +16,28 @@ export function imageDocumentText(doc: Document, campaigns?: CampaignService) {
   return proseMirrorToText(doc.contentJson) + sheetPrompt(doc, system);
 }
 
+export function describeRule(r: SystemRule): string {
+  return `${r.bookTitle ? r.bookTitle + ": " : ""}${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`;
+}
+
 // Разделы передаём целиком: оборванное правило ИИ может дополнить выдумкой.
 // Не поместившийся раздел пропускаем, следующий может оказаться короче.
 function fitRules(rules: SystemRule[]): string[] {
   let left = MAX_RULES;
-  const texts = rules.map((r) => `${r.bookTitle ? r.bookTitle + ": " : ""}${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`);
+  const texts = rules.map(describeRule);
   const fitted = texts.filter((text) => text.length <= left && ((left -= text.length), true));
   return fitted.length || !texts.length ? fitted : [`${texts[0].slice(0, MAX_RULES)}…\n(раздел показан не полностью)`];
 }
 
-function describeCheck(check: SystemCheck): string {
+export function describeCheck(check: SystemCheck, compact = false): string {
   const roll = check.kind === "pool" ? `пул d${check.die}, успех с ${check.successAt}`
     : check.kind === "under" ? `${check.dice} не выше значения` : check.dice;
   const outcomes = check.outcomes.map((outcome) => {
     const ranges = check.kind === "bands" ? check.bands.filter((b) => b.outcome === outcome.id)
       .map((b) => `[${b.min ?? "−∞"}…${b.max ?? "+∞"}] `).join("") : "";
-    return `${ranges}${outcome.name}${outcome.description ? " — " + outcome.description : ""}`;
+    return `${ranges}${outcome.name}${!compact && outcome.description ? " — " + outcome.description : ""}`;
   });
-  return [`${check.name} (${roll})`, check.when, check.basis, ...outcomes].filter(Boolean).join(" · ");
+  return [`${check.name} (${roll})`, !compact && check.when, compact ? check.basis.slice(0, 120) : check.basis, ...outcomes].filter(Boolean).join(" · ");
 }
 
 // Без истории (приветствие и итоги) нужна только выжимка. Пустая строка
@@ -59,7 +63,7 @@ export function buildSystemContext(systems: GameSystemService, systemId?: string
     intro + instructions,
     core,
     checks.length && "Проверки и исходы",
-    ...checks.map(describeCheck),
+    ...checks.map((check) => describeCheck(check)),
     examples.length && "Образцы ответов",
     ...examples.map((e) => `${e.situation}\n${e.answer}`),
   ].filter(Boolean).join("\n\n");

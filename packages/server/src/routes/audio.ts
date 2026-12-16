@@ -11,7 +11,7 @@ import { suggestScene, suggestTags } from "../services/audio-ai.js";
 import { youtubeId } from "../services/audio-youtube.js";
 import type { RouteDependencies } from "./dependencies.js";
 
-type Dependencies = Pick<RouteDependencies, "audioSvc" | "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "llmFor" | "trackUsage">;
+type Dependencies = Pick<RouteDependencies, "audioSvc" | "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "liveSvc" | "llmFor" | "trackUsage">;
 
 const params = z.object({ id: AudioIdSchema });
 const contentType = /^(audio\/[^;\s]+|application\/octet-stream)(?:\s*;|$)/i;
@@ -64,7 +64,7 @@ async function sendAudio(req: FastifyRequest, reply: FastifyReply, { audioSvc }:
 }
 
 export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): void {
-  const { audioSvc, campaignsSvc, documentsSvc, conversationsSvc } = deps;
+  const { audioSvc, campaignsSvc, documentsSvc, conversationsSvc, liveSvc } = deps;
   const tracks = "/api/audio/tracks";
   const links = "/api/campaigns/:id/audio/links";
 
@@ -156,7 +156,7 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
         throw new AudioError(404, "Выберите игровую сессию этой кампании.");
       }
       const conversation = conversationsSvc.getOrCreateForDocument(campaignId, sessionId);
-      const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id));
+      const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id), liveSvc.events(sessionId));
       return { scene, tracks: pickAudio(scene, audioSvc.list(), audioSvc.links(campaignId), history).slice(0, 5) };
     });
   });

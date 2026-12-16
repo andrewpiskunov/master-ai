@@ -31,6 +31,7 @@ import type { ProposalService } from "./proposals.js";
 import type { UsageService } from "./usage.js";
 import type { MediaService } from "./media.js";
 import type { WorkshopImageService } from "./workshop-images.js";
+import type { LiveService } from "./live.js";
 
 const TEMPLATES_BLOCK = Object.entries(DOCUMENT_TEMPLATES)
   .map(([type, tpl]) => `Шаблон для ${type}:\n${tpl}`)
@@ -80,7 +81,7 @@ export class BrainstormService {
   private consistencyCache = new Map<string, { hash: string; result: { issues: ConsistencyIssue[] } }>();
 
   constructor(
-    private deps: { llmFor: (campaignId: string) => LLMProvider; conversations: ConversationService; proposals: ProposalService; documents: DocumentService; campaigns: CampaignService; usage?: UsageService; media?: MediaService; imageAttachments?: WorkshopImageService },
+    private deps: { llmFor: (campaignId: string) => LLMProvider; conversations: ConversationService; proposals: ProposalService; documents: DocumentService; campaigns: CampaignService; usage?: UsageService; media?: MediaService; imageAttachments?: WorkshopImageService; live?: LiveService },
   ) {}
 
   // Колбэк учёта токенов для запроса от имени кампании.
@@ -225,7 +226,7 @@ export class BrainstormService {
     // Лог событий игрового чата; для старых сессий — ручной текстовый лог из fields.
     const conv = this.deps.conversations.getOrCreateForDocument(sess.campaignId, sessionId);
     const msgs = this.deps.conversations.listMessages(conv.id);
-    const gameLog = gameLogText(msgs);
+    const gameLog = gameLogText(msgs, this.deps.live?.events(sessionId));
     const legacy = typeof sess.fields?.sessionLog === "string" ? sess.fields.sessionLog : "";
     const log = (gameLog || legacy).slice(0, 4000);
     const chatTail = msgs.slice(-30)

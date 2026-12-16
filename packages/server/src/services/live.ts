@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
   LiveSceneSchema, LiveSettingsSchema,
@@ -82,6 +82,36 @@ export class LiveService {
 
   events(sessionId: string): LiveEvent[] {
     return this.db.select().from(liveEvents).where(eq(liveEvents.sessionId, sessionId)).orderBy(asc(liveEvents.at)).all();
+  }
+
+  patchEvent(sessionId: string, id: string, patch: Partial<Pick<LiveEvent, "title" | "important">>): LiveEvent | undefined {
+    return this.db.update(liveEvents).set(patch)
+      .where(and(eq(liveEvents.sessionId, sessionId), eq(liveEvents.id, id))).returning().get();
+  }
+
+  deleteEvent(sessionId: string, id: string): boolean {
+    return this.db.delete(liveEvents).where(and(eq(liveEvents.sessionId, sessionId), eq(liveEvents.id, id))).run().changes > 0;
+  }
+
+  expireUtterances(sessionId: string, since: string): Utterance[] {
+    return this.db.update(utterances).set({ relevant: false })
+      .where(and(eq(utterances.sessionId, sessionId), isNull(utterances.relevant), lt(utterances.startedAt, since)))
+      .returning().all() as Utterance[];
+  }
+
+  recentUtterances(sessionId: string, since: string): Utterance[] {
+    return this.db.select().from(utterances)
+      .where(and(eq(utterances.sessionId, sessionId), gte(utterances.startedAt, since)))
+      .orderBy(asc(utterances.startedAt), asc(utterances.id)).all() as Utterance[];
+  }
+
+  saveAnalysis(sessionId: string, scene: LiveScene, changes: Utterance[], events: Omit<LiveEvent, "id">[]) {
+    return this.db.transaction((tx) => {
+      const live = new LiveService(tx);
+      live.saveScene(sessionId, scene);
+      const updated = changes.map(({ id, relevant, speaker }) => live.patchUtterance(sessionId, id, { relevant, speaker })!);
+      return { utterances: updated, events: events.map((event) => live.addEvent(event)) };
+    });
   }
 
   addEvent(event: Omit<LiveEvent, "id">): LiveEvent {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, AudioGenreSchema, AudioMoodSchema, AudioSceneRequestSchema,
-  AudioSceneSchema, AudioTagsSchema, gameLogText, type AudioTags, type ConversationMessage, type Document,
+  AudioSceneSchema, AudioTagsSchema, gameLogText, type AudioTags, type ConversationMessage, type Document, type LiveEvent,
 } from "@master-ai/shared";
 import type { RouteDependencies } from "../routes/dependencies.js";
 import { AudioError } from "./audio-files.js";
@@ -63,9 +63,9 @@ export async function suggestTags(deps: Dependencies, ids: string[], campaignId?
   return deps.audioSvc.applySuggestions(suggestions);
 }
 
-export async function suggestScene(deps: Dependencies, session: Document, messages: ConversationMessage[]) {
+export async function suggestScene(deps: Dependencies, session: Document, messages: ConversationMessage[], live: LiveEvent[]) {
   const plan = proseMirrorToText(session.contentJson).slice(0, 3900);
-  const events = gameLogText(messages).slice(-2000);
+  const events = gameLogText(messages, live).slice(-2000);
   const chat = messages.map((m) => `${m.role}: ${m.content}`).join("\n").slice(-(11900 - plan.length - events.length));
   const content = `План сессии\n${plan}\nПоследние события\n${events}\nПоследние сообщения\n${chat}`;
   const task = `Какая музыка подойдёт к текущей сцене? Ориентируйся на последние события и сообщения.

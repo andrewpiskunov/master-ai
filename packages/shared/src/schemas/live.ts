@@ -78,6 +78,7 @@ export type LiveSettings = z.infer<typeof LiveSettingsSchema>;
 // Что сейчас происходит за столом: обновляется после каждого анализа.
 export const LiveSceneSchema = z.object({
   summary: z.string().max(2_000).default(""),
+  confidence: z.number().min(0).max(1).optional(),
   scene: AudioSceneSchema.nullable().default(null),
   moods: z.array(AudioMoodSchema).max(3).default([]),
   energy: z.number().int().min(1).max(5).nullable().default(null),
@@ -124,6 +125,7 @@ export type LiveState = z.infer<typeof LiveStateSchema>;
 // busy — предыдущий анализ ещё идёт, failed — ИИ не ответил или ответ не разобрался.
 export const LiveAnalysisSchema = z.object({
   status: z.enum(["done", "idle", "busy", "failed"]),
+  moment: LiveMomentSchema.nullable().optional(),
   message: z.string().default(""),
   scene: LiveSceneSchema,
   hints: z.array(LiveHintSchema).max(3).default([]),

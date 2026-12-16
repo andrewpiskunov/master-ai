@@ -58,7 +58,8 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   const trackUsage: RouteDependencies["trackUsage"] = (campaignId, feature) => ({
     onUsage: (u) => { if (campaignId) usageSvc.record(campaignId, feature, u); },
   });
-  const brainstormSvc = new BrainstormService({ llmFor, conversations: conversationsSvc, proposals: proposalsSvc, documents: documentsSvc, campaigns: campaignsSvc, usage: usageSvc, media: mediaSvc, imageAttachments: workshopImagesSvc });
+  const liveSvc = new LiveService(deps.db);
+  const brainstormSvc = new BrainstormService({ llmFor, conversations: conversationsSvc, proposals: proposalsSvc, documents: documentsSvc, campaigns: campaignsSvc, usage: usageSvc, media: mediaSvc, imageAttachments: workshopImagesSvc, live: liveSvc });
   const routes: RouteDependencies = {
     sqlite: deps.sqlite,
     cliProvider: getCliProviderInfo(),
@@ -71,7 +72,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     workshopImagesSvc,
     systemsSvc: campaignsSvc.systems,
     audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
-    liveSvc: new LiveService(deps.db),
+    liveSvc,
     speechStore: new SpeechStore(deps.db),
     brainstormSvc,
     linksSvc: new LinkService(deps.db),
