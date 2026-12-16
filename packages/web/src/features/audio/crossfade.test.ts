@@ -12,6 +12,17 @@ function deck() {
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
+it("сводит треки срочного перехода за 400 мс", async () => {
+  const a = deck(), b = deck();
+  const player = new Crossfade(a, b, 0.8);
+  await player.play("1");
+  await player.play("2", 1, 400);
+  vi.advanceTimersByTime(200);
+  expect([a.volume, b.volume]).toEqual([0.4, 0.4]);
+  vi.advanceTimersByTime(200);
+  expect([a.volume, b.paused]).toEqual([0.8, true]);
+});
+
 it("смешивает два трека 3 секунды с учётом изменений общей громкости", async () => {
   const a = deck(), b = deck();
   const player = new Crossfade(a, b, 0.8);

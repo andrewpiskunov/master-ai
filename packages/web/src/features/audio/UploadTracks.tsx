@@ -4,6 +4,7 @@ import type { AudioTrack } from "@master-ai/shared";
 import { Button, EmptyState, ErrorMessage, Row, Segments } from "../../ui/Controls.js";
 import { Modal } from "../../ui/Modal.js";
 import { YouTubeLinks } from "./YouTubeLinks.js";
+import { MusicCollections } from "./MusicCollections.js";
 import { audioApi } from "../../api/audio.js";
 import { estimateEnergy, measureLoudness } from "./energy.js";
 import { kindNames } from "./track-info.js";
@@ -11,10 +12,11 @@ import { kindNames } from "./track-info.js";
 type Job = { id: number; name: string; progress?: number; error?: string; done?: boolean };
 type Queued = { file: File; id: number; kind: AudioTrack["kind"] };
 
-export function UploadTracks({ onUpload, open, onClose }: {
+export function UploadTracks({ onUpload, open, onClose, tracks = [] }: {
+  tracks?: AudioTrack[];
   open: boolean; onClose: () => void; onUpload: (track: AudioTrack) => void;
 }) {
-  const [mode, setMode] = useState<"file" | "youtube">("file");
+  const [mode, setMode] = useState<"file" | "youtube" | "collection">("file");
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -91,9 +93,11 @@ export function UploadTracks({ onUpload, open, onClose }: {
   return <>
     {drag && <div className="audio-drop">Перетащите файлы сюда · {kindNames[kind]}</div>}
     {!open && progress}
-    {open && <Modal title="Добавить трек" onClose={onClose} footer={<Button onClick={onClose}>Готово</Button>}>
+    {open && <Modal title="Добавить трек" className={mode === "collection" ? "collection-modal" : "audio-upload"} onClose={onClose}
+      footer={<Button onClick={onClose}>Готово</Button>}>
       <div className="ui-stack">
-        <Segments label="Источник" value={mode} onChange={setMode} options={{ file: "С компьютера", youtube: "YouTube" }} />
+        <Segments label="Источник" value={mode} onChange={setMode} options={{ file: "С компьютера", youtube: "YouTube", collection: "Подборки" }} />
+        {mode === "collection" && <MusicCollections tracks={tracks} onAdd={onUpload} />}
         <div hidden={mode !== "file"}>
           <div className="ui-stack">
             <Segments label="Вид загружаемых файлов" value={kind} onChange={setKind} options={kindNames} />

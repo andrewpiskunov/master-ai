@@ -47,8 +47,9 @@ export class SpeechStore {
     return hash("local-speech");
   }
 
-  config(): SpeechConfig | null {
+  config(onlyLocal?: LocalModel): SpeechConfig | null {
     const { active, language, cloud } = this.read();
+    if (onlyLocal && active !== onlyLocal) return null;
     const local = this.localSpeech;
     if (active === "cloud") return cloud;
     if (!active || !local) return null;

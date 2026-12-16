@@ -6,9 +6,11 @@ type Block = { samples: Float32Array; at: number; level: number; voiced: boolean
 export type Phrase = { samples: Float32Array; startedAt: number; endedAt: number };
 
 const preRoll = 300 / blockMs;
-const pause = 700 / blockMs;
+const pause = 460 / blockMs;
 const minimum = 260 / blockMs;
-const maximum = 25_000 / blockMs;
+const maximum = 3000 / blockMs;
+const previewLimit = maximum - 400 / blockMs;
+const previewInterval = 380;
 const noiseWindow = 500 / blockMs;
 
 export function rms(samples: Float32Array): number {
@@ -37,13 +39,25 @@ export class Segmenter {
   private quiet = 0;
   private floor = 0;
   private last = -Infinity;
+  private lastPreview = -Infinity;
   private calibrated = false;
+  private continuation = false;
   speaking = false;
+
+  // Снимок не расходует буфер обычного распознавания. Последние 400 мс
+  // оставляем свободными для окончательного запроса при заполнении буфера.
+  preview() {
+    if (!this.speaking || this.quiet || this.blocks.length < 880 / blockMs ||
+      this.blocks.length > previewLimit || this.last - this.lastPreview < previewInterval) return;
+    this.lastPreview = this.last;
+    const remaining = Math.floor((previewLimit - this.blocks.length) * blockMs / previewInterval);
+    return { ...join(this.blocks), remaining };
+  }
 
   // При обрыве потока завершающей паузы уже не будет.
   finish(): Phrase | undefined {
     const phrase = this.blocks.slice(0, this.blocks.length - this.quiet);
-    if (this.speaking && phrase.filter((b) => b.voiced).length >= minimum) return join(phrase);
+    if (this.speaking && phrase.filter((b) => b.voiced).length >= (this.continuation ? 1 : minimum)) return join(phrase);
   }
 
   push(samples: Float32Array, at: number, level = rms(samples)): Phrase | undefined {
@@ -51,6 +65,7 @@ export class Segmenter {
     if (at - this.last > blockMs * 2) {
       this.blocks = [];
       this.speaking = this.calibrated = false;
+      this.continuation = false;
     }
     this.last = at;
     const block = { samples, at, level, voiced: false };
@@ -71,27 +86,37 @@ export class Segmenter {
     }
     this.speaking = true;
     this.quiet = block.voiced ? 0 : this.quiet + 1;
-    if (this.blocks.length === preRoll + noiseWindow && steadyNoise(this.blocks.slice(preRoll))) {
+    if (!this.continuation && this.blocks.length === preRoll + noiseWindow && steadyNoise(this.blocks.slice(preRoll))) {
       this.floor = level;
       this.speaking = false;
       this.blocks = this.blocks.slice(-preRoll);
       for (const b of this.blocks) b.voiced = false;
       return;
     }
-    if (this.quiet >= pause) {
+    // У распознавателей пакетный вход. Длинные реплики отдаём по небольшой
+    // паузе между словами, короткие — после обычной паузы.
+    if (this.quiet >= pause || (this.blocks.length - this.quiet >= 1300 / blockMs && this.quiet >= 140 / blockMs)) {
+      const phrase = this.finish();
       this.speaking = false;
-      const end = this.blocks.length - this.quiet;
-      const phrase = this.blocks.slice(0, end);
-      this.blocks = this.blocks.slice(-preRoll);
-      if (phrase.filter((b) => b.voiced).length < minimum) return;
-      return join(phrase);
+      this.continuation = false;
+      this.blocks = this.blocks.slice(-Math.min(preRoll, this.quiet));
+      return phrase;
     }
     if (this.blocks.length >= maximum) {
-      // Ищем минимум за последние две секунды, оставляя хвост для продолжения.
-      let cut = maximum - 1;
-      for (let i = cut - 1; i >= maximum - 2000 / blockMs; i--) {
-        if (this.blocks[i].level < this.blocks[cut].level) cut = i;
+      // Тихий участок длиной 140 мс лучше одиночного провала между звуками
+      // одного слова. У продолжения оставляем хотя бы 200 мс без повторов.
+      let cut = maximum - 1 - 200 / blockMs;
+      const energy = (i: number) => {
+        let total = 0;
+        for (let n = i - 3; n <= i + 3; n++) total += this.blocks[n].level;
+        return total;
+      };
+      let best = energy(cut);
+      for (let i = cut - 1; i >= 1500 / blockMs; i--) {
+        const sum = energy(i);
+        if (sum < best) { cut = i; best = sum; }
       }
+      this.continuation = true;
       return join(this.blocks.splice(0, cut + 1));
     }
   }

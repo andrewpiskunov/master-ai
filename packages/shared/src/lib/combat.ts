@@ -217,7 +217,8 @@ export function combatPrompt(raw: unknown, system?: ActiveSystem) {
       const v = c.tracks[t.id];
       return v ? [`${t.name} ${v.value}${v.max === null ? "" : "/" + v.max}`] : [];
     });
-    const details = [order === "sides" && c.side, order === "free" && (c.acted ? "сходил" : "ещё не ходил"), ...values, c.conditions].filter(Boolean);
+    const details = [c.side, order === "initiative" && "инициатива " + c.init,
+      order === "free" && (c.acted ? "сходил" : "ещё не ходил"), ...values, c.conditions].filter(Boolean);
     return c.name + (details.length ? " — " + details.join(", ") : "");
   });
   return `Бой (только для мастера, важнее листов): раунд ${state.round}, ${turn}. ${rows.join("; ")}`.replace(/\s+/g, " ").slice(0, 4000);

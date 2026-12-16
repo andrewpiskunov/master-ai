@@ -10,14 +10,14 @@ import { textToDoc } from "../services/proposals.js";
 const opened: { app: ReturnType<typeof buildApp>; sqlite: ReturnType<typeof createDb>["sqlite"] }[] = [];
 afterEach(async () => { for (const f of opened.splice(0)) { await f.app.close(); f.sqlite.close(); } });
 
-function setup() {
+function setup(answer = "Ответ") {
   const { db, sqlite } = createDb(":memory:");
   const campaigns = new CampaignService(db);
   const documents = new DocumentService(db);
   const campaign = campaigns.create({ name: "Маяк", description: "BRIEF: северная готика, магия требует цены." });
   const session = documents.create({ campaignId: campaign.id, type: "session", title: "Сессия 1", contentJson: textToDoc("SERVER_CURRENT_SESSION_PLAN") });
   const seen: CompleteInput[] = [];
-  const app = buildApp({ db, llm: { async *complete(input) { seen.push(input); yield "Ответ"; } } });
+  const app = buildApp({ db, llm: { async *complete(input) { seen.push(input); yield answer; } } });
   opened.push({ app, sqlite });
   const create = (title: string, content: string, type = "npc", campaignId = campaign.id) =>
     documents.create({ campaignId, type, title, contentJson: textToDoc(content) });
@@ -39,6 +39,37 @@ function context(input: CompleteInput) {
 }
 
 describe("game assistant campaign context", () => {
+  it("отличает присутствующих от закреплённых и отделяет служебные действия от решений игроков", async () => {
+    const f = setup();
+    const inn = f.create("Кривой Якорь", "Трактир у причала", "location");
+    const keeper = f.create("Роланд", "Хозяин");
+    f.documents.update(f.session.id, { fields: { pins: [keeper.id], combat: { combatants: [
+      { name: "Мира", hp: 12, side: "Герои", init: 18 }, { name: "Барс", hp: 8, side: "Противники", init: 12 },
+    ] } } });
+    const input = await start(f, "Мы вошли в Кривой Якорь");
+    const system = input.system!;
+    expect(system).not.toContain("не пиши НИЧЕГО, кроме служебного log-блока");
+    expect(system).toContain("Выбор действий персонажей оставь игрокам");
+    expect(system).toContain('"scene":"tavern"');
+    expect(system).toContain('"present":["' + inn.title + '"]');
+    expect(system).toContain('"pinned":["' + keeper.title + '"]');
+    expect(system).toContain("Мира — Герои, инициатива 18");
+    expect(system).toContain("Барс — Противники, инициатива 12");
+    expect(system).toContain("combat|chase|travel");
+  });
+  it("оставляет действия мастеру отдельным предложением и отбрасывает неизвестные операции", async () => {
+    const change = { kind: "track", target: "Страж", track: "hp", value: 7 };
+    const f = setup("Проверим последствия.\n```table\n" + JSON.stringify([change, { kind: "delete", target: "Страж" },
+      { kind: "track", target: "Страж", track: "hp", value: "пять" }]) + "\n```");
+    const input = await start(f, "У стража осталось семь хитов");
+    expect(input.system).toContain("```table");
+    const conv = f.conversations.getOrCreateForDocument(f.campaign.id, f.session.id);
+    await expect.poll(() => f.conversations.listMessages(conv.id).at(-1)).toMatchObject({
+      role: "assistant", content: "Проверим последствия.",
+      meta: { plan: { version: f.session.updatedAt, actions: [change] } },
+    });
+    expect(f.documents.get(f.session.id)?.fields.combat).toBeUndefined();
+  });
   it("uses latest full campaign documents, fields and statuses with IDs and brief despite a stale client plan", async () => {
     const f = setup();
     for (const type of ["npc", "pc", "location", "scene", "secret", "item", "reference"]) {

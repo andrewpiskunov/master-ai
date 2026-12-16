@@ -48,6 +48,8 @@ export class MusicPlayer {
     else this.files.current.currentTime = seconds;
   }
 
+  get fileTime() { return this.files.current.currentTime; }
+
   private cancelTransition() {
     clearInterval(this.transition);
     this.transition = undefined;
@@ -69,7 +71,8 @@ export class MusicPlayer {
     if (this.files.current.src) this.files.pause();
   }
 
-  play(track: AudioTrack, resume = false) {
+  play(track: AudioTrack, resume = false, fast = false) {
+    const duration = fast ? 400 : 3000;
     if (resume && this.loaded === track.id) {
       if (this.video) this.video.play();
       else this.playFile();
@@ -82,21 +85,21 @@ export class MusicPlayer {
       const gain = this.gain;
       clearInterval(this.transition);
       this.transition = setInterval(() => {
-        this.gain = Math.max(0, gain - (Date.now() - start) / 3000);
+        this.gain = Math.max(0, gain - (Date.now() - start) / duration);
         this.setVolume(this.volume);
-        if (!this.gain) this.start(track);
+        if (!this.gain) this.start(track, duration);
       }, 25);
-    } else this.start(track);
+    } else this.start(track, duration);
   }
 
-  private start(track: AudioTrack) {
+  private start(track: AudioTrack, duration: number) {
     this.cancelTransition();
     this.video?.destroy();
     this.video = undefined;
     this.loaded = track.id;
     if (track.source !== "youtube") {
       this.setVolume(this.volume);
-      this.playFile(audioApi.file(track.id), trackGain(track));
+      this.playFile(audioApi.file(track.id), trackGain(track), duration);
       return;
     }
     this.files.pause();
@@ -115,8 +118,8 @@ export class MusicPlayer {
     void this.video.start(track.externalId!);
   }
 
-  private playFile(src?: string, gain?: number) {
-    void this.files.play(src, gain).catch((error) => {
+  private playFile(src?: string, gain?: number, duration?: number) {
+    void this.files.play(src, gain, duration).catch((error) => {
       if (error?.name === "NotAllowedError") {
         this.events.state(false);
         this.events.blocked();

@@ -117,7 +117,12 @@ export class TransferService {
       },
       documents: docs.map((d) => ({ ...d, contentJson: JSON.parse(d.contentJson), fields: JSON.parse(d.fields) })),
       conversations: convs,
-      messages: msgs.map((m) => ({ ...m, meta: JSON.parse(m.meta) })),
+      messages: msgs.map((m) => {
+        const meta = JSON.parse(m.meta);
+        // Незавершённое предложение привязано к этой сессии и может содержать локальный путь.
+        if (meta && typeof meta === "object") delete meta.imageReview;
+        return { ...m, meta };
+      }),
       proposals: props.map((p) => ({ ...p, fields: JSON.parse(p.fields) })),
       links: lnks,
       llmUsage: usage,
@@ -270,7 +275,11 @@ export class TransferService {
         const cid = typeof m.conversationId === "string" ? convId.get(m.conversationId) : undefined;
         if (!cid) continue; // сообщение осиротевшей беседы — пропускаем
         const meta = m.meta && typeof m.meta === "object" && !Array.isArray(m.meta) ? { ...m.meta as Record<string, unknown> } : {};
+        delete meta.imageReview;
         if ("actorId" in meta) meta.actorId = mapDoc(meta.actorId) ?? undefined;
+        if (meta.table && typeof meta.table === "object" && "documents" in meta.table && Array.isArray(meta.table.documents)) {
+          meta.table = { ...meta.table, documents: meta.table.documents.map(mapDoc).filter(Boolean).slice(0, 20) };
+        }
         if (meta.images !== undefined) {
           const refs = z.array(ImageAttachmentSchema).max(MAX_MESSAGE_IMAGES).parse(meta.images);
           meta.images = refs.map((ref) => {

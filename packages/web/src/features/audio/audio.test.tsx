@@ -209,6 +209,101 @@ it("выбирает вид при загрузке, фильтрует, пок�
   expect(await screen.findByText("Трек 7")).toBeInTheDocument();
 });
 
+it("показывает подборки без обращения к YouTube, проверяет выбор и не добавляет повторно имеющийся трек", async () => {
+  const players = stubPlayer();
+  vi.mocked(audioApi.list).mockResolvedValue([{ ...video(1), externalId: "5GUiNoIm0E4", title: "Моя тема" }]);
+  const row = { ...video(2), title: "Silver For Monsters", externalId: "jRG0gyVFP60" };
+  const add = vi.spyOn(audioApi, "collection").mockRejectedValueOnce(Object.assign(Error("Фонотека занята"), { name: "ApiError" }))
+    .mockResolvedValue({ added: 1, tracks: [row] });
+  render(<MusicPage />);
+  await screen.findByText("Моя тема");
+  fireEvent.click(screen.getByText("Добавить"));
+  const modal = within(screen.getByRole("dialog"));
+  fireEvent.click(modal.getByText("Подборки"));
+  expect(modal.getByLabelText("Выбрать Kaer Morhen")).toBeDisabled();
+  const taverns = modal.getByRole("link", { name: "Таверны и гвинт" });
+  expect(taverns).toHaveAttribute("href", "https://www.youtube.com/playlist?list=PL0VsYCSrVyE0GNUaW1eU4Ax8KuNdRtipX");
+  expect(taverns).toHaveAttribute("target", "_blank");
+  expect(players).toHaveLength(0);
+  fireEvent.change(modal.getByLabelText("Поиск по подборкам"), { target: { value: "допрос" } });
+  expect(modal.queryByRole("link", { name: "Таверны и гвинт" })).toBeNull();
+  expect(modal.getByLabelText("Послушать Tense Negotiations")).toBeVisible();
+  fireEvent.change(modal.getByLabelText("Поиск по подборкам"), { target: { value: "ведьмак бой" } });
+  expect(modal.getByLabelText("Послушать Silver For Monsters")).toBeVisible();
+  expect(modal.queryByLabelText("Послушать Old Time Battles Part I")).toBeNull();
+  fireEvent.change(modal.getByLabelText("Поиск по подборкам"), { target: { value: "охота" } });
+  expect(modal.getByRole("link", { name: "Открыть Silver For Monsters на YouTube" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=jRG0gyVFP60");
+  fireEvent.click(modal.getByLabelText("Послушать Silver For Monsters"));
+  await waitFor(() => expect(players).toHaveLength(1));
+  expect(players[0].options.videoId).toBe("jRG0gyVFP60");
+  act(() => players[0].options.events.onError({ data: 150 }));
+  expect(modal.getByRole("alert")).toHaveTextContent("YouTube");
+  await act(async () => {});
+  expect(players).toHaveLength(1);
+  fireEvent.click(modal.getByLabelText("Выбрать Silver For Monsters"));
+  fireEvent.click(modal.getByText("Добавить выбранные (1)"));
+  expect(await modal.findByText("Фонотека занята")).toBeInTheDocument();
+  fireEvent.click(modal.getByText("Добавить выбранные (1)"));
+  expect(await modal.findByText(/Добавлено — 1/)).toBeInTheDocument();
+  expect(add).toHaveBeenLastCalledWith(["jRG0gyVFP60"]);
+  expect(modal.getByLabelText("Выбрать Silver For Monsters")).toBeDisabled();
+  expect(modal.getByText("Добавить выбранные (0)")).toBeDisabled();
+  fireEvent.click(modal.getByText("Готово"));
+  expect(screen.getByText("Silver For Monsters")).toBeInTheDocument();
+  expect(screen.getByText("Моя тема")).toBeInTheDocument();
+});
+
+it("понимает привычные названия сцен и отделяет бой от болота и завершения боя", () => {
+  render(<UploadTracks open onClose={vi.fn()} onUpload={vi.fn()} />);
+  fireEvent.click(screen.getByText("Подборки"));
+  function results(query: string) {
+    fireEvent.change(screen.getByLabelText("Поиск по подборкам"), { target: { value: query } });
+    return [...document.querySelectorAll(".collection-row strong")].map((node) => node.textContent);
+  }
+  expect(results("Ведьмак бой")).toEqual(["The Night Of Long Fangs", "Steel For Humans", "Silver For Monsters", "Welcome, Imlerith"]);
+  expect(results("Ведьмак битва с боссом")).toEqual(["Welcome, Imlerith"]);
+  expect(results("трактир")).toEqual(results("таверна"));
+  expect(results("смерть героя")).toContain("Farewell");
+  expect(results("днд босс")).toEqual(results("D&D boss"));
+  expect(results("DnD битва с боссом")).toEqual(["Welcome, Imlerith", "One They Fear", "Raphael’s Final Act (Full Fight Version)", "Final Boss"]);
+  expect(results("D&D улицы")).toContain("The Streets of Whiterun");
+  expect(results("The Wolf And The Swallow")).toEqual(["The Wolf And The Swallow"]);
+});
+
+it("собирает музыку по эпизодам приключения из разных альбомов без дублей", async () => {
+  const add = vi.spyOn(audioApi, "collection").mockResolvedValue({ added: 0, tracks: [] });
+  render(<UploadTracks open onClose={vi.fn()} onUpload={vi.fn()} />);
+  fireEvent.click(screen.getByText("Подборки"));
+  fireEvent.click(screen.getByLabelText("Выбрать Steel For Humans"));
+  select("Подборка YouTube", "D&D · Дворцовая интрига");
+  expect(screen.getByLabelText("Выбрать Steel For Humans")).toBeChecked();
+  fireEvent.click(screen.getByText("Выбрать все (6)"));
+  select("Подборка YouTube", "D&D · Охота на чудовищ");
+  expect(screen.getByLabelText("Выбрать Silver For Monsters")).not.toBeChecked();
+  select("Подборка YouTube", "Ктулху · Тайна архива");
+  expect(screen.getByLabelText("Выбрать Beyond Arkham")).not.toBeChecked();
+  expect(screen.getByLabelText("Выбрать Tense Negotiations")).toBeChecked();
+  fireEvent.change(screen.getByLabelText("Поиск по подборкам"), { target: { value: "Tense Negotiations" } });
+  expect(screen.getAllByLabelText("Выбрать Tense Negotiations")).toHaveLength(1);
+  fireEvent.click(screen.getByText("Добавить выбранные (6)"));
+  await waitFor(() => expect(add).toHaveBeenCalledOnce());
+  expect(add.mock.calls[0][0].sort()).toEqual(["ulplqXTp4R0", "RPkHu8M_U4c", "EApZmmYg_oQ", "9Zwn8BiDGbA", "mBDoI1Oci20", "ofRMvTxQCHI"].sort());
+});
+
+it("позволяет выбрать целую подборку и уточнить выбор перед добавлением", async () => {
+  const add = vi.spyOn(audioApi, "collection").mockResolvedValue({ added: 0, tracks: [] });
+  render(<UploadTracks open onClose={vi.fn()} onUpload={vi.fn()} />);
+  fireEvent.click(screen.getByText("Подборки"));
+  select("Подборка YouTube", "Skyrim");
+  expect(screen.getByRole("link", { name: "Саундтрек Skyrim" })).toHaveAttribute("href", "https://www.youtube.com/playlist?list=PL8CB7943AB56938F8");
+  fireEvent.click(screen.getByText("Выбрать все (9)"));
+  fireEvent.click(screen.getByLabelText("Выбрать Secunda"));
+  fireEvent.click(screen.getByText("Добавить выбранные (8)"));
+  await waitFor(() => expect(add).toHaveBeenCalledOnce());
+  expect(add.mock.calls[0][0]).toHaveLength(8);
+  expect(add.mock.calls[0][0]).not.toContain("VPgZFgOvJDE");
+});
+
 it("добавляет ссылки построчно, сообщает о повторе и ручном названии, запрещает смену вида", async () => {
   const song = video(4);
   const add = vi.spyOn(audioApi, "youtube").mockResolvedValueOnce({ track: song, created: true, needsTitle: true })
@@ -500,6 +595,97 @@ it.each([true, false])("пауза YouTube защищена от анализа 
   expect(play).not.toHaveBeenCalled();
   expect(screen.getByText("Трек 1")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("встраивание");
+});
+
+it("позволяет подбирать только локальные записи и вручную выбирать YouTube", async () => {
+  const players = stubPlayer();
+  const linked = video(2);
+  const local = track(3);
+  vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: linked.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
+  const { playing } = await game([linked, local]);
+  const setting = playerTools().getByRole("switch", { name: "Автоподбор без YouTube" });
+  fireEvent.click(setting);
+  expect(setting).toBeChecked();
+  scene("combat", ["d"]);
+  await tick(500);
+  expect(document.querySelector(".audio-name")).toHaveTextContent(local.title);
+  fireEvent.ended([...playing][0]);
+  await tick(3000);
+  expect(players).toHaveLength(0);
+  press("Следующий трек");
+  await tick(3000);
+  expect(players).toHaveLength(1);
+});
+
+it("не пытается снова запустить заблокированное видео после окончания локальной замены", async () => {
+  const players = stubPlayer();
+  const { playing } = await game([video(2), track(3)]);
+  press("Воспроизвести");
+  await tick(0);
+  act(() => players[0].options.events.onError({ data: 150 }));
+  await tick(500);
+  for (let n = 0; n < 2; n++) {
+    fireEvent.ended([...playing][0]);
+    await tick(3000);
+    expect(players).toHaveLength(1);
+    expect(screen.getByText("Трек 3")).toBeInTheDocument();
+  }
+  press("Следующий трек");
+  await tick(3000);
+  expect(players).toHaveLength(2);
+});
+
+it("при недоступности темы из нескольких сцен сохраняет текущую сцену и даёт прямую ссылку", async () => {
+  const players = stubPlayer();
+  const linked = { ...video(1), title: "Приём", tags: AudioTagsSchema.parse({ scenes: ["city", "dialogue"] }) };
+  const city = { ...track(2), tags: AudioTagsSchema.parse({ scenes: ["city"] }) };
+  const conversation = { ...track(3), tags: AudioTagsSchema.parse({ scenes: ["dialogue"] }) };
+  vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: linked.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
+  const { rerender } = await game([linked, city, conversation]);
+  const panel = document.createElement("div");
+  rerender(<AudioPlayer campaignId="c" sessionId="s" panel={panel} />);
+  scene("dialogue", ["d"]);
+  await tick(500);
+  act(() => players[0].options.events.onError({ data: 150 }));
+  await tick(500);
+  expect(panel).toHaveTextContent("Трек 3");
+  expect(document.querySelector(".audio-name")).toHaveTextContent("Трек 3");
+  expect(within(panel).getByRole("link", { name: "Открыть «Приём» на YouTube" }))
+    .toHaveAttribute("href", "https://www.youtube.com/watch?v=abcdefghij1");
+  press("Следующий трек");
+  expect(within(panel).queryByRole("link")).toBeNull();
+});
+
+it("показывает в чате локальную замену, причину и возврат к музыке до ошибки", async () => {
+  const players = stubPlayer();
+  const linked = video(2);
+  vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: linked.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
+  const { rerender } = await game([track(1), linked, track(3)]);
+  const panel = document.createElement("div");
+  rerender(<AudioPlayer campaignId="c" sessionId="s" panel={panel} />);
+  scene("tavern");
+  scene("combat", ["d"]);
+  await tick(3100);
+  act(() => players[0].options.events.onError({ data: 150 }));
+  await tick(500);
+  expect(panel).toHaveTextContent("Музыка сменилась · Трек 3");
+  expect(panel).toHaveTextContent("встраивание");
+  fireEvent.click(within(panel).getByRole("button", { name: /Вернуть «Трек 1»/ }));
+  expect(document.querySelector(".audio-name")).toHaveTextContent("Трек 1");
+});
+
+it("после сбоя YouTube выбирает подходящий локальный файл раньше следующего сетевого ролика", async () => {
+  const players = stubPlayer();
+  const local = { ...track(4), tags: AudioTagsSchema.parse({ scenes: ["tavern"], energy: 1 }) };
+  const tags = AudioTagsSchema.parse({ scenes: ["tavern"], moods: ["joyful"], energy: 4 });
+  const { play } = await game([{ ...video(1), tags }, { ...video(3), tags }, local]);
+  press("Воспроизвести");
+  await tick(0);
+  act(() => players[0].options.events.onError({ data: 150 }));
+  await tick(450);
+  expect(players).toHaveLength(1);
+  expect(play).toHaveBeenCalledOnce();
+  expect(screen.getByText(local.title)).toBeInTheDocument();
 });
 
 it("при автопродолжении боя не ставит таверну, при ошибке единственного боевого трека останавливается", async () => {

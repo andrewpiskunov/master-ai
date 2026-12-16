@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, ChevronDown, Lock, Pencil, Plus, ArrowUp, ArrowUpRight, MapPin, MessageCircle, Sparkles, Square, Star, Trash2, X } from "lucide-react";
-import { dedupeGameTail, extractLogBlock, mergeGameLog, parseGameSections, stripChoicePrompts, type LiveEvent, type MessageMeta, type ImageAttachment } from "@master-ai/shared";
+import { dedupeGameTail, extractLogBlock, mergeGameLog, parseGameSections, stripChoicePrompts, tableReply, type LiveEvent, type MessageMeta, type ImageAttachment } from "@master-ai/shared";
 import { Button, IconButton, Loading, SearchField } from "../../ui/Controls.js";
 import { Popover } from "../../ui/Popover.js";
 import { Modal } from "../../ui/Modal.js";
@@ -9,6 +9,7 @@ import { liveApi } from "../../api/live.js";
 import type { UpdateEvents } from "../live/useVoice.js";
 import { ImageAttachments } from "../images/ImageAttachments.js";
 import { AssistantMessageMedia } from "../assistant/AssistantMessageMedia.js";
+import { GameImageActions } from "./GameImageActions.js";
 import { useImageDraft, imageError } from "../images/useImageDraft.js";
 import { api } from "../../api/client.js";
 import { waitForFields } from "../documents/field-saves.js";
@@ -30,25 +31,28 @@ const voiceLog = "Запись журнала · голос\n\n";
 
 // Состояние игрового чата: живёт в PlaySession, чтобы лог-панель в правой
 // колонке строилась из тех же сообщений (один источник правды).
-export function useGameChat(docId: string, onAssistantMessage?: (content: string) => void, onImagesChange?: () => void,
-  onNewEvent?: (id: string) => void) {
+export function useGameChat(docId: string, onAssistantMessage?: (content: string, meta?: MessageMeta) => void, onImagesChange?: () => void,
+  onNewEvent?: (id: string) => void, onTableText?: (text: string, id: string, table?: MessageMeta["table"]) => boolean) {
   const { showToast } = useToast();
   const [messages, setMessages] = useState<GameMsg[]>([]);
   const [busy, setBusy] = useState(false);
   // Токен активного опроса: новый запуск или смена документа гасят старый цикл.
   const pollTokenRef = useRef(0);
   const sendingRef = useRef(false);
+  const savingNote = useRef(false);
   const scopeRef = useRef({ id: docId, alive: true });
   if (scopeRef.current.id !== docId) {
     scopeRef.current.alive = false;
     scopeRef.current = { id: docId, alive: true };
     sendingRef.current = false;
+    savingNote.current = false;
   }
   const scope = scopeRef.current;
   useEffect(() => { scope.alive = true; return () => { scope.alive = false; }; }, [scope]);
 
-  async function pollJob(notify: boolean): Promise<void> {
+  async function pollJob(notify: boolean, observed = false): Promise<void> {
     const token = ++pollTokenRef.current;
+    let delay = 250;
     for (;;) {
       let st: { running: boolean; partial: string; error: string | null };
       try {
@@ -60,7 +64,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.role !== "assistant") return prev;
-        return [...prev.slice(0, -1), { ...last, content: st.partial }];
+        return [...prev.slice(0, -1), { ...last, content: tableReply(st.partial).text }];
       });
       if (!st.running) {
         if (st.error) showToast(st.error);
@@ -68,11 +72,24 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
         if (token !== pollTokenRef.current) return;
         if (msgs) {
           setMessages(msgs.map((m) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt, meta: m.meta })));
-          const last = msgs[msgs.length - 1];
+          // За время между сохранением ответа и опросом мастер мог добавить
+          // записи в журнал. Пропускаем только нейтральные записи после ответа.
+          // На новой сцене или за границей заявки старые действия не открываем.
+          let index = msgs.length - 1;
+          while (index >= 0 && msgs[index].role === "user") {
+            const meta = msgs[index].meta;
+            if (!meta?.log || !meta.table || meta.table.signal || meta.table.documents?.length) break;
+            index--;
+          }
+          const last = msgs[index];
           if (notify && last?.role === "assistant") {
             if (last.meta?.imageAttachments?.some((result) => result.image)) onImagesChange?.();
-            onAssistantMessage?.(last.content);
-            if (!st.error) onNewEvent?.(last.id);
+            onAssistantMessage?.(last.content, last.meta);
+            if (!st.error && !last.meta?.table?.stale) {
+              const handled = last.meta?.log && onTableText?.(last.meta.log.title, last.id, last.meta.table);
+              // При подхвате старого ответа без результата разбора сверяемся с локальным журналом.
+              if (!handled && !observed && !last.meta?.table) onNewEvent?.(last.id);
+            }
           }
         } else {
           // Сервер недоступен: убираем пустую заглушку ответа, чтобы не висел вечный «печатает».
@@ -81,7 +98,10 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
         setBusy(false);
         return;
       }
-      await new Promise((r) => setTimeout(r, 1200));
+      // Быстрый ответ показываем сразу. Для длинного ответа возвращаемся
+      // к обычной частоте опроса локального сервера.
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(1200, delay * 2);
       if (token !== pollTokenRef.current) return;
     }
   }
@@ -96,7 +116,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
         setMessages(msgs.map((m) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt, meta: m.meta })));
         const st = await api.assistantStatus(docId).catch(() => null);
         if (cancelled || !st?.running) return;
-        setMessages((prev) => [...prev, { role: "assistant", content: st.partial }]);
+        setMessages((prev) => [...prev, { role: "assistant", content: tableReply(st.partial).text }]);
         setBusy(true);
         void pollJob(true);
       })
@@ -119,9 +139,10 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
     try {
       await waitForFields(docId);
       if (!scope.alive || scopeRef.current !== scope) return false;
-      await api.startAssistant(docId, t, undefined, { mode: "game", meta, ...(images?.length ? { images } : {}) });
+      const request = await api.startAssistant(docId, t, undefined, { mode: "game", meta, ...(images?.length ? { images } : {}) });
       if (!scope.alive || scopeRef.current !== scope) return false;
-      void pollJob(true);
+      const observed = onTableText?.(t, crypto.randomUUID(), request?.table);
+      void pollJob(true, observed || !!request?.table);
       return true;
     } catch (error) {
       if (!scope.alive || scopeRef.current !== scope) return false;
@@ -137,21 +158,26 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
   function stop() { void api.stopAssistant(docId); }
 
   async function addNote(text: string, logTitle?: string) {
-    if (busy || sendingRef.current) return false;
-    sendingRef.current = true;
+    if (savingNote.current || sendingRef.current || (busy && !logTitle)) return false;
+    savingNote.current = true;
     try {
       const saved = logTitle
         ? await api.addDocumentMessage(docId, "user", logTitle, true)
         : await api.addDocumentMessage(docId, "user", voiceNote + text);
       if (!scope.alive) return false;
-      const note = logTitle ? { ...saved, meta: { log: { title: logTitle, important: false } } } : saved;
-      setMessages((prev) => [...prev, note]);
-      if (logTitle) onNewEvent?.(saved.id);
+      const note = logTitle ? { ...saved, meta: { ...saved.meta, log: { title: logTitle, important: false } } } : saved;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === note.id)) return prev;
+        // Опрос продолжает дописывать последнюю строку с незавершённым ответом.
+        const last = prev.at(-1);
+        return last?.role === "assistant" && !last.id ? [...prev.slice(0, -1), note, last] : [...prev, note];
+      });
+      if (logTitle && !onTableText?.(logTitle, saved.id, saved.meta?.table)) onNewEvent?.(saved.id);
       return true;
     } catch {
       return false;
     } finally {
-      if (scopeRef.current === scope) sendingRef.current = false;
+      if (scopeRef.current === scope) savingNote.current = false;
     }
   }
 
@@ -168,7 +194,14 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
     }
   }
 
-  return { messages, busy, send, stop, toggleImportant, addNote };
+  async function reviewImages(messageId: string, approve: boolean) {
+    const updated = await api.reviewGameImages(docId, messageId, approve);
+    if (!scope.alive || scopeRef.current !== scope) return;
+    setMessages((prev) => prev.map((m) => m.id === messageId ? updated : m));
+    if (updated.meta?.imageAttachments?.some((result) => result.image)) onImagesChange?.();
+  }
+
+  return { messages, busy, send, stop, toggleImportant, addNote, reviewImages };
 }
 export type GameChatState = ReturnType<typeof useGameChat>;
 
@@ -176,12 +209,13 @@ export type GameChatState = ReturnType<typeof useGameChat>;
 export function GameChat({
   docId, campaignId, chat, pcs, npcs, documents, playerView,
   currentText, appliedBlocks, docUpdatedAt, onApply, onCreateEntity, onEditEntity,
-  mentions, onMentionClick, onImagesChange, hintHost,
+  mentions, onMentionClick, onImagesChange, hintHost, events, sessionVersion,
 }: {
   docId: string;
   campaignId?: string;
   chat: GameChatState;
   hintHost?: (element: HTMLDivElement | null) => void;
+  events?: LiveEvent[];
   pcs: { id: string; title: string }[];
   npcs: { id: string; title: string }[];
   documents: { id?: string; title: string; type: string }[];
@@ -189,6 +223,7 @@ export function GameChat({
   currentText: string;
   appliedBlocks: string[];
   docUpdatedAt?: string;
+  sessionVersion?: string;
   onApply: (text: string) => void;
   onCreateEntity: (entity: NewEntity) => boolean | Promise<boolean>;
   onEditEntity: (edit: EditEntity) => boolean | Promise<boolean>;
@@ -213,11 +248,25 @@ export function GameChat({
   const [npcQuery, setNpcQuery] = useState("");
   const feedRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const following = useRef(true);
 
   useEffect(() => {
     const el = feedRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [chat.messages, chat.busy]);
+    following.current = true;
+    // У подсказок, изображений и формы инициативы высота меняется уже после
+    // добавления сообщения. Следуем за ними, пока мастер читает конец ленты.
+    if (!el?.firstElementChild || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (following.current && el.clientHeight) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el.firstElementChild);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [docId]);
+  useEffect(() => {
+    const el = feedRef.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [chat.messages, chat.busy, events?.length]);
 
   async function submit() {
     const text = input.trim();
@@ -255,7 +304,16 @@ export function GameChat({
 
   const actors: Actor[] = [MASTER, ...pcs.map((p) => ({ kind: "pc" as const, id: p.id, name: p.title })),
     ...extraNpcs.map((p) => ({ kind: "npc" as const, id: p.id, name: p.title }))];
-  const visible = chat.messages.some((m) => m.role !== "user" ||
+  // Встраиваем факты прямо в беседу. Не создаём второе сообщение, которое
+  // могло бы устареть после правки журнала или попасть на экран игроков.
+  const timeline = useMemo(() => {
+    const items = chat.messages.map((message, index) => ({ message, index, at: message.createdAt }));
+    if (playerView) return items;
+    const recent = mergeGameLog(chat.messages, events).slice(-100);
+    const rows = [...items, ...recent.map((entry) => ({ entry, at: entry.at }))];
+    return rows.sort((a, b) => (a.at ? Date.parse(a.at) : Infinity) - (b.at ? Date.parse(b.at) : Infinity));
+  }, [chat.messages, events, playerView]);
+  const visible = (!playerView && (!!events?.length || chat.messages.some((m) => m.meta?.log))) || chat.messages.some((m) => m.role !== "user" ||
     (!m.meta?.log && !m.content.startsWith(voiceLog) && !(playerView && m.content.startsWith(voiceNote))));
   const inScene = documents.filter((d) => !playerView && d.title && currentText.includes(d.title));
   const npc = inScene.find((d) => d.type === "npc");
@@ -271,6 +329,10 @@ export function GameChat({
       <div
         className="game-feed"
         ref={feedRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (el.clientHeight) following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+        }}
         onClickCapture={(e) => {
           if (!isPlainLinkClick(e) || !onMentionClick) return;
           const a = (e.target as HTMLElement).closest("a.mention") as HTMLAnchorElement | null;
@@ -299,7 +361,17 @@ export function GameChat({
               }}><Icon size={18} /><span title={text}>{text}</span><ArrowUpRight size={16} /></button>)}</div>
           </div>
         )}
-        {chat.messages.map((m, i) => m.role === "user" ? (
+        {timeline.map((item) => {
+          if ("entry" in item) {
+            const { id, title, source, at, important } = item.entry;
+            return <div key={source + id} className="game-fact" data-important={important} data-event-id={id}>
+              {important ? <Star size={14} /> : <BookOpen size={14} />}
+              <span>{source === "live" ? "За столом" : "Журнал"} · {title}</span>
+              {Number.isFinite(Date.parse(at)) && <time dateTime={at}>{new Date(at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</time>}
+            </div>;
+          }
+          const { message: m, index: i } = item;
+          return m.role === "user" ? (
           (m.role === "user" && m.meta?.log) || m.content.startsWith(voiceLog) || (playerView && m.content.startsWith(voiceNote)) ? null :
           <div key={m.id ?? `i${i}`} className="msg gmsg-user" data-msg-id={m.id}>
             {!playerView && <div className="msg-role ui-line"><i className={"ui-dot actor-" + (m.meta?.actorKind ?? "master")} />{m.meta?.actorName ?? "Мастер"}</div>}
@@ -308,7 +380,9 @@ export function GameChat({
           </div>
         ) : (
           <div key={m.id ?? `i${i}`} className="msg gmsg-ai" data-msg-id={m.id}>
-            <div className="msg-role ui-line"><Sparkles size={16} />ИИ-мастер</div>
+            <div className="msg-role ui-line"><Sparkles size={16} />ИИ-мастер
+              {!playerView && m.meta?.table?.stale && <small>Ответ к предыдущей сцене</small>}
+            </div>
             <AssistantMessageMedia campaignId={playerView ? undefined : campaignId} documentId={docId} meta={m.meta} onImagesChange={onImagesChange} />
             {m.content ? (() => {
               // По контракту log-блок завершает ответ; если модель дописала сцену после него,
@@ -321,7 +395,7 @@ export function GameChat({
               <>
               <AssistantAnswer
                 content={rest}
-                stale={isStale(m)}
+                stale={!!m.meta?.table?.stale || isStale(m)}
                 currentText={currentText}
                 appliedBlocks={appliedBlocks}
                 documents={documents}
@@ -361,8 +435,11 @@ export function GameChat({
             })() : chat.busy && i === chat.messages.length - 1 ? (
               <Loading>ИИ печатает…</Loading>
             ) : null}
+            {!playerView && m.id && m.meta?.imageReview && <GameImageActions review={m.meta.imageReview}
+              documents={documents} version={sessionVersion} messageId={m.id} decide={chat.reviewImages} />}
           </div>
-        ))}
+          );
+        })}
         <div className="live-host" ref={hintHost} />
         </div>
       </div>
@@ -451,8 +528,9 @@ export function GameLogPanel({ messages, onJump, onToggleImportant, events = [],
     setSaving(true);
     setError(false);
     try {
-      await liveApi.renameEvent(event.sessionId, event.id, title);
-      onEvents?.((prev) => prev.map((e) => e.id === event.id ? { ...e, title } : e));
+      const result = await liveApi.renameEvent(event.sessionId, event.id, title);
+      onEvents?.((prev) => prev.map((e) => e.id === event.id ? { ...e, title } : e),
+        result?.table && { text: title, table: result.table });
       setEdit(undefined);
     } catch { setError(true); }
     finally { setSaving(false); }
@@ -462,8 +540,8 @@ export function GameLogPanel({ messages, onJump, onToggleImportant, events = [],
     setError(false);
     try {
       if (remove) {
-        await liveApi.deleteEvent(event.sessionId, event.id);
-        onEvents?.((prev) => prev.filter((e) => e.id !== event.id));
+        const result = await liveApi.deleteEvent(event.sessionId, event.id);
+        onEvents?.((prev) => prev.filter((e) => e.id !== event.id), result?.table && { text: "", table: result.table });
       } else {
         const important = !event.important;
         await liveApi.important(event.sessionId, event.id, important);
@@ -493,7 +571,7 @@ export function GameLogPanel({ messages, onJump, onToggleImportant, events = [],
           if (ok) { setAdding(false); setDraft(""); setOffset(0); }
         }}>
           <label>Что произошло?<input value={draft} maxLength={160} disabled={saving} onChange={(e) => setDraft(e.target.value)} /></label>
-          {failed && <span role="alert">Не удалось записать. Повторите попытку, когда чат свободен.</span>}
+          {failed && <span role="alert">Не удалось записать событие. Повторите попытку.</span>}
           <Button type="submit" variant="primary" disabled={!draft.trim() || saving}>Добавить</Button>
         </form>
       </Modal>}

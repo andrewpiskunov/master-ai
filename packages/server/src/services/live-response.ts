@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  AudioMoodSchema, AudioSceneSchema, LiveMomentSchema,
+  AudioMoodSchema, AudioSceneSchema, LiveMomentSchema, readTableActions,
   type LiveEvent, type LiveHint, type LiveScene, type LiveSettings, type SystemCheck, type SystemRule, type Utterance,
 } from "@master-ai/shared";
 import { ruleTokens } from "./russian-stemmer.js";
@@ -17,7 +17,7 @@ const answer = z.object({
   confidence: z.number().min(0).max(1).optional().catch(undefined),
   moment: LiveMomentSchema.nullable().catch(null),
   present: z.array(z.unknown()).optional().catch(undefined),
-  utterances: items, events: items, hints: items,
+  utterances: items, events: items, hints: items, actions: items,
 });
 const classification = z.object({ n: number, relevant: z.boolean(), speaker: short(120).nullable().catch(null) });
 const event = z.object({ n: number, title: short(200), important: z.boolean().catch(false) });
@@ -124,5 +124,6 @@ export function parseLiveResponse(
     if (hints.length === 2) break;
   }
   if (!included.length && !sceneChecked && !hints.length) throw new Error("Нет сводки и подсказок");
-  return { scene, sceneChecked, moment, hints, events, changes: [...changes.values()] };
+  const actions = settings.hints && inGame ? readTableActions(data.actions) : [];
+  return { scene, sceneChecked, moment, hints, events, actions, changes: [...changes.values()] };
 }

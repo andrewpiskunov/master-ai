@@ -24,6 +24,7 @@ describe("Экспорт/импорт кампании (JSON)", () => {
     const conv = chat.getOrCreateForDocument(campaignId, session.id);
     chat.addMessage(conv.id, "user", "Ищу", { actorId: hero.id, actorName: hero.title });
     chat.addMessage(conv.id, "user", "Прячусь", { actorId: "gone", actorName: "Тень" });
+    chat.addMessage(conv.id, "user", "У пирса", { table: { signal: "arrival", documents: [hero.id, "gone"] } });
     const data = (await app.inject(`/api/campaigns/${campaignId}/export-json`)).json();
     delete data.audioTracks;
     delete data.audioLinks;
@@ -36,7 +37,8 @@ describe("Экспорт/импорт кампании (JSON)", () => {
     expect(actor.id).not.toBe(hero.id);
     expect(game.fields.pins).toEqual([actor.id]);
     expect(chat.listMessages(chat.getOrCreateForDocument(copy.id, game.id).id).map((m) => m.meta))
-      .toEqual([{ actorId: actor.id, actorName: hero.title }, { actorName: "Тень" }]);
+      .toEqual([{ actorId: actor.id, actorName: hero.title }, { actorName: "Тень" },
+        { table: { signal: "arrival", documents: [actor.id] } }]);
     expect(copy.missingAudio).toBe(0);
     await app.close();
   });

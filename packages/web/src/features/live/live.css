@@ -1,4 +1,22 @@
 .live-stack, .live-host { display: flex; flex-direction: column; gap: var(--s3); }
+.table-actions.ui-panel { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border-color: #364964; }
+.table-actions > .ui-between { flex-wrap: nowrap; gap: var(--s2); }
+.table-actions > .ui-between svg { flex-shrink: 0; }
+.table-actions strong { color: var(--link); min-width: 0; overflow-wrap: anywhere; }
+.table-actions small { color: var(--muted); overflow-wrap: anywhere; }
+.table-actions .ui-button { max-width: 100%; font-size: var(--small); text-align: left; min-height: 30px; white-space: normal; overflow-wrap: anywhere; }
+.table-actions .ui-button[aria-pressed=true] { background: var(--accent-soft); color: var(--link); }
+.table-actions small[role=alert] { color: var(--error); }
+.scene-illustration textarea { resize: vertical; width: 100%; font-size: var(--small); }
+.scene-illustration img { border-radius: var(--radius-sm); }
+.play-mode .scene-approval label.ui-line { display: flex; flex-flow: row nowrap; cursor: pointer; margin: 0; font-size: var(--small); }
+.scene-approval input[type=checkbox] { width: auto; margin: 0; }
+.scene-approval small { color: var(--muted); line-height: 1.4; }
+.live-heard { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; font-size: var(--small); color: var(--muted); }
+.live-heard-text { flex: 1 1 220px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.live-heard-text svg { vertical-align: -2px; color: var(--success); }
+.live-heard .ui-line { gap: 4px; }
+.live-heard .ui-button { font-size: var(--small); }
 .live-row, .live-indicator.ui-line { display: flex; align-items: center; gap: var(--s2); }
 .live-row { flex-wrap: wrap; }
 .live-row > button { align-self: center; }
@@ -47,6 +65,10 @@
 .live-privacy, .live-rule, .live-roster { background: var(--accent-soft); border-radius: var(--radius-sm); padding: 12px; }
 .live-roster .live-row > span { flex: 1; }
 .live-roster .live-row > input[list] { width: 9em; }
+.live-roster .live-row > input.scene-initiative { width: 6em; }
+.live-roster > .live-row + .live-row { border-top: 1px solid var(--border); padding-top: 8px; }
+.live-roster .live-row > span { min-width: 7em; overflow-wrap: anywhere; }
+.live-roster > select { max-width: 100%; }
 .live-roster small { flex-basis: 100%; }
 .live-host:empty, .game-conversation:has(.live-host:not(:empty)) .game-welcome, .live-hint > [hidden] { display: none; }
 .live-host > .ui-col { margin-bottom: 12px; }

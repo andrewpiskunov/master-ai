@@ -99,7 +99,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerAudioRoutes(app, routes);
   registerSpeechRoutes(app, routes);
   registerLiveRoutes(app, routes);
-  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc });
+  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc, liveSvc });
 
   return app;
 }

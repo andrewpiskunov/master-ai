@@ -5,7 +5,7 @@ import type { Readable } from "node:stream";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
-  AudioTagsSchema, type AudioBatch, type AudioLink, type AudioPatch, type AudioTags, type AudioTrack,
+  AudioTagsSchema, collectedVideos, type AudioBatch, type AudioLink, type AudioPatch, type AudioTags, type AudioTrack,
 } from "@master-ai/shared";
 import { audioLinks, audioTracks, documents } from "../db/schema.js";
 import { AudioError, saveAudio } from "./audio-files.js";
@@ -67,6 +67,26 @@ export class AudioService {
   restoreKit() {
     this.db.update(audioTracks).set({ hidden: 0 }).where(inArray(audioTracks.id, [...this.kit.keys()])).run();
     return this.list();
+  }
+
+  // В одной транзакции. Существующие записи, пользовательские метки и связи не меняем.
+  addCollection(ids: string[]) {
+    const now = new Date().toISOString();
+    return this.db.transaction((tx) => {
+      let added = 0;
+      const tracks = [...new Set(ids)].map((externalId) => {
+        const entry = collectedVideos.get(externalId);
+        if (!entry) throw new AudioError(400, "Трека нет в подборке. Обновите страницу.");
+        const { title, artist, album, tags } = entry;
+        const inserted = tx.insert(audioTracks).values({
+          id: randomUUID(), externalId, source: "youtube", title, artist, album,
+          tags: JSON.stringify(tags), tagsConfirmed: 1, createdAt: now, updatedAt: now,
+        }).onConflictDoNothing({ target: audioTracks.externalId }).returning().get();
+        if (inserted) added++;
+        return toTrack(inserted ?? tx.select().from(audioTracks).where(eq(audioTracks.externalId, externalId)).get()!);
+      });
+      return { added, tracks };
+    });
   }
 
   async addYouTube(externalId: string) {

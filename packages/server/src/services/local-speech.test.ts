@@ -19,6 +19,7 @@ import { manifest } from "./local-speech-manifest.js";
 import { SpeechProcess } from "./local-speech-process.js";
 import { SpeechStore } from "./speech-store.js";
 import { SpeechClient } from "./speech.js";
+import { LiveService } from "./live.js";
 
 const giga = "gigaam-v4", parakeet = "parakeet-v3";
 const body = "abcdef";
@@ -121,6 +122,46 @@ it("путь от скачивания до реплики через насто
     await app.close();
   }
   expect(() => local.install(giga, "ru", () => {})).toThrow();
+});
+
+it("промежуточное распознавание для музыки ничего не пишет, не ждёт занятую модель и не уходит в облако", async () => {
+  const { db, open } = await setup();
+  const { local, store, install } = open();
+  const { fingerprint } = await install();
+  const app = buildApp({ db, localSpeech: local, llm: new FakeProvider([]) });
+  const campaignId = new CampaignService(db).create({ name: "Игра" }).id;
+  const session = new DocumentService(db).create({ campaignId, type: "session", title: "Встреча" });
+  const live = new LiveService(db);
+  const decode = vi.spyOn(local, "run").mockResolvedValue("На вас бросились гоблины");
+  const remote = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Внешний запрос"));
+  const partial = (recipient = fingerprint) => app.inject({
+    method: "POST", url: "/api/documents/" + session.id + "/live/preview?epoch=0&fingerprint=" + recipient,
+    headers: { "content-type": "audio/wav" }, payload: makeWav(Buffer.alloc(32000)),
+  });
+  try {
+    expect((await partial()).json()).toEqual({});
+    expect(decode).not.toHaveBeenCalled();
+    live.saveSettings(session.id, { ...live.settings(session.id), music: true });
+    const before = live.state(session.id);
+    expect((await partial("0".repeat(64))).statusCode).toBe(409);
+    expect((await partial()).json()).toEqual({ signal: "combat" });
+    decode.mockResolvedValueOnce("Все враги погибли");
+    expect((await partial()).json()).toEqual({});
+    let done!: (text: string) => void;
+    decode.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    const pending = partial().then((reply) => reply.json());
+    await vi.waitFor(() => expect(decode).toHaveBeenCalledTimes(3));
+    try { expect((await partial()).json()).toEqual({}); }
+    finally { done("Мы входим в город"); }
+    expect(await pending).toEqual({ signal: "city" });
+    expect(live.state(session.id)).toEqual(before);
+    live.clearTranscript(session.id);
+    expect((await partial()).json()).toEqual({});
+    expect(decode).toHaveBeenCalledTimes(3);
+    store.save({ settings: { baseUrl: "https://example.com", path: "/speech", language: "ru", model: "turbo" } });
+    expect((await partial(store.fingerprint())).json()).toEqual({});
+    expect(remote).not.toHaveBeenCalled();
+  } finally { remote.mockRestore(); await app.close(); }
 });
 
 it("после обрыва и перезапуска докачивает с нужного байта, пропускает готовые файлы и включает первую модель", async () => {

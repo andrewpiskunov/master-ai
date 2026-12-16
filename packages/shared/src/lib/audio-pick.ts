@@ -2,17 +2,29 @@ import {
   AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES,
   type AudioLink, type AudioSceneRequest, type AudioTrack,
 } from "../schemas/audio.js";
+import { collectedVideos } from "./music-collections.js";
+import { tableCue } from "./table-scene.js";
 
 export type AudioPick = { track: AudioTrack; score: number; reason: string };
 export type AudioSuggestion = {
-  scene: AudioSceneRequest & { documents?: string[]; moment?: "combat_start" | "combat_end" | "scene_change" | null };
+  scene: AudioSceneRequest & { situation?: string; documents?: string[]; moment?: "combat_start" | "combat_end" | "scene_change" | null };
   tracks: AudioPick[];
 };
+
+// Подборка описывает конкретную запись. Если мастер сменил её метки,
+// его разметка важнее первоначального назначения.
+export function intendedFor(track: AudioTrack, situation?: string) {
+  if (!situation || track.source !== "youtube" || !track.externalId) return false;
+  const entry = collectedVideos.get(track.externalId);
+  if (!entry || entry.album !== track.album || !entry.situations.includes(situation)) return false;
+  return entry.tags.energy === track.tags.energy &&
+    (["scenes", "moods", "genres"] as const).every((key) => entry.tags[key].join() === track.tags[key].join());
+}
 
 // Связи относятся к одной кампании. Первым в истории идёт текущий трек.
 export function pickAudio(
   // documents — карточки, которые сейчас в сцене. Без них не знаем, чья тема уместна.
-  query: Partial<AudioSceneRequest> & { documents?: string[] },
+  query: Partial<AudioSceneRequest> & { documents?: string[]; situation?: string },
   tracks: AudioTrack[],
   links: AudioLink[] = [],
   history: string[] = [],
@@ -34,6 +46,11 @@ export function pickAudio(
     let score = 0;
     const matches: string[] = [];
     const notes: string[] = [];
+    if (intendedFor(track, query.situation)) {
+      matches.push(tableCue(query.situation)?.title ?? "по ситуации");
+      score += 9;
+    }
+    if (query.scene === "combat" && query.situation === "boss" && scenes.includes("finale")) score += 6;
     if (query.scene && scenes.includes(query.scene)) {
       matches.push(AUDIO_SCENES[query.scene]);
       score += 8;

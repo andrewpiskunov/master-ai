@@ -41,6 +41,70 @@ async function waitFinished(f: ReturnType<typeof setup>) {
 const imageBlock = (imageAttachments: unknown[]) => `\n\`\`\`json\n${JSON.stringify({ imageAttachments })}\n\`\`\``;
 
 describe("assistant image actions", () => {
+  it("не отправляет второй запрос из соседнего окна, пока первая генерация ещё в работе", async () => {
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => { finish = resolve; });
+    const generate = vi.fn(async () => { await wait; return png; });
+    const f = setup({ generate });
+    const game = f.documents.create({ campaignId: f.campaign.id, type: "session", title: "Ночь" });
+    const url = "/api/documents/" + game.id;
+    f.setAnswer(imageBlock([{ documentId: f.doc.id, prompt: "Вид на порт" }]));
+    await f.app.inject({ method: "POST", url: url + "/assistant", payload: { mode: "game", message: "Подготовь картинку" } });
+    await expect.poll(async () => (await f.app.inject(url + "/assistant")).json().running).toBe(false);
+    const messageId = (await f.app.inject(url + "/conversation")).json().at(-1).id;
+    const approve = async () => f.app.inject({ method: "POST", url: url + "/assistant/images", payload: { messageId, approve: true } });
+    const first = approve();
+    try {
+      await expect.poll(() => generate.mock.calls.length).toBe(1);
+      expect((await approve()).statusCode).toBe(409);
+      expect(generate).toHaveBeenCalledOnce();
+    } finally { finish(); }
+    expect((await first).statusCode).toBe(200);
+  });
+
+  it.each(["approve", "dismiss", "changed", "moved", "arrived"])("подтверждает прикрепление в игровом чате один раз, отдельно от автокадров — %s", async (choice) => {
+    const f = setup();
+    const game = f.documents.create({ campaignId: f.campaign.id, type: "session", title: "Ночь" });
+    const url = "/api/documents/" + game.id;
+    const source = f.media.create(f.campaign.id, { ...png, name: "Карта.png" });
+    const requests = [{ documentId: f.doc.id, prompt: "Убери подписи", referenceImageIds: [source.id], setAsAvatar: true }];
+    f.setAnswer("Проверьте изменения." + imageBlock(requests) + '\n```table\n[{"kind":"illustrate","text":"Альтернативный кадр маяка"}]\n```');
+    await f.app.inject({ method: "POST", url: url + "/assistant", payload: { mode: "game", message: "Подготовь портрет" } });
+    await expect.poll(async () => (await f.app.inject(url + "/assistant")).json().running).toBe(false);
+    const last = async () => (await f.app.inject(url + "/conversation")).json().at(-1);
+    const answer = await last();
+    expect(f.generated).toHaveLength(0);
+    expect(answer.meta.plan).toBeUndefined();
+    expect(answer.meta.imageReview).toMatchObject({ version: game.updatedAt, requests });
+    const file = (await f.app.inject("/api/campaigns/" + f.campaign.id + "/export-json")).json();
+    expect(file.messages.at(-1).meta.imageReview).toBeUndefined();
+    const decide = (approve: boolean, id = game.id) => f.app.inject({ method: "POST",
+      url: "/api/documents/" + id + "/assistant/images", payload: { messageId: answer.id, approve } });
+    const other = f.documents.create({ campaignId: f.campaign.id, type: "session", title: "Утро" });
+    expect((await decide(true, other.id)).statusCode).toBe(404);
+    if (choice === "changed") f.documents.update(game.id, { fields: { pins: [f.doc.id] } });
+    if (choice === "moved") await f.app.inject({ method: "POST", url: url + "/conversation/messages",
+      payload: { role: "user", journal: true, content: "Начался бой" } });
+    if (choice === "arrived") {
+      f.documents.create({ campaignId: f.campaign.id, type: "npc", title: "Багровый монах" });
+      await f.app.inject({ method: "POST", url: url + "/conversation/messages",
+        payload: { role: "user", journal: true, content: "В комнату входит Багровый монах" } });
+    }
+    if (["changed", "moved", "arrived"].includes(choice)) expect((await decide(true)).statusCode).toBe(409);
+    const res = await decide(choice === "approve");
+    expect(res.statusCode).toBe(200);
+    expect(res.json().meta.imageReview).toBeUndefined();
+    expect((await decide(true)).statusCode).toBe(409);
+    if (choice === "approve") {
+      expect(f.generated).toHaveLength(1);
+      expect(f.generated[0].images?.[0].name).toBe("Карта.png");
+      expect((await last()).meta.imageAttachments[0]).toMatchObject({ documentId: f.doc.id, isAvatar: true });
+    } else {
+      expect(f.generated).toEqual([]);
+      expect(f.media.listForDocument(f.doc.id)).toEqual([]);
+    }
+  });
+
   it.each(["document", "game", "workshop"])("passes the actual source image to an edit in %s", async (mode) => {
     const f = setup();
     const reference = f.media.create(f.campaign.id, { ...png, name: "Оригинал.png" });

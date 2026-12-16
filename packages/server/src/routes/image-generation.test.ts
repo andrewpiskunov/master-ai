@@ -4,6 +4,7 @@ import { createDb } from "../db/client.js";
 import { CampaignService } from "../services/campaigns.js";
 import { DocumentService } from "../services/documents.js";
 import { MediaService } from "../services/media.js";
+import { LiveService } from "../services/live.js";
 import type { ImageGenerationInput, ImageGenerator } from "../llm/image-generation.js";
 import { registerImageGenerationRoutes } from "./image-generation.js";
 
@@ -17,12 +18,13 @@ function setup(generator: ImageGenerator) {
   const documentsSvc = new DocumentService(db);
   const campaignsSvc = new CampaignService(db);
   const mediaSvc = new MediaService(db);
+  const liveSvc = new LiveService(db);
   const campaign = campaignsSvc.create({ name: "Маяк" });
   const document = documentsSvc.create({ campaignId: campaign.id, title: "Глеб", type: "npc", contentJson: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Смотритель маяка" }] }] } });
   const app = Fastify();
-  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator: generator });
+  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator: generator, liveSvc });
   cleanups.push(async () => { await app.close(); sqlite.close(); });
-  return { app, documentsSvc, mediaSvc, document, sqlite };
+  return { app, documentsSvc, mediaSvc, document, sqlite, liveSvc };
 }
 
 async function status(app: FastifyInstance, id: string) {
@@ -35,6 +37,38 @@ async function finish(app: FastifyInstance, id: string) {
 }
 
 describe("document image generation routes", () => {
+  it("проверяет согласие и интервал автогенерации после смены вкладки и повторного сохранения настроек", async () => {
+    const seen: ImageGenerationInput[] = [];
+    const { app, document, documentsSvc, liveSvc } = setup({ async generate(input) { seen.push(input); return image; } });
+    const id = document.id;
+    documentsSvc.update(id, { type: "session" });
+    const url = `/api/documents/${id}/image-generation`;
+    const send = async (automatic = true) => (await app.inject({ method: "POST", url, payload: {
+      prompt: "Корабль в тумане", automatic, sceneOnly: true,
+    } })).statusCode;
+    expect(await send()).toBe(409);
+    const enable = () => liveSvc.saveSettings(id, { ...liveSvc.settings(id), autoImages: true });
+    enable();
+    expect(await send()).toBe(202);
+    await finish(app, id);
+    enable();
+    expect(await send()).toBe(429);
+    expect(await send(false)).toBe(202);
+    await finish(app, id);
+    expect(seen).toHaveLength(2);
+    expect(seen[0].document.text).toBe("");
+  });
+  it("при иллюстрации за столом не отправляет план и скрытые заметки сессии", async () => {
+    const seen: ImageGenerationInput[] = [];
+    const { app, document, documentsSvc } = setup({ async generate(input) { seen.push(input); return image; } });
+    documentsSvc.update(document.id, { type: "session" });
+    const url = `/api/documents/${document.id}/image-generation`;
+    const response = await app.inject({ method: "POST", url, payload: { prompt: "Белый парус в тумане", sceneOnly: true } });
+    expect(response.statusCode).toBe(202);
+    await finish(app, document.id);
+    expect(seen[0].document.text).toBe("");
+    expect(seen[0].prompt).toContain("Белый парус");
+  });
   it("returns 202, derives context from the persisted entity, then saves and attaches the image", async () => {
     const seen: ImageGenerationInput[] = [];
     const { app, document, mediaSvc } = setup({ async generate(input) { seen.push(input); return image; } });

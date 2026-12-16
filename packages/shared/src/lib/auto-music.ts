@@ -1,9 +1,12 @@
-import type { AudioLink, AudioScene, AudioTrack } from "../schemas/audio.js";
+import type { AudioLink, AudioMood, AudioScene, AudioTrack } from "../schemas/audio.js";
 import type { LiveMoment, LiveScene } from "../schemas/live.js";
-import { pickAudio } from "./audio-pick.js";
+import { intendedFor, pickAudio } from "./audio-pick.js";
+import { tableCue } from "./table-scene.js";
 
 export type AutoMusicState = {
   scene: AudioScene | null;
+  moods?: AudioMood[];
+  situation?: string;
   pending: AudioScene | null;
   lastSwitchAt: number | null;
   manual: boolean;
@@ -14,12 +17,12 @@ export type AutoMusicState = {
   themes: Record<string, number>;
 };
 
-export type AutoMusicSource = "tracker" | "voice" | "suggest" | "manual";
+export type AutoMusicSource = "tracker" | "voice" | "suggest" | "manual" | "table";
 
 type Input = {
   state?: AutoMusicState;
   now: number;
-  scene: LiveScene;
+  scene: LiveScene & { situation?: string };
   source?: AutoMusicSource;
   moment?: LiveMoment | null;
   locations?: string[];
@@ -57,6 +60,25 @@ export function musicStarted(previous: AutoMusicState | undefined, now: number, 
   return { ...state, themes, lastSwitchAt: now, manual: source === "manual" || state.manual, waiting: false };
 }
 
+// Тег места не различает развязки и перемены настроения в одной локации.
+// У сильной эмоции есть приоритет даже перед персональной темой персонажа.
+export function matchesAtmosphere(track: AudioTrack, scene: AudioScene | null, moods: AudioMood[], situation?: string) {
+  const tags = track.tags;
+  if (scene === "combat") return tags.scenes.includes("combat") &&
+    (!tags.scenes.includes("finale") || ["boss", "last_stand", "turnaround"].includes(situation ?? ""));
+  if (situation && tags.scenes.includes("combat") && !tags.scenes.includes("chase")) return false;
+  if (intendedFor(track, situation)) return true;
+  if (moods.includes("sad")) return tags.moods.includes("sad");
+  if (situation && moods[0] === "tense" && tags.moods.length)
+    return tags.moods.includes("tense") && !tags.moods.includes("joyful");
+  if (moods.includes("scary")) return tags.moods.some((m) => moods.includes(m)) && !tags.moods.includes("joyful");
+  if (scene === "finale" && moods.length) {
+    if (tags.scenes.includes("combat") && !tags.scenes.includes("finale")) return false;
+    return tags.moods.length ? tags.moods.some((m) => moods.includes(m)) : tags.scenes.includes("finale");
+  }
+  return true;
+}
+
 // Одни и те же ограничения действуют при анализе, окончании трека и ошибке плеера.
 export function automaticTracks(tracks: AudioTrack[], links: AudioLink[], state: AutoMusicState | undefined, now: number) {
   const blocked = new Set<string>();
@@ -67,7 +89,7 @@ export function automaticTracks(tracks: AudioTrack[], links: AudioLink[], state:
     }
   }
   return tracks.filter((t) => t.kind === "music" && !blocked.has(t.id) &&
-    (state?.scene !== "combat" || t.tags.scenes.includes("combat")));
+    matchesAtmosphere(t, state?.scene ?? null, state?.moods ?? [], state?.situation));
 }
 
 export function autoMusic({ state: previous, now, scene, source, moment, locations = [], player, tracks, links = [], history }: Input): AutoMusicDecision {
@@ -75,17 +97,27 @@ export function autoMusic({ state: previous, now, scene, source, moment, locatio
   const keep = (reason: string): AutoMusicDecision => ({ action: "keep", state, reason });
   const from = state.scene;
   const next = moment === "combat_start" ? "combat" : scene.scene;
+  const situation = scene.lastSignal?.key ?? scene.situation ?? scene.details?.activity ?? scene.details?.focus;
   if (from === "combat" && moment === "combat_end" && !next) {
     return { action: player.paused ? "keep" : "stop", state: { ...initial(), themes: state.themes },
       reason: "Бой завершён. Жду следующую сцену." };
   }
   const leftCombat = from === "combat" && next !== null && next !== "combat";
   // В речи одиночная смена места может описывать сам бой. У чата второго ответа может не быть.
-  const sceneChange = moment === "scene_change" && !(leftCombat && source === "voice");
-  const turned = sceneChange || (leftCombat && source === "suggest") ||
+  const sceneChange = moment === "scene_change" && !(leftCombat && source === "voice") && (source !== "table" || next !== from);
+  const toneChanged = source === "table" && next === from && !!state.moods?.length && !!scene.moods.length &&
+    !scene.moods.some((m) => state.moods!.includes(m));
+  const different = source === "table" && situation && situation !== state.situation && from === next &&
+    (tableCue(situation)?.important || tableCue(situation)?.layer === "place" ||
+      tracks.some((track) => intendedFor(track, situation) && track.id !== player.trackId));
+  const turned = sceneChange || toneChanged || !!different || (leftCombat && source === "suggest") ||
     (next !== from && (moment === "combat_start" || moment === "combat_end"));
   const confirmed = next !== null && (turned || (next !== from && next === state.pending));
-  if (confirmed) state.scene = next;
+  if (confirmed) {
+    state.scene = next;
+    state.moods = scene.moods;
+    state.situation = situation;
+  } else if (source === "table" && state.scene === next) state.moods = scene.moods;
   state.pending = next === state.scene ? null : next;
 
   // Перестановка карточек и пропущенное в ответе место сами по себе не означают перехода.
@@ -95,6 +127,7 @@ export function autoMusic({ state: previous, now, scene, source, moment, locatio
   state.pendingPlaces = places === state.places ? "" : places;
 
   const fight = confirmed && next === "combat" && from !== "combat";
+  const emotional = next === "finale" || scene.moods.includes("scary") || scene.moods.includes("sad");
   const allowed = automaticTracks(tracks, links, state, now);
   const themeOf = (trackId: string, ids: string[]) => links.find((l) =>
     l.relation === "pinned" && l.trackId === trackId && l.documentId !== null && ids.includes(l.documentId))?.documentId ?? undefined;
@@ -113,8 +146,10 @@ export function autoMusic({ state: previous, now, scene, source, moment, locatio
     if (state.pending) return keep("Ждём подтверждения сцены");
   }
 
-  const fits = (track: AudioTrack) => themeOf(track.id, scene.documents) || (next && track.tags.scenes.includes(next)) ||
-    (!track.tags.scenes.length && track.tags.moods.some((m) => scene.moods.includes(m)));
+  const fits = (track: AudioTrack) => matchesAtmosphere(track, state.scene, state.moods ?? [], state.situation) &&
+    (intendedFor(track, state.situation) || themeOf(track.id, scene.documents) || (next && track.tags.scenes.includes(next)) ||
+    ((emotional || (state.situation && scene.moods[0] === "tense") || !track.tags.scenes.length) &&
+      track.tags.moods.some((m) => scene.moods.includes(m))));
   const current = player.playing && tracks.find((t) => t.id === player.trackId);
   const inCombat = state.scene === "combat";
   // Запрет повторного запуска темы не должен обрывать уже играющую.
@@ -125,8 +160,12 @@ export function autoMusic({ state: previous, now, scene, source, moment, locatio
   const candidates = entrance.length ? entrance : allowed.filter(fits);
   const [best] = pickAudio({
     scene: next ?? undefined, moods: scene.moods, energy: scene.energy ?? undefined, documents: scene.documents,
+    situation: state.situation,
   }, candidates, links, history);
   if (!best) {
+    if (current && emotional && confirmed && !fits(current)) {
+      return { action: "stop", state, reason: "Нет темы под настроение сцены. Музыка остановлена." };
+    }
     if (current && inCombat && !current.tags.scenes.includes("combat")) {
       return { action: "stop", state, reason: "Нет музыки с меткой «Бой»" };
     }
@@ -139,7 +178,7 @@ export function autoMusic({ state: previous, now, scene, source, moment, locatio
     state.waiting = false;
     return keep("Трек подходит к сцене");
   }
-  const immediate = source === "manual" || fight || (source === "tracker" && moment === "combat_end") || entrance.length > 0;
+  const immediate = source === "manual" || source === "table" || fight || (source === "tracker" && moment === "combat_end") || entrance.length > 0;
   if (!immediate && state.lastSwitchAt !== null && now - state.lastSwitchAt < SWITCH_PAUSE) {
     return { ...keep("С прошлой смены прошло меньше 90 секунд"), retryAt: state.lastSwitchAt + SWITCH_PAUSE };
   }

@@ -112,7 +112,6 @@ export function registerLiveRoutes(app: FastifyInstance, deps: Pick<RouteDepende
     if (!session(req.params, reply)) return;
     const ids = eventParams.safeParse(req.params);
     if (!ids.success) return reply.code(400).send({ error: "Проверьте адрес события." });
-    if (!liveSvc.deleteEvent(ids.data.id, ids.data.eventId)) return reply.code(404).send({ error: "Событие не найдено. Обновите журнал." });
-    return { deleted: true };
+    return liveSvc.deleteEvent(ids.data.id, ids.data.eventId) ?? reply.code(404).send({ error: "Событие не найдено. Обновите журнал." });
   });
 }

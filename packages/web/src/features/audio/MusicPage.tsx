@@ -226,7 +226,7 @@ export function MusicPage() {
     {busy && <small role="status">Обработка…</small>}
     {status && <small role="status">{status}</small>}
     {error && !deleting && <ErrorMessage>{error}</ErrorMessage>}
-    {!loading && <UploadTracks open={adding} onClose={() => setAdding(false)} onUpload={add} />}
+      {!loading && <UploadTracks open={adding} tracks={tracks} onClose={() => setAdding(false)} onUpload={add} />}
     {!skipped && <>
       {loading ? <Loading>Загружаем треки…</Loading> : <TrackList tracks={pageItems} search={search} offset={currentPage * pageSize}
         heading={<>{search.text.trim() || Object.values(filters).some(Boolean) ? "Результаты" : "Все треки"} <small>· {filtered.length}</small></>}

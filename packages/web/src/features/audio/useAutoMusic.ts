@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
-  autoMusic, type AudioLink, type AudioScene, type AudioTrack, type AutoMusicSource, type AutoMusicState,
+  automaticTracks, autoMusic, tableCues, type AudioLink, type AudioScene, type AudioTrack, type AutoMusicSource, type AutoMusicState,
   type LiveMoment, type LiveScene,
 } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
@@ -19,7 +19,7 @@ type Input = SceneSources & {
   tracks: AudioTrack[]; links: AudioLink[]; history: string[];
   locations: string[];
   player(): { trackId: string | null; playing: boolean; paused: boolean };
-  switchTrack(track: AudioTrack, reason: string, documentId?: string): void;
+  switchTrack(track: AudioTrack, reason: string, documentId?: string, fast?: boolean): () => void;
   stop(): void;
 };
 
@@ -32,6 +32,9 @@ export function useAutoMusic(input: Input) {
   const enabled = !!music?.enabled && ready;
   const voice = !!music?.voiceActive;
   const [scene, setScene] = useState<AudioScene | null>(null);
+  const [context, setContext] = useState<LiveScene>();
+  const endedAtTable = useRef(false);
+  const pendingTable = useRef<{ scene: LiveScene; moment?: LiveMoment | null }>();
   const [delayed, setDelayed] = useState(false);
   const [message, setMessage] = useState("");
   const previous = useRef<LiveScene>();
@@ -53,16 +56,19 @@ export function useAutoMusic(input: Input) {
     setDelayed(false);
   }
 
-  function apply(next: LiveScene, moment?: LiveMoment | null, source?: AutoMusicSource) {
+  function apply(next: LiveScene, moment?: LiveMoment | null, source?: AutoMusicSource, preview = false) {
     const { tracks, links, history, locations, player, switchTrack, stop } = latest.current;
     const before = auto.current?.scene;
     const decision = autoMusic({ state: auto.current, now: Date.now(), scene: next, moment, source,
       tracks, links, history, locations, player: player() });
+    const track = decision.action === "switch" && tracks.find((t) => t.id === decision.trackId);
+    if (preview && (!track || track.source === "youtube")) return;
     const state = decision.state;
     auto.current = state;
     if (state.scene === "combat" && before !== "combat") previous.current = confirmed.current;
     if (!state.scene) confirmed.current = undefined;
     if (state.scene && state.scene === next.scene) confirmed.current = next;
+    if (source === "table" || decision.action !== "keep") setContext(next);
     setScene(state.scene);
     clearTimeout(switchTimer.current);
     setDelayed(!!decision.retryAt);
@@ -71,11 +77,10 @@ export function useAutoMusic(input: Input) {
       switchTimer.current = setTimeout(() => apply(next), Math.max(0, decision.retryAt - Date.now()));
     }
     if (decision.action === "stop") stop();
-    if (decision.action === "switch") {
-      const track = tracks.find((t) => t.id === decision.trackId);
-      if (track) switchTrack(track, decision.reason, decision.documentId);
+    if (decision.action === "switch" && track) {
+      setMessage("");
+      return switchTrack(track, decision.reason, decision.documentId, source === "table" || source === "tracker");
     }
-    if (decision.action === "switch") setMessage("");
     else if (source === "manual" || decision.action === "stop") setMessage(decision.reason);
   }
 
@@ -90,7 +95,9 @@ export function useAutoMusic(input: Input) {
       chatTimer.current = setTimeout(() => void ask(source), wait);
       return;
     }
-    if (source !== "end") nextRequest.current = now + 20_000;
+    // Старые сообщения без разбора на сервере могут прийти вместе при опросе.
+    // Задержка объединяет только эти запросы. Для событий стола она не нужна.
+    if (source !== "end") nextRequest.current = now + 120;
     const key = ++version.current;
     if (source === "chat") chatRequest.current = key;
     const prior = auto.current?.scene ?? null;
@@ -115,29 +122,84 @@ export function useAutoMusic(input: Input) {
   }
 
   useEffect(() => {
-    const disconnect = musicScene.connect((next, moment) => {
+    const disconnect = musicScene.connect((next, moment, source) => {
+      if (source === "manual") {
+        cancel();
+        apply(next, moment, source);
+        return;
+      }
       const settings = latest.current.music;
       if (settings !== undefined && !settings?.enabled) return;
       version.current++;
-      if (latest.current.combat) apply({ ...next, scene: "combat" }, null, "voice");
+      clearTimeout(chatTimer.current);
+      if (source === "table" && !latest.current.ready) {
+        pendingTable.current = { scene: next, moment };
+        return;
+      }
+      if (source === "table" && moment === "combat_end") endedAtTable.current = !!latest.current.combat;
+      if (moment === "combat_start") endedAtTable.current = false;
+      if (latest.current.combat && !endedAtTable.current && moment !== "combat_start") {
+        apply({ ...next, scene: "combat" }, null, "voice");
+      } else if (source === "table") apply(next, moment, source);
       else apply(next, moment, "voice");
+    }, (next, moment) => {
+      // Устойчивое начало фразы может запустить обратимый переход между
+      // файлами. Прогноз не прерывает ручной выбор, паузу или текущий бой.
+      const { ready, music, combat, player, tracks } = latest.current;
+      const current = player();
+      if (!ready || !music?.enabled || combat || auto.current?.manual || !current.playing || current.paused ||
+        moment === "combat_end" || !tracks.some((t) => t.id === current.trackId && t.source !== "youtube")) return;
+      const saved = { state: auto.current, previous: previous.current, confirmed: confirmed.current };
+      const revert = apply(next, moment, "table", true);
+      if (!revert) return;
+      const key = ++version.current;
+      const predicted = auto.current;
+      return () => {
+        if (key !== version.current || auto.current !== predicted || latest.current.player().paused) return;
+        version.current++;
+        auto.current = saved.state;
+        previous.current = saved.previous;
+        confirmed.current = saved.confirmed;
+        setScene(saved.state?.scene ?? null);
+        setContext(saved.confirmed);
+        revert();
+      };
     });
     return () => { disconnect(); cancel(); };
   }, []);
 
   const fighting = useRef(false);
+  const listening = useRef(false);
   useEffect(() => {
     cancel();
+    const opening = !listening.current;
+    listening.current = enabled;
     if (!enabled) {
+      if (!music?.enabled) pendingTable.current = undefined;
       fighting.current = false;
+      endedAtTable.current = false;
+      setContext(undefined);
       setMessage("");
+      return;
+    }
+    if (pendingTable.current) {
+      const { scene, moment } = pendingTable.current;
+      pendingTable.current = undefined;
+      fighting.current = !!combat;
+      musicScene.send(scene, moment, "table");
       return;
     }
     if (combat) {
       fighting.current = true;
-      apply(emptyScene("combat"), "combat_start", "tracker");
+      const saved = opening && music?.resume;
+      if (saved && tableCues.some((cue) => cue.key === saved.lastSignal?.key && cue.moment === "combat_end")) {
+        endedAtTable.current = true;
+        apply(saved, "combat_end", "table");
+      } else if (saved && saved.scene === "combat") apply(saved, "combat_start", "table");
+      else if (opening || auto.current?.scene !== "combat") apply(emptyScene("combat"), "combat_start", "tracker");
     } else if (fighting.current) {
       fighting.current = false;
+      if (endedAtTable.current) { endedAtTable.current = false; return; }
       if (previous.current) apply(previous.current, "combat_end", "tracker");
       else void ask("end");
     } else void ask("start");
@@ -151,6 +213,24 @@ export function useAutoMusic(input: Input) {
     if (fresh || voice) clearTimeout(chatTimer.current);
     if (fresh && enabled && !voice && !combat) void ask("chat");
   }, [eventId, enabled, voice, combat]);
+
+  const arrival = music?.arrival;
+  const seen = useRef<string>();
+  useEffect(() => {
+    if (!enabled || !arrival || seen.current === arrival.id) return;
+    seen.current = arrival.id;
+    const state = auto.current;
+    if (state?.manual || latest.current.player().paused) return;
+    const ids = arrival.documents.filter((id) => !state?.documents.includes(id));
+    if (!ids.length) return;
+    const themes = new Set(links.filter((l) => l.relation === "pinned" && l.documentId && ids.includes(l.documentId))
+      .map((l) => l.trackId));
+    if (!themes.size || !automaticTracks(latest.current.tracks, links, state, Date.now()).some((t) => themes.has(t.id))) return;
+    version.current++;
+    // Вошедший персонаж меняет состав, но сохраняет место и настроение сцены.
+    const base = confirmed.current ?? emptyScene(state?.scene ?? null);
+    apply({ ...base, documents: [...ids, ...(state?.documents ?? [])].slice(0, 20) }, null, "table");
+  }, [enabled, arrival, links]);
 
   const card = useRef<string>();
   const theme = !!shownCard && links.some((l) => l.documentId === shownCard && l.relation === "pinned" &&
@@ -168,7 +248,8 @@ export function useAutoMusic(input: Input) {
   }, [enabled, shownCard, theme]);
 
   return {
-    scene, delayed, message, cancel,
+    scene, context, delayed, message, cancel,
+    surroundings: scene === "combat" ? previous.current?.scene : undefined,
     toggle() { cancel(); music?.toggle(); },
     choose(value: AudioScene) {
       cancel();

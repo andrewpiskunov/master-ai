@@ -5,13 +5,17 @@ import type { ImageGenerator } from "../llm/image-generation.js";
 import type { DocumentService } from "../services/documents.js";
 import { ImageGenerationJobService } from "../services/image-generation-jobs.js";
 import type { CampaignService } from "../services/campaigns.js";
+import type { LiveService } from "../services/live.js";
 import { imageDocumentText } from "../services/system-context.js";
 import type { IdParams } from "./dependencies.js";
 
-const StartSchema = z.object({ prompt: z.string().trim().min(1).max(10_000) });
+const StartSchema = z.object({
+  prompt: z.string().trim().min(1).max(10_000), sceneOnly: z.boolean().optional(), automatic: z.boolean().optional(),
+});
 
 export interface ImageGenerationRouteDependencies {
   campaignsSvc?: CampaignService;
+  liveSvc?: LiveService;
   documentsSvc: Pick<DocumentService, "get">;
   mediaSvc: {
     importForDocument(documentId: string, image: LlmImage): ImageAttachment;
@@ -31,10 +35,19 @@ export function registerImageGenerationRoutes(app: FastifyInstance, deps: ImageG
     if (!document) return reply.code(404).send({ error: "Документ не найден" });
     const parsed = StartSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Опишите изображение: от 1 до 10 000 символов" });
+    if (parsed.data.automatic) {
+      if (!parsed.data.sceneOnly || document.type !== "session" || document.status === "played" ||
+          !deps.liveSvc?.settings(document.id).autoImages) {
+        return reply.code(409).send({ error: "Автогенерация для этой сессии выключена." });
+      }
+      if (Date.now() - (deps.liveSvc.lastAutoImage(document.id) ?? -Infinity) < 300_000) {
+        return reply.code(429).send({ error: "Недавно уже создавали иллюстрацию. Можно запустить вручную." });
+      }
+    }
     const started = jobs.start(
       document.id,
       (signal) => imageGenerator.generate({
-        document: { title: document.title, type: document.type, text: imageDocumentText(document, deps.campaignsSvc) },
+        document: { title: document.title, type: document.type, text: parsed.data.sceneOnly ? "" : imageDocumentText(document, deps.campaignsSvc) },
         prompt: parsed.data.prompt,
       }, { signal }),
       (image) => {
@@ -45,6 +58,7 @@ export function registerImageGenerationRoutes(app: FastifyInstance, deps: ImageG
       },
     );
     if (!started) return reply.code(409).send({ error: "Генерация изображения по этому документу уже идёт" });
+    if (parsed.data.automatic) deps.liveSvc?.markAutoImage(document.id);
     return reply.code(202).send({ started: true });
   });
 

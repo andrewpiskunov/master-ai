@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image, LogOut, LayoutList } from "lucide-react";
-import { MAX_COMBAT_REPLY, combatRosterPrompt, gameLogText, getDocumentType, parseCombat, type Campaign, type Document, type LiveEvent } from "@master-ai/shared";
+import { MAX_COMBAT_REPLY, combatRosterPrompt, gameLogText, getDocumentType, parseCombat, tableCues, tableSignal, type Campaign, type Document, type LiveEvent } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
@@ -35,7 +35,8 @@ import { AudioPlayer } from "../audio/AudioPlayer.js";
 import { CardMusic } from "../audio/CardMusic.js";
 import type { MusicControl } from "../audio/music-scene.js";
 import { LiveMode } from "../live/LiveMode.js";
-import type { FinishProgress, FinishResult, Voice } from "../live/useVoice.js";
+import type { FinishProgress, FinishResult, TableInput, UpdateEvents, Voice } from "../live/useVoice.js";
+import { TablePlanSchema, type TablePlan } from "@master-ai/shared";
 
 // Делает названия упоминаемых документов кликабельными прямо в тексте сессии.
 function linkifyMentions(container: HTMLElement, prepared: MentionItem[]) {
@@ -132,6 +133,7 @@ export function PlaySession() {
   const [proposed, setProposed] = useState<Record<string, NewEntity>>({});
   const [nextBusy, setNextBusy] = useState(false);
   const [combatAiBusy, setCombatAiBusy] = useState(false);
+  const [reviewRequest, setReviewRequest] = useState<string>();
   // Режим показа игрокам — прячет секции, помеченные «только мастер».
   const [playerView, setPlayerView] = useState(false);
   const [music, setMusic] = useState<MusicControl | null>(null);
@@ -145,7 +147,16 @@ export function PlaySession() {
   const [progress, setProgress] = useState<FinishProgress>();
   const [voiceResult, setVoiceResult] = useState<FinishResult>();
   const skipVoice = useRef<AbortController>();
-  const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
+  const [plan, setPlan] = useState<TablePlan>();
+  const [tableEvent, setTableEvent] = useState<TableInput>();
+  const [liveEvents, updateEvents] = useState<LiveEvent[]>([]);
+  const setLiveEvents = useCallback<UpdateEvents>((next, correction) => {
+    updateEvents(next);
+    if (!correction) return;
+    const { text, table } = correction;
+    setTableEvent({ id: crypto.randomUUID(), text, at: new Date().toISOString(), correction: true,
+      cue: tableCues.find((entry) => entry.key === table.signal), documents: table.documents, details: table.details });
+  }, []);
   const { requestEdit, dialog: editDialog } = useGameEntityEdits({ campaignId, sessionId: documentId, onSaved: (updated) => {
     setDocs((current) => current.map((d) => d.id === updated.id ? updated : d));
     if (docRef.current?.id === updated.id) { docRef.current = updated; setDoc(updated); }
@@ -164,9 +175,12 @@ export function PlaySession() {
     setProgress(undefined);
     setVoiceResult(undefined);
     setCombatAiBusy(false);
+    setReviewRequest(undefined);
     rosterRequest.current?.abort();
     setLiveEvents([]);
     setMusicEvent(undefined);
+    setPlan(undefined);
+    setTableEvent(undefined);
     setView({ stack: [], idx: -1 });
     setProposed({});
     setTab("scenario");
@@ -279,10 +293,19 @@ export function PlaySession() {
   }, [refreshImages]);
 
   // Игровой чат с ИИ-мастером: состояние здесь, чтобы лог-панель строилась из тех же сообщений.
-  const chat = useGameChat(documentId!, (content) => {
+  const chat = useGameChat(documentId!, (content, meta) => {
+    if (meta?.table?.stale) return;
+    const proposal = TablePlanSchema.safeParse(meta?.plan);
+    if (proposal.success) setPlan(proposal.data);
     openMentionedDocs(content);
     parseAssistant(content).newDocs.forEach((nd) => showProposedDoc(nd));
-  }, () => { void refreshImages(); }, setMusicEvent);
+  }, () => { void refreshImages(); }, setMusicEvent, (text, id, table) => {
+    if (!text || !imageScope.active) return false;
+    const cue = table ? tableCues.find((entry) => entry.key === table.signal) :
+      tableSignal(text, "", { combat: !!combat.combatants.length, journal: liveEvents.slice(-3).reverse().map((e) => e.title) });
+    setTableEvent({ id, text, at: new Date().toISOString(), cue, documents: table?.documents, details: table?.details });
+    return !!table || !!cue;
+  });
 
   // Переход из лога к сообщению в ленте чата.
   function jumpToMessage(messageId: string) {
@@ -536,19 +559,36 @@ export function PlaySession() {
           <div><strong title={doc.title}>{doc.title}</strong><small>{campaign?.name}</small></div>
         </div>
         <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView}
-          music={music} combat={combat.combatants.length > 0} eventId={musicEvent} shownCard={playerScreen.cardId} />
+          panel={voicePanel} music={music} combat={combat.combatants.length > 0} eventId={musicEvent} shownCard={playerScreen.cardId} />
         <div className="ui-line play-head-right">
           <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
+            action={tableEvent} plan={plan} version={doc.updatedAt}
+            pins={{ ids: pins, save: async (id, value) => {
+              const actual = docRef.current?.fields.pins;
+              const before = Array.isArray(actual) ? actual : [];
+              if (!docs.some((d) => d.id === id && d.id !== doc.id) || before.includes(id) === value) return false;
+              return patchFields({ pins: value ? [...before, id] : before.filter((entry) => entry !== id) });
+            } }}
+            refreshImages={refreshImages} openImages={() => openImages(doc.id)}
+            change={campaign && !systemLoading && !systemError && !conflict && !nextBusy ? async (before, next) => {
+              const actual = parseCombat(docRef.current?.fields.combat, system);
+              if (conflictRef.current || JSON.stringify(actual) !== JSON.stringify(before)) return false;
+              rosterRequest.current?.abort();
+              return patchFields({ combat: next.combatants.length ? next : null });
+            } : undefined}
             musicRef={setMusic}
             finishRef={setVoiceEnd} ending={nextBusy}
             system={system} combat={combat} openCard={openSheet}
-            onCombat={campaign && !systemLoading && !systemError ? (next) => {
+            onCombat={campaign && !systemLoading && !systemError && !conflict ? () => {
               setTab("combat");
               setMobile("materials");
-              if (next === combat || conflictRef.current) return;
-              rosterRequest.current?.abort();
-              void patchFields({ combat: next });
             } : undefined}
+            reviewCombat={() => {
+              rosterRequest.current?.abort();
+              setTab("combat");
+              setMobile("materials");
+              setReviewRequest(crypto.randomUUID());
+            }}
             systemId={campaign?.systemId} onHint={() => setMobile("chat")} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
           {!narrow && <IconButton label={screenAction.label} className={playerScreen.image && !playerScreen.error ? "has-image" : ""}
             onClick={screenAction.onClick}>{screenAction.icon}</IconButton>}
@@ -603,6 +643,7 @@ export function PlaySession() {
             docId={documentId!}
             campaignId={campaignId}
             chat={chat}
+            events={liveEvents}
             pcs={pcs}
             npcs={npcs}
             documents={docs.map((d) => ({ id: d.id, title: d.title, type: d.type }))}
@@ -610,6 +651,7 @@ export function PlaySession() {
             currentText={pmText(doc.contentJson).trim()}
             appliedBlocks={(doc.fields?.appliedDocBlocks as string[] | undefined) ?? []}
             docUpdatedAt={(doc.fields?.contentUpdatedAt as string | undefined) ?? doc.updatedAt}
+              sessionVersion={doc.updatedAt}
             onApply={applyToSession}
             onCreateEntity={createGameEntity}
             onEditEntity={requestEdit}
@@ -734,6 +776,7 @@ export function PlaySession() {
                   campaignId={campaignId}
                   sessionId={doc.id}
                   combat={doc.fields?.combat}
+                  reviewRequest={reviewRequest}
                   onBeginEnd={() => rosterRequest.current?.abort()}
                   onChange={(c) => {
                     if (!c && JSON.stringify(doc.fields.combat) !== JSON.stringify(docRef.current?.fields.combat)) {

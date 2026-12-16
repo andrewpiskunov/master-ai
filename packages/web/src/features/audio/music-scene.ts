@@ -4,24 +4,31 @@ export type MusicControl = {
   enabled: boolean;
   voiceActive: boolean;
   saving: boolean;
+  resume?: LiveScene;
+  heard?: { id: string; text: string; details?: LiveScene["details"] };
+  arrival?: { id: string; documents: string[] };
   toggle(): void;
 };
 
-// Голосовой режим передаёт сюда сцену после каждого анализа, а открытый плеер решает,
-// менять ли трек: у него есть фонотека, связи кампании и история.
-type Listener = (scene: LiveScene, moment?: LiveMoment | null) => void;
+// Мастерская сессии передаёт распознанную сцену. Плеер сверяет её с
+// фонотекой, связями кампании и историей воспроизведения.
+type Listener = (scene: LiveScene, moment?: LiveMoment | null, source?: "table" | "manual") => void;
+type Preview = (scene: LiveScene, moment: LiveMoment) => (() => void) | undefined;
 let listener: Listener | null = null;
+let predict: Preview | undefined;
 let onSpeech: ((speaking: boolean) => void) | null = null;
 
 export const musicScene = {
   // Анализ речи, начатый до ручного выбора или смены сессии, больше не управляет плеером.
   revision: 0,
   invalidate() { this.revision++; },
-  connect(next: Listener) {
+  connect(next: Listener, preview?: Preview) {
     listener = next;
-    return () => { if (listener === next) listener = null; };
+    predict = preview;
+    return () => { if (listener === next) { listener = null; predict = undefined; } };
   },
-  send: ((scene, moment) => listener?.(scene, moment)) as Listener,
+  preview: ((...args) => predict?.(...args)) as Preview,
+  send: ((...args) => listener?.(...args)) as Listener,
   // Кто-то за столом говорит: плеер может приглушить музыку.
   connectSpeech(next: (speaking: boolean) => void) {
     onSpeech = next;

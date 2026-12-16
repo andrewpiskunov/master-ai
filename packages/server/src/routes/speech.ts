@@ -12,9 +12,11 @@ const sessionParams = z.object({ id });
 const itemParams = sessionParams.extend({ utteranceId: id });
 const timestamp = z.string().datetime().transform((value) => new Date(value).toISOString());
 const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const epochSchema = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe());
+const preview = z.object({ epoch: epochSchema, fingerprint: fingerprintSchema }).strict();
 const fragment = z.object({
   source: SpeechSourceSchema, startedAt: timestamp, endedAt: timestamp,
-  fragmentId: z.string().uuid(), epoch: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe()),
+  fragmentId: z.string().uuid(), epoch: epochSchema,
   fingerprint: fingerprintSchema,
   characterId: id.optional(),
   level: z.string().trim().min(1).pipe(z.coerce.number().min(0).max(1)).optional(),
@@ -92,6 +94,31 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
   });
 
   const path = "/api/documents/:id/live/utterances";
+  // Короткое окно с микрофона мастера. Не ставим прогнозы в очередь за
+  // обычными запросами. Внешние провайдеры этих фрагментов не получают.
+  app.post("/api/documents/:id/live/preview", { bodyLimit: bytesPerSecond * 3 + 1024 }, async (req, reply) => {
+    const { id } = sessionParams.parse(req.params);
+    const { epoch, fingerprint } = preview.parse(req.query);
+    const session = documentsSvc.get(id);
+    if (session?.type !== "session") return reply.code(404).send(missingSession);
+    const config = speechStore.config("gigaam-v4");
+    if (!config || !("recognize" in config) || client.localBusy || session.status === "played") return {};
+    if (fingerprint !== speechStore.fingerprint()) return reply.code(409).send({ error: "Получатель звука изменился." });
+    const options = liveSvc.settings(id);
+    if (!options.music || options.earlyMusic === false || liveSvc.epoch(id) !== epoch) return {};
+    const pcm = Buffer.isBuffer(req.body) && readPcm(req.body);
+    if (!pcm || pcm.length > bytesPerSecond * 3) return reply.code(400).send({ error: wavError });
+    const controller = connection(reply);
+    pending.set(controller, id);
+    try {
+      const text = await client.transcribe(config, pcm, "", controller.signal);
+      if (controller.signal.aborted || !documentsSvc.get(id) || liveSvc.epoch(id) !== epoch ||
+        text.length > 4000 || isSpeechNoise(text, "")) return {};
+      return liveSvc.previewMusic(id, text);
+    } catch { return {}; }
+    finally { pending.delete(controller); }
+  });
+
   // Помимо самой минуты PCM оставляем место для заголовка и служебных блоков.
   app.post(path, { bodyLimit: maxSpeechBytes + 65_536 }, async (req, reply) => {
     const params = sessionParams.safeParse(req.params);

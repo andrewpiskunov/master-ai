@@ -126,7 +126,7 @@ function WriteCards({ comparison, cards, campaignId, sessionId, system, onSaved,
 }
 
 export function CombatTracker({
-  combat, system, onChange, candidates = [], onAiFill, onBeginEnd, aiBusy = false, campaignId, sessionId, onSaved, openSheet,
+  combat, system, onChange, candidates = [], onAiFill, onBeginEnd, reviewRequest, aiBusy = false, campaignId, sessionId, onSaved, openSheet,
 }: {
   combat: unknown;
   system?: ActiveSystem;
@@ -134,6 +134,7 @@ export function CombatTracker({
   candidates?: CombatCard[];
   onAiFill?: () => void;
   onBeginEnd?: () => void;
+  reviewRequest?: string;
   openSheet?: (id: string) => void;
   aiBusy?: boolean;
   campaignId?: string;
@@ -141,6 +142,12 @@ export function CombatTracker({
   onSaved?: (saved: Document[]) => void;
 }) {
   const [reviewed, setReviewed] = useState<string>();
+  const handled = useRef<string>();
+  useEffect(() => {
+    if (!reviewRequest || reviewRequest === handled.current) return;
+    handled.current = reviewRequest;
+    setReviewed(JSON.stringify(combat));
+  }, [reviewRequest, combat]);
   const ending = reviewed !== undefined && reviewed === JSON.stringify(combat);
   const [name, setName] = useState("");
   const [init, setInit] = useState("");

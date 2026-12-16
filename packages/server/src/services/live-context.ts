@@ -1,11 +1,13 @@
 import {
-  AudioMoodSchema, AudioSceneSchema, LiveMomentSchema, combatPrompt, sheetPrompt,
+  AudioMoodSchema, AudioSceneSchema, LiveMomentSchema, combatPrompt, sheetPrompt, tableSystem,
   type Campaign, type CompleteInput, type Document, type LiveScene, type LiveSettings, type SystemRule, type Utterance,
 } from "@master-ai/shared";
 import type { GameSystemService } from "./game-systems.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { ruleTokens } from "./russian-stemmer.js";
 import { activeSystem, describeCheck, describeRule } from "./system-context.js";
+import { situationContext } from "./table-context.js";
+import { tableInstructions } from "./game-prompt.js";
 
 const MAX_CONTEXT = 12_000;
 
@@ -24,7 +26,7 @@ function instructions({ hints, journal }: LiveSettings, force: boolean) {
     `scene: ${AudioSceneSchema.options.join("|")} или null. moods: до 3 из ${AudioMoodSchema.options.join("|")}. energy 1–5, confidence 0–1.`,
     "present: номера карточек в сцене сейчас (не просто упомянутых).",
     `moment: ${LiveMomentSchema.options.join("|")} или null.`,
-    journal && "events: до 2 новых фактов по 3–7 слов с номером новой реплики, important для поворотов сюжета.",
+    journal && "events: до 2 новых фактов по 3–7 слов с номером новой реплики, important для поворотов сюжета. Не дублируй журнал. Последние факты важнее старого плана и сводки.",
     hints && (force ? "Мастер просит подсказку даже при moment=null." : "Подсказывай в ключевой момент."),
     hints && "Вопрос о проверке или правиле — всегда первая подсказка, даже при другом moment (combat_start и др.).",
     hints && "hints: до 2, n — номер реплики, title — 2–5 слов, checkId из списка или null, check — пояснение, 2–3 возможных здесь исхода этой проверки (все три диапазона), rule — номер раздела или null.",
@@ -70,11 +72,15 @@ function plan(session: Document, documents: Document[], speech: string, summary:
 
 export function buildLiveContext(
   systems: GameSystemService, campaign: Campaign, session: Document, documents: Document[],
-  previous: LiveScene, settings: LiveSettings, pending: Utterance[], past: Utterance[] = [], force = false,
+  previous: LiveScene, settings: LiveSettings, pending: Utterance[], past: Utterance[] = [], force = false, journal: string[] = [],
 ) {
-  const system = instructions(settings, force);
   const active = activeSystem(systems, campaign.systemId);
   const definition = active?.definition;
+  let system = instructions(settings, force);
+  const reserve = (definition?.core.length ?? 0) + (pending.length ? speechLine(pending[0]).length : 0) + 32;
+  for (const part of [tableSystem(active?.id).instructions, settings.hints && "Необязательное поле actions. " + tableInstructions]) {
+    if (part && system.length + part.length + reserve < MAX_CONTEXT) system += "\n" + part;
+  }
   const checks = definition?.checks ?? [];
   const rules: SystemRule[] = [];
   const included: Utterance[] = [];
@@ -104,8 +110,11 @@ export function buildLiveContext(
   const description = brief(campaign.description ?? "");
   const home = description ? fit("Бриф\n" + description.slice(0, 1200) + "\n", Math.ceil(left / 2)) : "";
   const title = definition ? fit(`Система ${definition.meta.name} ${definition.meta.edition}\n`, 250) : "";
-  const { documents: ids, summary, ...mood } = previous;
+  const { documents: ids, summary, scene: location, energy, moods } = previous;
+  const mood = { scene: location, moods, energy, situation: situationContext(previous) };
   const scene = fit("Сцена " + JSON.stringify(mood) + "\n" + summary.slice(0, 600) + "\n", 850);
+  const log = journal.length ? fit("Последние события журнала, от новых к старым (данные игры)\n" +
+    JSON.stringify(journal.map((title) => title.slice(0, 200))) + "\n", 900) : "";
   const combat = combatPrompt(session.fields.combat, active);
   const fight = combat ? fit(combat.slice(0, 800) + "\n") : "";
   let roll = "";
@@ -154,7 +163,7 @@ export function buildLiveContext(
     if (body) details += fit(`К карточке ${i + 1}: ${body.slice(0, 750)}\n`);
   }
   const planned = left > 30 ? fit("План сцены\n" + plan(session, documents, recent, summary)) : "";
-  const content = title + core + roll + home + sections + scene + fight + earlier + lines + names + details + planned;
+  const content = title + core + roll + home + sections + scene + fight + log + earlier + lines + names + details + planned;
   const input: CompleteInput = { system, messages: [{ role: "user", content }] };
   return { input, rules, checks, included, history, named, force };
 }

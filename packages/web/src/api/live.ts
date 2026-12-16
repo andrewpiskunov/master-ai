@@ -1,6 +1,6 @@
 import {
   LiveAnalysisSchema, LiveSettingsSchema, LiveStateSchema, UtteranceResultSchema, UtteranceSchema,
-  type LiveSettings, type SpeechSource, type Utterance,
+  type LiveSettings, type SpeechSource, type TableObservation, type Utterance,
 } from "@master-ai/shared";
 import { request } from "./client.js";
 
@@ -8,13 +8,19 @@ const path = (sessionId: string) => `/api/documents/${encodeURIComponent(session
 const utterances = (id: string) => `${path(id)}/utterances`;
 const event = (id: string, eventId: string) => `${path(id)}/events/${encodeURIComponent(eventId)}`;
 
-const change = (url: string, method: "DELETE" | "PATCH" | "PUT", data?: unknown) =>
-  request<unknown>(url, { method, ...(data !== undefined && { body: JSON.stringify(data) }) });
+const change = <T = unknown>(url: string, method: "DELETE" | "PATCH" | "PUT", data?: unknown) =>
+  request<T>(url, { method, ...(data !== undefined && { body: JSON.stringify(data) }) });
 
 export const liveApi = {
   state: async (id: string) => LiveStateSchema.parse(await request(path(id))),
   settings: (id: string, settings: LiveSettings) =>
     change(`${path(id)}/settings`, "PUT", LiveSettingsSchema.parse(settings)),
+  preview(id: string, epoch: number, fingerprint: string, body: ArrayBuffer) {
+    const query = new URLSearchParams({ epoch: String(epoch), fingerprint });
+    return request<TableObservation>(`${path(id)}/preview?${query}`, {
+      method: "POST", headers: { "content-type": "audio/wav" }, body,
+    });
+  },
   recognize: async (id: string, source: SpeechSource, startedAt: number, endedAt: number, body: ArrayBuffer, signal: AbortSignal,
     { fragmentId, epoch, fingerprint, characterId, level }: {
       fragmentId: string; epoch: number; fingerprint: string; characterId?: string; level?: number;
@@ -35,6 +41,6 @@ export const liveApi = {
   remove: (id: string, uid: string) => change(`${utterances(id)}/${encodeURIComponent(uid)}`, "DELETE"),
   clear: (id: string, scene = false) => request<{ epoch: number }>(utterances(id) + (scene ? "?scene=1" : ""), { method: "DELETE" }),
   important: (id: string, eventId: string, important: boolean) => change(event(id, eventId), "PATCH", { important }),
-  renameEvent: (id: string, eventId: string, title: string) => change(event(id, eventId), "PATCH", { title }),
-  deleteEvent: (id: string, eventId: string) => change(event(id, eventId), "DELETE"),
+  renameEvent: (id: string, eventId: string, title: string) => change<{ table?: TableObservation }>(event(id, eventId), "PATCH", { title }),
+  deleteEvent: (id: string, eventId: string) => change<{ table?: TableObservation }>(event(id, eventId), "DELETE"),
 };

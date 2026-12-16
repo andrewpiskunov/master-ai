@@ -1,2 +1,31 @@
 .audio-video { width: min(356px, 100%); min-width: 200px; height: 200px; }
 .audio-video iframe { display: block; width: 100%; height: 200px; border: 0; }
+.modal.collection-modal { max-width: 686px; }
+.collection-body { display: grid; gap: var(--s2); }
+.collection-tools { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: var(--s2); }
+.collection-tools .select-trigger { width: 100%; }
+.collection-playlists { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
+.collection-playlists a { display: inline-flex; gap: var(--s1); align-items: center; color: var(--link); }
+.collection-results { max-height: clamp(180px, 42dvh, 430px); overscroll-behavior: contain; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.collection-results > small { display: block; padding: var(--s4); }
+.collection-row, .collection-preview, .modal .collection-row label {
+  display: flex; flex-direction: row; align-items: center; gap: var(--s2); }
+.collection-row { padding: var(--s3); }
+.collection-row + .collection-row { border-top: 1px solid var(--border); }
+.collection-row:has(:checked:not(:disabled)) { background: var(--accent-soft); }
+.collection-row:has(:disabled:checked) { color: var(--muted); }
+.modal .collection-row label { flex: 1; cursor: pointer; gap: var(--s3); font-size: var(--small); color: inherit; }
+.modal .collection-row input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.collection-row strong { font-size: var(--body); }
+.collection-row a { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: var(--link); }
+.collection-preview { gap: var(--s4); }
+.collection-preview .ui-col { flex: 1; align-items: flex-start; }
+.collection-preview ~ .collection-results { max-height: clamp(100px, 19dvh, 190px); }
+@media (max-width: 600px) {
+  .collection-tools { grid-template-columns: 1fr; }
+  .collection-results { max-height: clamp(150px, calc(100dvh - 550px), 38dvh); }
+  .collection-preview { flex-direction: column; gap: var(--s1); align-items: flex-start; }
+  .collection-row { padding: var(--s2); gap: var(--s1); }
+  :is(.collection-modal, .audio-upload) .ui-segments button { padding-inline: var(--s1); }
+}

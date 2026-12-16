@@ -44,11 +44,13 @@ describe("Нарезка речи", () => {
     expect(phrases[0]).toMatchObject({ startedAt: 2900, endedAt: 3800 });
   });
 
-  it("оставляет запас перед тихой речью, короткую паузу внутри и делит после 700 мс", () => {
+  it("оставляет запас перед тихой речью и делит длинную фразу при первой паузе между словами", () => {
     const { play, phrases } = signal();
-    play(1000); play(600, 0.006); play(440); play(400, 0.006); play(680);
+    play(1000); play(600, 0.006); play(440); play(400, 0.006); play(120);
     expect(phrases).toHaveLength(0);
-    play(20); play(600, 0.1); play(1000);
+    play(20);
+    expect(phrases[0]).toMatchObject({ startedAt: 700, endedAt: 2440 });
+    play(560); play(600, 0.1); play(1000);
     expect(phrases.map((p) => [p.startedAt, p.endedAt, p.samples.length / 16])).toEqual([[700, 2440, 1740], [2840, 3740, 900]]);
   });
 
@@ -59,14 +61,24 @@ describe("Нарезка речи", () => {
     expect(phrases[0]).toMatchObject({ startedAt: 2200, endedAt: 3700 });
   });
 
-  it("делит монолог в тихом месте без потери продолжения", () => {
+  it("предпочитает спокойный промежуток между словами одиночному провалу уровня внутри слова", () => {
     const { play, phrases } = signal();
-    play(1000); play(23_000, 0.12); play(100); play(5000, 0.1); play(800);
-    expect(phrases).toHaveLength(2);
-    expect(phrases[0].endedAt).toBe(24_100);
-    expect(phrases[1].startedAt).toBe(phrases[0].endedAt);
-    expect(phrases[1].endedAt).toBe(29_100);
-    expect(phrases.every((p) => p.samples.length <= 25 * 16000)).toBe(true);
+    play(1000); play(1300, 0.1);
+    play(140, 0.009);
+    play(320, 0.1); play(20); play(1250, 0.1);
+    expect(phrases[0].endedAt).toBeGreaterThanOrEqual(2340);
+    expect(phrases[0].endedAt).toBeLessThanOrEqual(2400);
+  });
+
+  it("отдаёт речь на распознавание в первые три секунды и не теряет продолжение", () => {
+    const { play, phrases } = signal();
+    play(1000); play(3000, 0.12);
+    expect(phrases).toHaveLength(1);
+    play(20_000, 0.12); play(100); play(5000, 0.1); play(800);
+    expect(phrases[0].startedAt).toBe(700);
+    for (let i = 1; i < phrases.length; i++) expect(phrases[i].startedAt).toBe(phrases[i - 1].endedAt);
+    expect(phrases.at(-1)?.endedAt).toBe(29_100);
+    expect(phrases.every((p) => p.samples.length <= 3 * 16000)).toBe(true);
   });
 
   it("пропускает повторные и запоздалые блоки", () => {

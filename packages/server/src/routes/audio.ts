@@ -4,11 +4,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   AudioBatchSchema, AudioIdSchema, AudioIdsSchema, AudioKindSchema, AudioLinkSchema, AudioLoudnessSchema, AudioPatchSchema,
-  AudioSceneSchema, pickAudio,
+  AudioSceneSchema, matchesAtmosphere, pickAudio, tableCue, type AudioSuggestion,
 } from "@master-ai/shared";
 import { AudioError, MAX_AUDIO_BYTES } from "../services/audio-files.js";
 import { searchTracks, suggestScene, suggestTags } from "../services/audio-ai.js";
 import { youtubeId } from "../services/audio-youtube.js";
+import { readSituation } from "../services/situations.js";
 import type { RouteDependencies } from "./dependencies.js";
 
 type Dependencies = Pick<RouteDependencies, "audioSvc" | "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "liveSvc" | "llmFor" | "trackUsage">;
@@ -25,7 +26,7 @@ const youtubeRequest = z.object({ url: z.string().trim().max(4096).transform(you
 const tagRequest = z.object({ ids: AudioIdsSchema, campaignId: AudioIdSchema.optional() }).strict();
 const sceneRequest = z.object({
   sessionId: AudioIdSchema, history: z.array(AudioIdSchema).max(5).default([]), previousScene: AudioSceneSchema.nullish(),
-  combat: z.boolean().optional(),
+  combat: z.boolean().optional(), local: z.boolean().optional(),
 }).strict();
 const searchRequest = z.object({
   text: z.string().trim().min(1).max(500), campaignId: AudioIdSchema.optional(),
@@ -96,6 +97,10 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
     api.get(tracks, () => audioSvc.list());
     api.get(tracks + "/hidden", () => ({ count: audioSvc.hiddenCount() }));
     api.post(tracks + "/restore", () => audioSvc.restoreKit());
+    api.post(tracks + "/collection", (req) => {
+      const { videoIds } = z.object({ videoIds: z.array(z.string().length(11)).min(1).max(100) }).strict().parse(req.body);
+      return audioSvc.addCollection(videoIds);
+    });
     api.post(tracks + "/youtube", async (req, reply) => {
       const input = youtubeRequest.safeParse(req.body);
       if (!input.success || !input.data.url) {
@@ -163,12 +168,29 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
     });
     api.post("/api/campaigns/:id/audio/suggest", async (req) => {
       const campaignId = campaign(req.params);
-      const { sessionId, history, previousScene, combat } = sceneRequest.parse(req.body);
+      const { sessionId, history, previousScene, combat, local } = sceneRequest.parse(req.body);
       const session = documentsSvc.get(sessionId);
       if (session?.campaignId !== campaignId || session.type !== "session") {
         throw new AudioError(404, "Выберите игровую сессию этой кампании.");
       }
       const conversation = conversationsSvc.getOrCreateForDocument(campaignId, sessionId);
+      if (local) {
+        const saved = liveSvc.scene(sessionId);
+        const last = tableCue(saved.lastSignal?.key);
+        // Ранее сыгранные сессии могут содержать только журнал. Сценарий
+        // описывает будущее, по нему не начинаем бой и не раскрываем развязку.
+        const cue = saved.lastSignal ? last : liveSvc.recentEventTitles(sessionId, conversation.id, 6)
+          .map((title) => readSituation(title).cue).find((item) => item !== undefined);
+        const scene: AudioSuggestion["scene"] = cue ? {
+          scene: cue.scene, moment: cue.moment, documents: saved.documents, situation: cue.key,
+          moods: cue.moods, energy: cue.energy, reason: cue.title,
+        } : {
+          scene: previousScene ?? "exploration", moment: null, documents: [],
+          moods: ["calm"], energy: 2, reason: "Фоновая музыка до первой смены сцены",
+        };
+        const tracks = audioSvc.list().filter((t) => matchesAtmosphere(t, scene.scene, scene.moods, scene.situation));
+        return { scene, tracks: pickAudio(scene, tracks, audioSvc.links(campaignId), history).slice(0, 5) };
+      }
       const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id), liveSvc.events(sessionId),
         audioSvc.themeCards(campaignId), previousScene, combat);
       return { scene, tracks: pickAudio(scene, audioSvc.list(), audioSvc.links(campaignId), history).slice(0, 5) };

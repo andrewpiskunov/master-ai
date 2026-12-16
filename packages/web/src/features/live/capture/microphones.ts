@@ -71,8 +71,11 @@ export class Microphones implements AudioSource {
     private call = new CallCapture(),
   ) {}
 
-  async start(emit: (fragment: Fragment) => void) {
+  private predict?: (segmenter: Segmenter) => void;
+
+  async start(emit: (fragment: Fragment) => void, predict?: (segmenter: Segmenter) => void) {
     this.emit = emit;
+    this.predict = predict;
     navigator.mediaDevices?.addEventListener?.("devicechange", this.reconnectMissing);
     this.watchdog = setInterval(() => {
       for (const [source, input] of this.inputs) {
@@ -195,6 +198,7 @@ export class Microphones implements AudioSource {
         const phrase = segmenter.push(data.samples, at, level);
         if (before !== segmenter.speaking) this.onSpeaking(source, segmenter.speaking);
         if (phrase) this.emit({ ...phrase, source });
+        else if (source === "gm" && !this.closing && segmenter.speaking) this.predict?.(segmenter);
         if (this.closing && !segmenter.speaking) this.disconnect(source);
       };
       context.createMediaStreamSource(input.stream).connect(node);

@@ -7,6 +7,7 @@ import { callSupported, deviceError, isPlayer, players, roles, sources, type Dev
 import { SpeechDialog } from "./SpeechSettingsForm.js";
 import { speechDestination, speechName } from "./CloudSpeech.js";
 import type { Voice } from "./useVoice.js";
+import { ImageApproval } from "./SceneIllustration.js";
 
 export function Level({ source, levels }: { source: InputId; levels: Voice["levels"] }) {
   const level = useSyncExternalStore(levels.subscribe, () => levels.values[source] ?? 0);
@@ -173,6 +174,14 @@ export function VoiceSetup({ voice, devices, documents, played, choose, consent,
         disabled={voice.saving} onChange={(hints) => void voice.save({ ...settings, hints })} /></div>
       <div className="ui-between">Записывать события в журнал<Switch label="Записывать события в журнал" checked={settings.journal}
         disabled={voice.saving} onChange={(journal) => void voice.save({ ...settings, journal })} /></div>
+      <div className="ui-between">Подбирать музыку по сцене<Switch label="Подбирать музыку по сцене" checked={settings.music}
+        disabled={voice.saving} onChange={(music) => void voice.save({ ...settings, music })} /></div>
+      {settings.music && devices.gm && voice.speech.view?.active === "gigaam-v4" && <>
+        <div className="ui-between">Менять музыку до конца фразы<Switch label="Менять музыку до конца фразы" checked={settings.earlyMusic !== false}
+          disabled={voice.saving} onChange={(earlyMusic) => void voice.save({ ...settings, earlyMusic })} /></div>
+        <small>GigaAM несколько раз проверит речь мастера на этом компьютере. Если прогноз изменится, вернётся прежний трек.</small>
+      </>}
+      <ImageApproval voice={voice} />
       <Button variant="link" aria-expanded={more} onClick={() => setMore(!more)}>Ещё<ChevronDown size={16} /></Button>
       {more && <>
         <label>Интервал анализа, с
@@ -185,6 +194,7 @@ export function VoiceSetup({ voice, devices, documents, played, choose, consent,
               input.value = String(Math.max(20, settings.intervalSec));
             }} />
         </label>
+        <small>Интервал задаёт частоту фонового разбора ИИ. Музыка и сбор инициативы реагируют сразу после распознавания речи.</small>
         <small>Во время проверки звук остаётся в браузере. Сначала получите согласие участников.</small>
       </>}
     </section>}

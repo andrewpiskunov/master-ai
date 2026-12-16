@@ -1,12 +1,15 @@
 // Игровой чат режима игры: метаданные сообщений и разбор ответа ИИ-мастера.
-import type { ImageAttachment, WorkshopImageAttachmentResult } from "../schemas/images.js";
+import type { GameImageReview, ImageAttachment, WorkshopImageAttachmentResult } from "../schemas/images.js";
 import type { Document } from "../schemas/document.js";
-import type { LiveEvent } from "../schemas/live.js";
+import type { LiveEvent, SceneDetails } from "../schemas/live.js";
+import type { TablePlan } from "../schemas/table-actions.js";
 
 export interface GameLogEntry {
   title: string;
   important: boolean;
 }
+
+export type TableObservation = { signal?: string; details?: SceneDetails; documents?: string[]; stale?: boolean };
 
 // Метаданные сообщения (messages.meta): у сообщения мастера — от чьего лица
 // действие; у ответа ИИ на действие — запись лога событий.
@@ -15,7 +18,10 @@ export interface MessageMeta {
   actorName?: string;
   actorKind?: "pc" | "npc" | "master";
   log?: GameLogEntry;
+  plan?: TablePlan;
+  table?: TableObservation;
   images?: ImageAttachment[];
+  imageReview?: GameImageReview;
   imageAttachments?: WorkshopImageAttachmentResult[];
   // Сохранённая граница тем мастерской; сама запись не отправляется модели.
   workshopTopicStart?: true;

@@ -2,7 +2,7 @@ import { AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, type AudioTrack } from "@maste
 
 export const kindNames = { music: "Музыка", ambient: "Фон", effect: "Эффект" };
 
-export function tagsText({ tags }: AudioTrack) {
+export function tagsText({ tags }: Pick<AudioTrack, "tags">) {
   return [
     ...tags.scenes.map((s) => AUDIO_SCENES[s]),
     ...tags.moods.map((s) => AUDIO_MOODS[s]),

@@ -53,6 +53,241 @@ function setup(provider?: LLMProvider) {
 }
 
 describe("живой анализ через HTTP", () => {
+  it("переносит присутствующего NPC из речи в контекст чата до фонового анализа", async () => {
+    const f = setup();
+    const monk = f.documents.create({ campaignId: f.campaign.id, type: "npc", title: "Багровый монах" });
+    const time = new Date(Date.now() - 1500).toISOString();
+    f.live.saveSpeech({ sessionId: f.session.id, source: "gm", startedAt: time, endedAt: time,
+      text: "Перед вами стоит Багровый монах." }, 0, "monk");
+    const url = "/api/documents/" + f.session.id;
+    await f.app.inject({ method: "POST", url: url + "/assistant",
+      payload: { mode: "game", message: "Как он отреагирует?", meta: { actorKind: "master" } } });
+    expect(f.complete.mock.calls[0][0].system).toContain('"present":["Багровый монах"]');
+    expect(f.live.scene(f.session.id).documents).toEqual([monk.id]);
+    expect(f.live.events(f.session.id)).toHaveLength(0);
+    const combat = (await f.app.inject({ method: "POST", url: url + "/conversation/messages",
+      payload: { role: "user", journal: true, content: "Началась схватка" } })).json();
+    expect(combat.meta.table).toMatchObject({ signal: "combat", documents: [monk.id] });
+  });
+
+  it.each([
+    ["Противники с трудом держатся", "victory"], ["Герои ещё сопротивляются", "loss"],
+    ["Герои и противники устали", undefined], ["Откуда придут противники?", undefined],
+  ])("переносит тему из недавней реплики игрового чата в речь — %s", async (message, key) => {
+    const f = setup();
+    const url = "/api/documents/" + f.session.id;
+    await f.app.inject({ method: "POST", url: url + "/assistant", payload: { mode: "game", message, meta: { actorKind: "master" } } });
+    const time = new Date(Date.now() + 50).toISOString();
+    const result = f.live.saveSpeech({ sessionId: f.session.id, source: "gm", startedAt: time, endedAt: time,
+      text: "Последний из них пал" }, 0, "last");
+    expect(result.signal).toBe(key);
+  });
+
+  it.each(["чат", "анализ"])("сохраняет вошедшего во время ответа NPC и отбрасывает прежний состав — %s", async (mode) => {
+    let update!: () => void;
+    const actions = [{ kind: "encounter", names: ["Барс"] }];
+    const f = setup({ async *complete() {
+      update();
+      yield mode === "чат" ? 'Состав встречи.\n```table\n' + JSON.stringify(actions) + '\n```' :
+        JSON.stringify({ ...response, events: [], present: [], actions });
+    } });
+    const monk = f.documents.create({ campaignId: f.campaign.id, type: "npc", title: "Багровый монах" });
+    update = () => {
+      const time = new Date().toISOString();
+      f.live.saveSpeech({ sessionId: f.session.id, source: "gm", startedAt: time, endedAt: time,
+        text: "Перед вами стоит Багровый монах." }, 0, "monk");
+    };
+    if (mode === "чат") {
+      const url = "/api/documents/" + f.session.id;
+      await f.app.inject({ method: "POST", url: url + "/assistant", payload: { mode: "game", message: "Кто в комнате?" } });
+      await expect.poll(async () => (await f.app.inject(url + "/assistant")).json().running).toBe(false);
+      const reply = (await f.app.inject(url + "/conversation")).json().at(-1);
+      expect(reply.meta).toEqual({ table: { stale: true } });
+    } else {
+      f.say("Проверяю ворота");
+      const result = await f.analyze();
+      expect(result.scene.documents).toEqual([monk.id]);
+      expect(result).toMatchObject({ sceneChecked: false, moment: null, hints: [], pending: 1 });
+      expect(result.plan).toBeUndefined();
+    }
+    expect(f.live.scene(f.session.id).documents).toEqual([monk.id]);
+  });
+
+  it("оставляет текст запоздалого ответа чата без действий после правок в трекере", async () => {
+    let update!: () => void;
+    const f = setup({ async *complete() {
+      update();
+      yield 'Проверим бой.\n```table\n[{"kind":"encounter","names":["Барс"]}]\n```';
+    } });
+    const url = "/api/documents/" + f.session.id;
+    update = () => { f.documents.update(f.session.id, { fields: { combat: { combatants: [{ name: "Лада", hp: 12 }] } } }); };
+    await f.app.inject({ method: "POST", url: url + "/assistant", payload: { mode: "game", message: "Кто в комнате?" } });
+    await expect.poll(async () => (await f.app.inject({ url: url + "/conversation" })).json().at(-1)).toMatchObject({
+      role: "assistant", content: "Проверим бой.", meta: { table: { stale: true } },
+    });
+    expect((await f.app.inject({ url: url + "/conversation" })).json().at(-1).meta.plan).toBeUndefined();
+  });
+
+  it("размечает уже слышанную речь, но исключает запоздалые действия и советы по старому трекеру", async () => {
+    let update!: () => void;
+    const f = setup({ async *complete() {
+      update();
+      yield JSON.stringify({ ...response, actions: [{ kind: "illustrate", text: "Сова на фоне заката" }] });
+    } });
+    f.say("Сова у ворот");
+    update = () => { f.documents.update(f.session.id, { fields: { combat: { combatants: [{ name: "Мира" }] } } }); };
+    const analysis = await f.analyze();
+    expect(analysis.plan).toBeUndefined();
+    expect(analysis).toMatchObject({ status: "done", sceneChecked: false, moment: null, hints: [], utterances: [{ relevant: true }] });
+  });
+
+  it("сохраняет обстановку между порциями речи, пока нет нового события", async () => {
+    const f = setup();
+    const time = new Date(Date.now() - 3_000).toISOString();
+    f.live.saveSpeech({ sessionId: f.session.id, source: "gm", startedAt: time, endedAt: time, text: "Весь отряд погиб" }, 0, "end");
+    f.chunks[0] = JSON.stringify({ ...response, scene: "finale", events: [], moment: null });
+    await f.analyze();
+    f.say("Давайте посмотрим на карту");
+    f.chunks[0] = JSON.stringify({ ...response, scene: "combat", moment: "combat_start", events: [] });
+    expect(await f.analyze(true)).toMatchObject({ sceneChecked: false, moment: null,
+      scene: { scene: "finale", moods: ["sad"], lastSignal: { key: "loss" } } });
+    f.say("Мы вернулись в город", 10);
+    f.chunks[0] = JSON.stringify({ ...response, events: [{ title: "Герои вошли в город", n: 1 }] });
+    expect(await f.analyze(true)).toMatchObject({ sceneChecked: true, scene: { scene: "city", lastSignal: { key: "city" } } });
+  });
+  it("использует карточку места в журнале и текстовом чате и сохраняет сцену даже при выключенном микрофоне", async () => {
+    const f = setup();
+    const card = f.documents.create({ campaignId: f.campaign.id, type: "location", title: "Тихая заводь",
+      contentJson: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Таверна в порту" }] }] } });
+    const url = "/api/documents/" + f.session.id;
+    const note = await f.app.inject({ method: "POST", url: url + "/conversation/messages",
+      payload: { role: "user", journal: true, content: "Зашли в Тихую заводь" } });
+    expect(note.json().meta.table).toMatchObject({ signal: "tavern", documents: [card.id],
+      details: { site: "tavern", place: card.title, danger: 0 } });
+    expect((await f.app.inject(url + "/conversation")).json().at(-1).meta.table).toEqual(note.json().meta.table);
+    expect(f.live.scene(f.session.id)).toMatchObject({ scene: "tavern", documents: [card.id] });
+    const send = async (message: string) => (await f.app.inject({ method: "POST", url: url + "/assistant",
+      payload: { mode: "game", message, meta: { actorKind: "master" } } })).json();
+    expect(await send("Первый гоблин на вас напал")).toMatchObject({ table: { signal: "combat", documents: [card.id] } });
+    expect(f.live.scene(f.session.id)).toMatchObject({ scene: "combat" });
+    expect(f.live.events(f.session.id)).toHaveLength(0);
+    expect(f.complete.mock.calls[0][0].system).toContain("Зашли в Тихую заводь");
+    expect(f.complete.mock.calls[0][0].system).toContain('"place":"Тихая заводь"');
+    expect(f.complete.mock.calls[0][0].system).toContain('"danger":4');
+    expect(f.complete.mock.calls[0][0].system).toContain("Начался бой");
+  });
+
+  it("не даёт запоздавшему ответу вернуть старую музыку поверх ручной записи", async () => {
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => { finish = resolve; });
+    const f = setup({ async *complete() {
+      await wait;
+      yield 'Шум.\n```log\n{"title":"Начался бой","important":true}\n```';
+    } });
+    const url = "/api/documents/" + f.session.id;
+    await f.app.inject({ method: "POST", url: url + "/assistant",
+      payload: { mode: "game", message: "Подхожу", meta: { actorKind: "pc", actorName: "Сова" } } });
+    const note = await f.app.inject({ method: "POST", url: url + "/conversation/messages",
+      payload: { role: "user", journal: true, content: "Мы остановились на ночлег" } });
+    expect(note.statusCode).toBe(201);
+    finish();
+    await expect.poll(async () => (await f.app.inject({ url: url + "/conversation" })).json().at(-1)?.meta?.table).toEqual({ stale: true });
+    expect(f.live.scene(f.session.id).scene).toBe("rest");
+    const stored = (await f.app.inject({ url: url + "/conversation" })).json();
+    expect(stored.at(-1).meta.log).toBeUndefined();
+    expect(stored.at(-1).content).toContain("Шум.");
+  });
+  it("пересматривает текущую сцену при правке последнего события, не проигрывает правки истории", async () => {
+    const f = setup();
+    const speech = (age: number, text: string) => {
+      const time = new Date(Date.now() - age).toISOString();
+      return f.live.saveSpeech({ sessionId: f.session.id, source: "gm", startedAt: time, endedAt: time, text }, 0, text).event!;
+    };
+    const edit = async (id: string, title: string) => (await f.app.inject({
+      method: "PATCH", url: f.path + "/events/" + id, payload: { title },
+    })).json();
+    const start = speech(7000, "Начался бой");
+    const end = speech(4000, "Все умерли");
+    speech(2000, "Весь отряд погиб");
+    expect((await edit(start.id, "Мы были в таверне")).table).toBeUndefined();
+    expect(f.live.scene(f.session.id).moods).toEqual(["sad"]);
+    expect((await edit(end.id, "Все противники повержены")).table).toMatchObject({ signal: "victory" });
+    expect(f.live.scene(f.session.id).moods).toContain("heroic");
+    expect(f.live.scene(f.session.id).summary).not.toContain("Все погибли");
+    expect(f.live.events(f.session.id)).toHaveLength(2);
+    const remove = (await f.app.inject({ method: "DELETE", url: f.path + "/events/" + end.id })).json();
+    expect(remove).toMatchObject({ deleted: true, table: {} });
+    expect(f.live.scene(f.session.id).scene).toBeNull();
+    expect(f.live.scene(f.session.id).summary).not.toContain("побеждены");
+  });
+  it("возвращает изменения трекера только как подсказки для новых игровых реплик", async () => {
+    const f = setup();
+    const change = { kind: "condition", target: "Мира", text: "Испугана" };
+    f.say("Мира испугана");
+    f.chunks[0] = JSON.stringify({ ...response, actions: [change, { kind: "drop" }] });
+    expect(await f.analyze()).toMatchObject({ plan: { version: f.session.updatedAt, actions: [change] } });
+    f.say("Мимо игры");
+    f.chunks[0] = JSON.stringify({ ...response, utterances: [{ n: 1, relevant: false }], actions: [change] });
+    expect((await f.analyze(true)).plan).toBeUndefined();
+    f.live.saveSettings(f.session.id, { ...f.live.settings(f.session.id), hints: false });
+    f.say("Новый ход");
+    f.chunks[0] = JSON.stringify({ ...response, actions: [change] });
+    expect((await f.analyze(true)).plan).toBeUndefined();
+  });
+  it("получает журнал, не повторяет локальное событие и не заменяет финал старой сценой", async () => {
+    const f = setup();
+    const at = new Date(Date.now() - 1500).toISOString();
+    f.live.addEvent({ sessionId: f.session.id, at, title: "Герои выбрали восточные ворота", important: true });
+    f.live.saveSpeech({ sessionId: f.session.id, startedAt: at, endedAt: at, source: "gm", text: "все умерли" }, 0, "loss");
+    f.chunks[0] = JSON.stringify({ ...response, moment: "combat_start", scene: "combat",
+      events: [{ n: 1, title: "Вся группа погибла", important: true }] });
+    const analysis = await f.analyze();
+    expect(f.complete.mock.calls[0][0].messages[0].content).toContain("Герои выбрали восточные ворота");
+    expect(analysis).toMatchObject({ status: "done", scene: { scene: "finale" }, events: [], moment: null, sceneChecked: false });
+    expect(f.live.events(f.session.id)).toHaveLength(2);
+  });
+
+  it("связывает новые события из анализа с текущим местом и контекстом следующей подсказки", async () => {
+    const f = setup();
+    const at = new Date(Date.now() - 6000).toISOString();
+    f.live.saveSpeech({ sessionId: f.session.id, startedAt: at, endedAt: at, source: "gm", text: "Мы в королевском дворце." }, 0, "palace");
+    f.say("Положение меняется.", 1000);
+    f.chunks[0] = JSON.stringify({ utterances: [{ n: 1, relevant: true }, { n: 2, relevant: true }],
+      events: [{ n: 2, title: "Звучит обвинение в государственной измене" }] });
+    const report = await f.analyze();
+    expect(f.complete.mock.calls[0][0].messages[0].content).toContain('"place":"Дворец"');
+    expect(report.scene).toMatchObject({ scene: "dialogue", lastSignal: { key: "accusation" },
+      details: { place: "Дворец", activity: "accusation", danger: 2 } });
+  });
+
+  it("распознаёт событие только из журнала, даже если у модели нет поля scene", async () => {
+    const f = setup();
+    f.say("И наступила тишина");
+    f.chunks[0] = JSON.stringify({ utterances: [{ n: 1, relevant: true }], events: [{ n: 1, title: "Все герои погибли" }] });
+    const report = await f.analyze();
+    expect(report).toMatchObject({ status: "done", sceneChecked: true, moment: "combat_end",
+      scene: { scene: "finale", moods: ["sad"], lastSignal: { key: "loss", id: report.events[0].id } } });
+  });
+
+  it("дополняет сводку без повтора перехода и учитывает новый исход в одной порции с началом боя", async () => {
+    const f = setup();
+    const speech = (age: number, text: string) => {
+      const time = new Date(Date.now() - age).toISOString();
+      return f.live.saveSpeech({ sessionId: f.session.id, source: "gm", startedAt: time, endedAt: time, text }, 0, text);
+    };
+    speech(5000, "Ребята, мы зашли в таверну");
+    f.chunks[0] = JSON.stringify({ ...response, events: [], moment: "scene_change", scene: "tavern", summary: "Хозяин ждёт гостей у окна" });
+    expect(await f.analyze()).toMatchObject({ sceneChecked: false, moment: null, scene: {
+      summary: "Хозяин ждёт гостей у окна", scene: "tavern", lastSignal: { key: "tavern" },
+    } });
+    speech(3000, "Начался бой");
+    f.say("Стая больше не угрожает", 1000);
+    f.chunks[0] = JSON.stringify({ utterances: [{ n: 1, relevant: true }, { n: 2, relevant: true }],
+      events: [{ n: 1, title: "Завязалась схватка" }, { n: 2, title: "Герои одержали победу" }] });
+    expect(await f.analyze(true)).toMatchObject({ sceneChecked: true, moment: "combat_end",
+      events: [{ title: "Герои одержали победу" }], scene: { scene: "finale", lastSignal: { key: "victory" } } });
+  });
+
   it("оставляет речь за два полных интервала, отмечает пропуск один раз и сообщает время повтора", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = setup();

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { LiveHintSchema, type LiveEvent } from "@master-ai/shared";
@@ -15,10 +16,56 @@ beforeEach(() => { vi.resetAllMocks(); });
 const at = new Date(0).toISOString();
 const event: LiveEvent = { sessionId: "s", id: "e", at, title: "Рина вошла", important: true };
 
-function Journal() {
+it("показывает действия с изображениями только мастеру и сохраняет подтверждённый результат под ответом", async () => {
+  const updated = vi.fn();
+  const target = { id: crypto.randomUUID(), title: "Лада", type: "npc" };
+  const message = { id: "answer", role: "assistant" as const, content: "Есть идея.", createdAt: at };
+  const imageReview = { version: at, sceneKey: "scene", requests: [{ documentId: target.id, prompt: "Портрет на берегу", setAsAvatar: true }] };
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{ ...message, meta: { imageReview } }]);
+  vi.mocked(api.assistantStatus).mockResolvedValue({ running: false, error: null, partial: "" });
+  function Session({ hidden }: { hidden: boolean }) {
+    const chat = useGameChat("s", undefined, updated);
+    return <GameChat docId="s" campaignId="c" chat={chat} pcs={[]} npcs={[target]} documents={[target]} docUpdatedAt={at}
+      playerView={hidden} currentText="" appliedBlocks={[]} onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} />;
+  }
+  const page = (hidden: boolean) => <MemoryRouter><ToastProvider><Session hidden={hidden} /></ToastProvider></MemoryRouter>;
+  const view = render(page(true));
+  await screen.findByText("Есть идея.");
+  expect(screen.queryByText("Портрет на берегу")).toBeNull();
+  view.rerender(page(false));
+  const form = await screen.findByLabelText("Действия с изображениями");
+  expect(form).toHaveTextContent("Лада");
+  expect(form).toHaveTextContent("Портрет на берегу");
+  expect(form).toHaveTextContent("сделать главным");
+  expect(api.reviewGameImages).not.toHaveBeenCalled();
+  vi.mocked(api.reviewGameImages).mockResolvedValue({ ...message, meta: { imageAttachments: [{
+    documentId: target.id, documentTitle: "Лада", image: { id: "img", name: "Портрет", mimeType: "image/png" }, isAvatar: true,
+  }] } });
+  await userEvent.click(within(form).getByRole("button", { name: "Подтвердить действия" }));
+  expect(api.reviewGameImages).toHaveBeenCalledWith("s", "answer", true);
+  expect(updated).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText("Действия с изображениями")).toBeNull();
+  expect(await screen.findByText("Главное изображение")).toBeVisible();
+});
+
+function Journal({ onCorrection }: { onCorrection?: (title: string, table: object) => void }) {
   const [events, setEvents] = useState([event]);
-  return <GameLogPanel events={events} onEvents={setEvents} messages={[]} onJump={vi.fn()} onToggleImportant={vi.fn()} />;
+  return <GameLogPanel events={events} onEvents={(next, correction) => {
+    setEvents(next);
+    if (correction) onCorrection?.(correction.text, correction.table);
+  }} messages={[]} onJump={vi.fn()} onToggleImportant={vi.fn()} />;
 }
+
+it("передаёт мастеру исправленную обстановку вместе с новой записью журнала", async () => {
+  const onCorrection = vi.fn();
+  vi.mocked(liveApi.renameEvent).mockResolvedValueOnce({ table: { signal: "victory" } });
+  render(<Journal onCorrection={onCorrection} />);
+  await userEvent.click(screen.getByLabelText("Изменить событие «Рина вошла»"));
+  const title = "Противники сдались";
+  fireEvent.change(screen.getByLabelText("Заголовок события"), { target: { value: title } });
+  await userEvent.keyboard("{Enter}");
+  expect(onCorrection).toHaveBeenCalledWith(title, { signal: "victory" });
+});
 
 it("Esc отменяет правку, Enter после ошибки повторяет её без потери текста и звезды", async () => {
   vi.mocked(liveApi.renameEvent).mockRejectedValueOnce(new Error()).mockResolvedValueOnce({});
@@ -67,6 +114,53 @@ function Notes({ choice = false, onNewEvent }: { choice?: boolean; onNewEvent?: 
   </>;
 }
 
+it("даёт сохранить событие и вызвать реакцию, пока ответ ИИ ещё идёт", async () => {
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([]);
+  vi.mocked(api.assistantStatus).mockResolvedValue({ running: true, error: null, partial: "Продолжаю" });
+  vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: "m", role, content, createdAt: at }));
+  const react = vi.fn().mockReturnValue(true);
+  function Pending() {
+    const chat = useGameChat("s", undefined, undefined, undefined, react);
+    return <>
+      <button onClick={() => void chat.addNote("Начался бой", "Начался бой")}>Записать</button>
+      <span>{chat.messages.map((row) => row.content).join(" → ")}</span>
+    </>;
+  }
+  render(<ToastProvider><Pending /></ToastProvider>);
+  expect(await screen.findByText("Продолжаю")).toBeVisible();
+  await userEvent.click(screen.getByText("Записать"));
+  expect(react).toHaveBeenCalledWith("Начался бой", "m", undefined);
+  expect(screen.getByText("Начался бой → Продолжаю")).toBeVisible();
+});
+
+it.each(["заметка", "переход", "участник", "отмена"])("при готовом ответе сразу получает действия и учитывает более поздний журнал — %s", async (mode) => {
+  const ask = { id: "question", role: "user" as const, content: "Кто в комнате?", createdAt: at };
+  const reply = { id: "answer", role: "assistant" as const, content: "Предлагаю состав", createdAt: at, meta: {
+    plan: { version: at, actions: [{ kind: "encounter" as const, names: ["Гоблин"] }] },
+  } };
+  const table = mode === "переход" ? { signal: "tavern" } : mode === "участник" ? { documents: ["new"] } : {};
+  const note = { ...ask, id: "note", content: "Факт", meta: { table, log: { title: "Факт", important: false } } };
+  const start = [{ ...reply, id: "old" }, ask];
+  vi.mocked(api.getDocumentConversation).mockResolvedValueOnce(start)
+    .mockResolvedValue([...start, ...(mode === "отмена" ? [] : [reply]), note]);
+  vi.mocked(api.assistantStatus).mockResolvedValueOnce({ running: true, partial: "", error: null })
+    .mockResolvedValueOnce({ running: true, partial: "Предлагаю", error: null })
+    .mockResolvedValue({ running: false, partial: reply.content, error: null });
+  const onReply = vi.fn();
+  function Pending() {
+    const chat = useGameChat("s", onReply);
+    return <span>{chat.messages.at(-1)?.content}</span>;
+  }
+  vi.useFakeTimers();
+  try {
+    render(<ToastProvider><Pending /></ToastProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(screen.getByText("Факт")).toBeVisible();
+    if (mode === "заметка") expect(onReply).toHaveBeenCalledWith(reply.content, reply.meta);
+    else expect(onReply).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
 it("после выбора исхода Enter добавляет в общий журнал только исправленный факт", async () => {
   vi.mocked(api.getDocumentConversation).mockResolvedValue([]);
   vi.mocked(api.assistantStatus).mockResolvedValue({ running: false, error: null, partial: "" });
@@ -98,11 +192,36 @@ it("в журнал отправляет только заголовок одн�
   expect(api.addDocumentMessage).toHaveBeenLastCalledWith("s", "user", expect.stringContaining("Секрет"));
 });
 
+it("следует за появившейся панелью действий и оставляет прокрутку в покое при чтении истории", () => {
+  let resize = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(update: () => void) { resize = update; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const { container, unmount } = render(<ToastProvider><GameChat docId="s" chat={{ messages: [], send: vi.fn(),
+      busy: false, stop: vi.fn(), addNote: vi.fn(), toggleImportant: vi.fn(), reviewImages: vi.fn() }} pcs={[]} npcs={[]} documents={[]}
+      playerView={false} currentText="" appliedBlocks={[]} onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} /></ToastProvider>);
+    const feed = container.querySelector(".game-feed")!;
+    let height = 900;
+    Object.defineProperties(feed, { clientHeight: { value: 500 }, scrollHeight: { get: () => height } });
+    resize();
+    expect(feed.scrollTop).toBeGreaterThanOrEqual(400);
+    feed.scrollTop = 90;
+    fireEvent.scroll(feed);
+    height += 250;
+    resize();
+    expect(feed.scrollTop).toBe(90);
+    unmount();
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("быстрый вопрос и @ меняют только черновик, после выбора NPC отправляется одна реплика", async () => {
   const send = vi.fn().mockResolvedValue(true);
   const lada = { id: "n", type: "npc", title: "Лада" };
   render(<ToastProvider><GameChat docId="s" chat={{ messages: [], send, busy: false, stop: vi.fn(),
-    addNote: vi.fn(), toggleImportant: vi.fn() }} pcs={[]} npcs={[lada]} documents={[lada]}
+    addNote: vi.fn(), toggleImportant: vi.fn(), reviewImages: vi.fn() }} pcs={[]} npcs={[lada]} documents={[lada]}
     playerView={false} currentText="Лада прячет карту" appliedBlocks={[]}
     onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} /></ToastProvider>);
   await userEvent.click(screen.getByText("Что скажет Лада?"));

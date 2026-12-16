@@ -51,6 +51,13 @@ export const WorkshopImageRequestSchema = z.object({
 export type WorkshopImageRequest = z.infer<typeof WorkshopImageRequestSchema>;
 export const WorkshopImageRequestsSchema = z.array(WorkshopImageRequestSchema).min(1).max(50);
 
+export const GameImageReviewSchema = z.object({
+  version: z.string(),
+  sceneKey: z.string(),
+  requests: WorkshopImageRequestsSchema,
+});
+export type GameImageReview = z.infer<typeof GameImageReviewSchema>;
+
 export const WorkshopImageAttachmentResultSchema = z.object({
   documentId: z.string(),
   documentTitle: z.string(),

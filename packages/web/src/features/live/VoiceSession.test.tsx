@@ -3,13 +3,15 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { LiveAnalysisSchema, LiveStateSchema } from "@master-ai/shared";
+import { AudioTrackSchema, GameSystemSchema, LiveAnalysisSchema, LiveStateSchema, tableSignal } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
+import { audioApi } from "../../api/audio.js";
 import { speechApi } from "../../api/speech.js";
 import { systemsApi } from "../../api/systems.js";
 import { ToastProvider } from "../../ui/toast.js";
 import { Transcript } from "./LivePanel.js";
+import { LiveMode } from "./LiveMode.js";
 import { reviewApi } from "./TranscriptReviewApi.js";
 import { PlaySession } from "../play/PlaySession.js";
 import { musicScene } from "../audio/music-scene.js";
@@ -72,6 +74,395 @@ async function play() {
   await screen.findByText("Тайное событие");
   return view;
 }
+
+it("показывает мастеру последнюю реплику без записи, даёт сразу запросить разбор и проверить факт для журнала", async () => {
+  const audio = fakeAudio();
+  audio.getUserMedia.mockResolvedValue(a.stream);
+  const line = { ...state.utterances[0], id: "speech", source: "gm" as const, relevant: null, text: "На пергаменте видна синяя печать." };
+  vi.mocked(liveApi.recognize)
+    .mockResolvedValueOnce({ utterance: line, skipped: null, replacedIds: [] })
+    .mockResolvedValueOnce({ utterance: { ...line, id: "second", text: "Кто читает на эльфийском?" }, skipped: null, replacedIds: [] });
+  vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: "recorded", role, content, createdAt: at }));
+  vi.mocked(liveApi.analyze).mockResolvedValue(LiveAnalysisSchema.parse({ status: "done", scene: {} }));
+  await play();
+  click("Включить голос");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
+  await act(async () => { audio.talk(); });
+  const feed = document.querySelector<HTMLElement>(".game-conversation")!;
+  expect(feed).toHaveTextContent(line.text);
+  expect(api.addDocumentMessage).not.toHaveBeenCalled();
+  click("Меню сессии");
+  fireEvent.click(screen.getByText("Скрыть секреты от игроков"));
+  expect(feed).not.toHaveTextContent(line.text);
+  click("Меню сессии");
+  fireEvent.click(screen.getByText("Показать секреты"));
+  click("Разобрать сейчас");
+  await waitFor(() => expect(liveApi.analyze).toHaveBeenCalledWith("s", true, expect.any(AbortSignal)));
+  click("Записать реплику в журнал");
+  const fact = screen.getByLabelText("Факт из речи");
+  expect(fact).toHaveValue(line.text);
+  const edited = "Герои нашли письмо с синей печатью";
+  fireEvent.change(fact, { target: { value: edited } });
+  await act(async () => { audio.talk(0, 80); });
+  expect(fact).toHaveValue(edited);
+  click("Сохранить факт");
+  await waitFor(() => expect(api.addDocumentMessage).toHaveBeenCalledWith("s", "user", edited, true));
+  expect(feed).toHaveTextContent(edited);
+  expect(document.querySelector(".game-log-item")).toBeTruthy();
+  expect(api.startAssistant).not.toHaveBeenCalled();
+});
+
+it("показывает журнал среди сообщений в порядке игры, прячет от игроков и обновляет после правки", async () => {
+  await play();
+  const feed = document.querySelector(".game-conversation")!;
+  await waitFor(() => expect(feed).toHaveTextContent(/Тайное событие.*После события/));
+  click("Изменить событие «Тайное событие»");
+  fireEvent.change(screen.getByLabelText("Заголовок события"), { target: { value: "Потайной ход открыт" } });
+  click("Сохранить заголовок");
+  await waitFor(() => expect(feed).toHaveTextContent("Потайной ход открыт"));
+  expect(feed).not.toHaveTextContent("Тайное событие");
+  click("Меню сессии");
+  fireEvent.click(screen.getByText("Скрыть секреты от игроков"));
+  expect(feed).not.toHaveTextContent("Потайной ход открыт");
+});
+
+it("в ход героя D&D с нулём хитов предлагает спасбросок, запрашивает подтверждение и даёт отменить результат", async () => {
+  const definition = GameSystemSchema.parse(JSON.parse(readFileSync("../server/systems/dnd5e/system.json", "utf8")));
+  vi.mocked(api.getCampaign).mockResolvedValue({ id: "c", name: "Остров", description: "", system: null, systemId: "dnd5e",
+    realism: "balanced", llmProvider: "cli", llmSettings: {}, createdAt: at });
+  vi.mocked(systemsApi.definition).mockResolvedValue(definition);
+  const combat = { systemId: "dnd5e", turnId: "a", combatants: [
+    { id: "a", documentId: "p", name: "Астрид", side: "Герои", hp: 0, maxHp: 14, init: 8 },
+  ] };
+  vi.mocked(api.getDocument).mockResolvedValue({ ...session, fields: { combat } });
+  vi.mocked(api.updateDocument).mockImplementation(async (_, patch) => ({ ...session, ...patch }));
+  await play();
+  const roll = await screen.findByLabelText("Спасбросок от смерти · результат d20");
+  expect(screen.getByText(/Астрид · 0 хитов/)).toBeVisible();
+  expect(screen.queryByText("Все погибли")).toBeNull();
+  fireEvent.change(roll, { target: { value: "1" } });
+  click("Проверить бросок");
+  expect(await screen.findByText(/Спасброски от смерти · провалы 0 → 2/)).toBeVisible();
+  expect(api.updateDocument).not.toHaveBeenCalled();
+  click("Применить изменения");
+  await screen.findByText("Отменить изменения");
+  expect(vi.mocked(api.updateDocument).mock.calls[0][1].fields).toMatchObject({
+    combat: { combatants: [{ tracks: { hp: { value: 0 }, death_failures: { value: 2 } } }] },
+  });
+  click("Отменить изменения");
+  await waitFor(() => expect(api.updateDocument).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.updateDocument).mock.calls[1][1].fields).toMatchObject({
+    combat: { combatants: [{ tracks: { death_failures: { value: 0 } } }] },
+  });
+  expect(api.startAssistant).not.toHaveBeenCalled();
+});
+
+it("из ручного события открывает инициативу в чате без микрофона и сохраняет во вкладке Бой", async () => {
+  vi.mocked(api.getCampaign).mockResolvedValue({ id: "c", name: "Остров", description: "", system: null, systemId: "dnd5e",
+    realism: "balanced", llmProvider: "cli", llmSettings: {}, createdAt: at });
+  vi.mocked(systemsApi.definition).mockResolvedValue(GameSystemSchema.parse({ meta: { name: "D&D" }, core: "", turnOrder: { kind: "initiative" } }));
+  vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: "new", role, content, createdAt: at }));
+  vi.mocked(api.updateDocument).mockImplementation(async (_, patch) => ({ ...session, ...patch }));
+  await play();
+  click("Добавить событие");
+  const form = screen.getByRole("dialog", { name: "Добавить событие" });
+  fireEvent.change(within(form).getByRole("textbox"), { target: { value: "В комнату врываются два орка, завязалась схватка" } });
+  fireEvent.submit(form.querySelector("form")!);
+  const feed = within(document.querySelector<HTMLElement>(".game-conversation")!);
+  const field = await feed.findByLabelText("Инициатива · Астрид");
+  fireEvent.change(field, { target: { value: "18" } });
+  expect(feed.getByLabelText("Количество · Орк")).toHaveValue(2);
+  fireEvent.change(feed.getByLabelText("Инициатива · Орк"), { target: { value: "10" } });
+  vi.mocked(api.updateDocument).mockRejectedValueOnce(new Error("Нет связи"));
+  fireEvent.click(feed.getByRole("button", { name: "Добавить выбранных" }));
+  await feed.findByText(/Состав не сохранён/);
+  expect(feed.getByLabelText("Инициатива · Астрид")).toHaveValue(18);
+  fireEvent.click(feed.getByRole("button", { name: "Добавить выбранных" }));
+  await feed.findByText("Состав боя сохранён");
+  expect(screen.getByRole("tab", { name: "Бой" })).toHaveAttribute("aria-selected", "true");
+  const combat = vi.mocked(api.updateDocument).mock.calls.at(-1)?.[1].fields?.combat;
+  expect(combat).toMatchObject({ combatants: [{ name: "Астрид", init: 18 }, { name: "Орк 1", init: 10 }, { name: "Орк 2", init: 10 }] });
+  click("Отменить добавление");
+  await waitFor(() => expect(vi.mocked(api.updateDocument).mock.calls.at(-1)?.[1].fields?.combat).toBeNull());
+});
+
+it("после развязки открывает проверку завершения боя и сохраняет участников до решения мастера", async () => {
+  const fields = { combat: { combatants: [{ name: "Мира", hp: 12 }, { name: "Страж", hp: 0 }] } };
+  vi.mocked(api.getDocument).mockResolvedValue({ ...session, fields });
+  vi.mocked(api.getCampaign).mockResolvedValue({ id: "c", name: "Остров", description: "", system: null, systemId: null,
+    realism: "balanced", llmProvider: "cli", llmSettings: {}, createdAt: at });
+  vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: "new", role, content, createdAt: at }));
+  await play();
+  click("Добавить событие");
+  const form = screen.getByRole("dialog", { name: "Добавить событие" });
+  fireEvent.change(within(form).getByRole("textbox"), { target: { value: "Мы победили" } });
+  fireEvent.submit(form.querySelector("form")!);
+  fireEvent.click(await screen.findByRole("button", { name: "Проверить итог боя" }));
+  await screen.findByText("Завершить бой?");
+  expect(api.updateDocument).not.toHaveBeenCalled();
+  click("Вернуться");
+  expect(screen.getByText("Страж")).toBeVisible();
+});
+
+it("применяет предложение чатбота только после проверки, отменяет и не повторяет старые ответы", async () => {
+  const fighter = { name: "Мира", id: "m", hp: 12, maxHp: 14, conditions: "Холодно" };
+  const fields = { combat: { combatants: [fighter] } };
+  vi.mocked(api.getDocument).mockResolvedValue({ ...session, fields });
+  vi.mocked(api.getCampaign).mockResolvedValue({ id: "c", name: "Остров", description: "", system: null, systemId: null,
+    realism: "balanced", llmProvider: "cli", llmSettings: {}, createdAt: at });
+  vi.mocked(api.updateDocument).mockImplementation(async (_, patch) => ({ ...session, ...patch }));
+  await play();
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{
+    id: "plan", role: "assistant", content: "После падения осталось семь хитов.", createdAt: at,
+    meta: { plan: { version: at, actions: [{ kind: "track", target: "Мира", track: "hp", value: 7 },
+      { kind: "condition", target: "Мира", text: "Сбита с ног" }, { kind: "track", target: "Чужой", track: "hp", value: 0 }] } },
+  }]);
+  fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: "Мира упала и потеряла пять хитов" } });
+  click("Отправить");
+  const proposal = await screen.findByRole("region", { name: "Изменения боя" });
+  expect(proposal).toHaveTextContent(/Мира.*12 → 7/);
+  expect(proposal).toHaveTextContent(/Холодно → Сбита с ног/);
+  expect(proposal).not.toHaveTextContent("Чужой");
+  expect(api.updateDocument).not.toHaveBeenCalled();
+  click("Применить изменения");
+  await screen.findByText("Бой обновлён");
+  const saved = () => vi.mocked(api.updateDocument).mock.calls.at(-1)?.[1].fields?.combat;
+  expect(saved()).toMatchObject({ combatants: [{ conditions: "Сбита с ног", tracks: { hp: { value: 7 } } }] });
+  click("Меню сессии");
+  fireEvent.click(screen.getByText("Скрыть секреты от игроков"));
+  expect(screen.queryByText("Бой обновлён")).toBeNull();
+  click("Меню сессии");
+  fireEvent.click(screen.getByText("Показать секреты"));
+  expect(screen.getByText("Бой обновлён")).toBeVisible();
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{
+    id: "more", role: "assistant", content: "Есть ещё одна деталь.", createdAt: at,
+    meta: { plan: { version: at, actions: [{ kind: "record", text: "Союзники прибыли" }] } },
+  }]);
+  fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: "Кто подошёл?" } });
+  click("Отправить");
+  await screen.findByText("Записать в журнал");
+  click("Отменить изменения");
+  await waitFor(() => expect(saved()).toMatchObject({ combatants: [{ conditions: "Холодно", tracks: { hp: { value: 12 } } }] }));
+  expect(screen.queryByRole("button", { name: "Применить изменения" })).toBeNull();
+});
+
+it("не выполняет и не предлагает действия из ответа по прошлой версии сессии", async () => {
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, settings: { ...state.settings, autoImages: true } });
+  await play();
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{
+    id: "cards", role: "assistant", content: "Ранее здесь была башня.", createdAt: at,
+    meta: { plan: { version: "older", actions: [
+      { kind: "pin", title: "Астрид" }, { kind: "music", scene: "combat" },
+      { kind: "record", text: "Разрушена башня" }, { kind: "encounter", names: ["Барс"] },
+      { kind: "illustrate", text: "Башня рухнула в ущелье" },
+    ] } },
+  }]);
+  fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: "Что тут произошло?" } });
+  click("Отправить");
+  await screen.findByText("Ранее здесь была башня.");
+  expect(api.startImageGeneration).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Закрепить · Астрид|Включить музыку ·|Проверить состав боя|Записать в журнал/)).toBeNull();
+});
+
+it("закрепляет карточку по подтверждённому предложению и сохраняет остальные поля при отмене", async () => {
+  vi.mocked(api.getDocument).mockResolvedValue({ ...session, fields: { pins: ["other"] } });
+  vi.mocked(api.updateDocument).mockImplementation(async (_, patch) => ({ ...session, ...patch }));
+  await play();
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{
+    id: "cards", role: "assistant", content: "Держите лист под рукой.", createdAt: at,
+    meta: { plan: { version: at, actions: [{ kind: "pin", title: "Астрид" }, { kind: "pin", title: "Не найдено" }] } },
+  }]);
+  fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: "Закрепи Астрид" } });
+  click("Отправить");
+  const pin = await screen.findByText("Закрепить · Астрид");
+  expect(screen.queryByText("Закрепить · Не найдено")).toBeNull();
+  expect(api.updateDocument).not.toHaveBeenCalled();
+  fireEvent.click(pin);
+  const undo = await screen.findByText("Отменить закрепление");
+  expect(vi.mocked(api.updateDocument).mock.calls[0][1].fields).toEqual({ pins: ["other", "p"] });
+  fireEvent.click(undo);
+  await waitFor(() => expect(api.updateDocument).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.updateDocument).mock.calls[1][1].fields).toEqual({ pins: ["other"] });
+});
+
+it.each([false, true])("предлагает ключевой кадр и запускает генерацию единожды, автоподтверждение %s", async (auto) => {
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, settings: { ...state.settings, autoImages: auto } });
+  vi.mocked(api.startImageGeneration).mockResolvedValue({ started: true });
+  vi.mocked(api.imageGenerationStatus).mockResolvedValue({ running: false, error: null, image: {
+    id: "frame", name: "Вид долины", mimeType: "image/png",
+  } });
+  vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: crypto.randomUUID(), role, content, createdAt: at }));
+  await play();
+  const note = async (text: string) => {
+    click("Добавить событие");
+    const form = screen.getByRole("dialog", { name: "Добавить событие" });
+    fireEvent.change(within(form).getByRole("textbox"), { target: { value: text } });
+    await act(async () => { fireEvent.submit(form.querySelector("form")!); });
+  };
+  await note("Вы заходите в таверну");
+  expect(screen.queryByText("Создать иллюстрацию")).toBeNull();
+  expect(api.startImageGeneration).not.toHaveBeenCalled();
+  const reveal = "Перед вами открывается огромная долина, над рекой парит замок из льда";
+  await note(reveal);
+  if (!auto) {
+    expect(api.startImageGeneration).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: /Автоматически создавать/ })).not.toBeChecked();
+    click("Создать иллюстрацию");
+  }
+  await screen.findByText("Иллюстрация готова");
+  expect(api.startImageGeneration).toHaveBeenCalledWith("s", expect.stringContaining("замок из льда"), { sceneOnly: true, automatic: auto });
+  await note(reveal);
+  expect(api.startImageGeneration).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Открыть в галерее" })).toBeVisible();
+});
+
+it.each([true, false])("поздняя рекомендация ИИ не меняет решение мастера по кадру, пропуск %s", async (skip) => {
+  const text = "Перед вами открывается огромный зал с хрустальным потолком";
+  const props = { sessionId: "s", playerView: false, documents: [], action: { text, at, cue: tableSignal(text), id: "one" } };
+  const view = render(<LiveMode {...props} />);
+  const input = await screen.findByLabelText("Описание иллюстрации");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Автоматически создавать/ }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: /Автоматически создавать/ })).toBeChecked());
+  if (skip) click("Пропустить");
+  else fireEvent.change(input, { target: { value: "Хрустальный потолок" } });
+  view.rerender(<LiveMode {...props} plan={{ version: at, actions: [{ kind: "illustrate", text: "Древнее святилище из хрусталя" }] }} />);
+  expect(api.startImageGeneration).not.toHaveBeenCalled();
+  if (skip) expect(screen.queryByLabelText("Описание иллюстрации")).toBeNull();
+  else expect(screen.getByLabelText("Описание иллюстрации")).toHaveValue("Хрустальный потолок");
+});
+
+it.each(["вручную", "автоматически", "с правкой", "пропустить"])("собирает описание одной сцены из нескольких фрагментов речи · %s", async (mode) => {
+  const audio = fakeAudio();
+  audio.getUserMedia.mockResolvedValue(a.stream);
+  const autoImages = mode !== "вручную";
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, settings: { ...state.settings, autoImages } });
+  vi.mocked(liveApi.analyze).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(api.imageGenerationStatus).mockResolvedValue({ running: true, error: null });
+  vi.mocked(api.startImageGeneration).mockResolvedValue({ started: true });
+  const description = ["Перед вами открывается огромный зал.", "А в центре возвышается", "Статуя древнего бога."];
+  for (const [index, text] of description.entries()) {
+    vi.mocked(liveApi.recognize).mockResolvedValueOnce({ skipped: null, replacedIds: [], signal: index === 1 ? undefined : "reveal",
+      utterance: { ...state.utterances[0], id: String(index), source: "gm", text, relevant: null,
+        startedAt: new Date(Date.parse(at) + index * 2000).toISOString(),
+        endedAt: new Date(Date.parse(at) + index * 2000 + 1800).toISOString() } });
+  }
+  await play();
+  click("Включить голос");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  await act(async () => { audio.talk(); audio.talk(0, 80, 0, 40); });
+  const field = screen.getByLabelText("Описание иллюстрации");
+  if (mode === "с правкой") fireEvent.change(field, { target: { value: "Пустой зал" } });
+  if (mode === "пропустить") click("Пропустить");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
+  expect(api.startImageGeneration).not.toHaveBeenCalled();
+  await act(async () => { audio.talk(0, 80, 40); });
+  await act(async () => { audio.talk(0, 160); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+  if (mode === "автоматически") {
+    expect(api.startImageGeneration).toHaveBeenCalledOnce();
+    expect(api.startImageGeneration).toHaveBeenCalledWith("s", expect.stringContaining(description.join(" ")), { sceneOnly: true, automatic: true });
+  } else {
+    expect(api.startImageGeneration).not.toHaveBeenCalled();
+    if (mode === "пропустить") expect(screen.queryByLabelText("Описание иллюстрации")).toBeNull();
+    else expect(screen.getByLabelText("Описание иллюстрации")).toHaveValue(mode === "с правкой" ? "Пустой зал" : description.join(" "));
+  }
+});
+
+it("использует распознанное по карточке место и игнорирует запоздалый исход боя в чате", async () => {
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, settings: { ...state.settings, music: true } });
+  const music = vi.spyOn(musicScene, "send");
+  onTestFinished(() => music.mockRestore());
+  await play();
+  vi.mocked(api.startAssistant).mockResolvedValueOnce({ started: true, table: { signal: "dungeon", documents: ["crypt"] } });
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{
+    id: "after", role: "assistant", createdAt: at, content: "Поздний ответ",
+    meta: { log: { title: "Начался бой", important: true }, table: { stale: true } },
+  }]);
+  fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: "Переходим в Зев" } });
+  click("Отправить");
+  await screen.findByText("Поздний ответ");
+  expect(music).toHaveBeenCalledTimes(1);
+  expect(music).toHaveBeenCalledWith(expect.objectContaining({ scene: "dungeon", documents: ["crypt"] }), "scene_change", "table");
+});
+
+const track = (id: string, scene: string, kind = "music") => AudioTrackSchema.parse({
+  id, title: id, artist: null, album: null, kind, source: "file", externalId: null, sourceUrl: null,
+  mimeType: "audio/wav", size: null, durationMs: null, loudness: null, attribution: null,
+  tagsConfirmed: true, createdAt: at, updatedAt: at, tags: { scenes: [scene], moods: scene === "finale" ? ["sad"] : [] },
+});
+
+it.each(["речь", "чат"])("включает тему вошедшего NPC по найденной карточке без смены сцены и запроса к модели музыки — %s", async (source) => {
+  const audio = fakeAudio();
+  audio.getUserMedia.mockResolvedValue(a.stream);
+  vi.mocked(api.listCampaignDocuments).mockResolvedValue([{ ...session, type: "npc", id: "p", title: "Багровый монах" }]);
+  vi.spyOn(audioApi, "list").mockResolvedValue([track("В дороге", "travel"), track("Хорал", "ritual")]);
+  vi.spyOn(audioApi, "links").mockResolvedValue([{ id: "link", documentId: "p", trackId: "Хорал", campaignId: "c", relation: "pinned" }]);
+  vi.spyOn(audioApi, "suggest").mockResolvedValue({ scene: { scene: "travel", moods: [], reason: "дорога", energy: 2 }, tracks: [] });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, settings: { ...state.settings, hints: false, music: true } });
+  const text = "Перед вами стоит Багровый монах.";
+  await play();
+  await screen.findByText("В дороге", { selector: ".audio-name" });
+  if (source === "речь") {
+    vi.mocked(liveApi.analyze).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(liveApi.recognize).mockResolvedValue({ skipped: null, replacedIds: [], documents: ["p"],
+      utterance: { ...state.utterances[0], id: "monk", source: "gm", text, relevant: null } });
+    click("Включить голос");
+    fireEvent.click(screen.getByLabelText(/Все участники/));
+    click("Начать слушать");
+    await screen.findByText("Слушаю");
+    await act(async () => audio.talk());
+  } else {
+    vi.mocked(api.startAssistant).mockResolvedValueOnce({ started: true, table: { documents: ["p"] } });
+    fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: text } });
+    await act(async () => { click("Отправить"); });
+  }
+  expect(document.querySelector(".audio-name")).toHaveTextContent("Хорал");
+  expect(document.querySelector(".game-conversation")).toHaveTextContent("Багровый монах");
+  expect(audioApi.suggest).toHaveBeenCalledOnce();
+});
+
+it("до ответа модели принимает финал из STT, показывает запись, трек и действия в чате", async () => {
+  const audio = fakeAudio();
+  audio.getUserMedia.mockResolvedValue(a.stream);
+  vi.spyOn(audioApi, "list").mockResolvedValue([track("В дороге", "travel"), track("Реквием", "finale"),
+    track("Элегия", "finale"), track("Колокол", "finale", "effect")]);
+  vi.spyOn(audioApi, "links").mockResolvedValue([]);
+  vi.spyOn(audioApi, "suggest").mockResolvedValue({ scene: { scene: "travel", moods: [], reason: "дорога", energy: 2 }, tracks: [] });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, settings: { ...state.settings, hints: false, music: true } });
+  vi.mocked(liveApi.analyze).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(liveApi.recognize).mockResolvedValue({ skipped: null, replacedIds: [], signal: "loss",
+    utterance: { ...state.utterances[0], id: "loss", source: "gm", text: "Все умерли", relevant: null },
+    event: { sessionId: "s", id: "loss", at, title: "Все погибли", important: true } });
+  await play();
+  await screen.findByText("В дороге", { selector: ".audio-name" });
+  click("Включить голос");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
+  await act(async () => audio.talk());
+  const feed = document.querySelector<HTMLElement>(".game-conversation")!;
+  expect(feed).toHaveTextContent("Все погибли");
+  expect(feed).toHaveTextContent(/Музыка.*Реквием/);
+  expect(document.querySelector(".audio-name")).toHaveTextContent("Реквием");
+  expect(within(feed).getByRole("button", { name: /Колокол/ })).toBeVisible();
+  fireEvent.click(within(feed).getByRole("button", { name: /Элегия/ }));
+  expect(document.querySelector(".audio-name")).toHaveTextContent("Элегия");
+  fireEvent.click(within(feed).getByRole("button", { name: /Вернуть/ }));
+  expect(document.querySelector(".audio-name")).toHaveTextContent("В дороге");
+  expect(document.querySelectorAll(".game-log-item")).toHaveLength(3);
+});
 
 it("окно модели поверх игры и под уведомлениями, Esc оставляет панель голоса и игру открытыми", async () => {
   const styles = document.createElement("style");
@@ -221,8 +612,15 @@ it("передаёт сцену плееру только после включ�
     click("Слушаю");
     await act(async () => { click("Подсказать сейчас"); });
     expect(onScene).not.toHaveBeenCalled();
+    vi.mocked(liveApi.analyze).mockResolvedValueOnce({ ...result, scene: { ...result.scene, scene: "city" } });
+    click("Слушаю");
+    await act(async () => { click("Подсказать сейчас"); });
+    expect(onScene).not.toHaveBeenCalled();
+    vi.mocked(liveApi.analyze).mockResolvedValueOnce({ ...result, moment: "combat_end",
+      events: [{ id: "new", at, sessionId: "s", title: "Герои победили", important: true }],
+      scene: { ...result.scene, scene: "finale", lastSignal: { id: "new", key: "victory", at } } });
     click("Слушаю"); click("Подсказать сейчас");
-    await waitFor(() => expect(onScene).toHaveBeenCalledWith(result.scene, result.moment));
+    await waitFor(() => expect(onScene).toHaveBeenCalledWith(expect.objectContaining({ scene: "finale", moods: ["heroic", "joyful"] }), "combat_end", "table"));
     expect(liveApi.settings).toHaveBeenCalledWith("s", { ...state.settings, music: true });
     fireEvent.click(screen.getAllByRole("button", { name: "Скрыть" })[0]);
     expect(screen.queryByText("Секретная подсказка")).toBeNull();

@@ -5,6 +5,7 @@ import { liveApi } from "../../api/live.js";
 import { speechApi } from "../../api/speech.js";
 import { fakeAudio, fakeStream, resetAudio, savedSpeech } from "./capture/media.test-utils.js";
 import { useVoice, type Voice } from "./useVoice.js";
+import { musicScene } from "../audio/music-scene.js";
 
 vi.mock("../../api/live.js");
 vi.mock("../../api/speech.js");
@@ -48,6 +49,109 @@ async function play(players = false) {
   };
   return { audio, gm, first, second, result, unmount, report, finish, skip };
 }
+
+async function early() {
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, active: "gigaam-v4" });
+  vi.mocked(liveApi.state).mockResolvedValue(LiveStateSchema.parse({ settings: { music: true }, scene: {}, events: [], utterances: [] }));
+  vi.mocked(liveApi.preview).mockResolvedValue({ signal: "combat" });
+  const undo = vi.fn();
+  const swap = vi.spyOn(musicScene, "preview").mockReturnValue(undo);
+  const { audio, result } = await play();
+  let at = 0;
+  const feed = (until: number, speaking = true) => act(async () => {
+    for (; at < until; at++) audio.block(0, at, at >= 20 && speaking);
+  });
+  return { feed, result, swap, undo };
+}
+
+it.each(["combat", "corrected", "noise", "pause"])("реагирует на три совпавших разбора до конца фразы · %s", async (mode) => {
+  const { feed, result, swap, undo } = await early();
+  try {
+    await feed(55);
+    await feed(74);
+    expect(swap).not.toHaveBeenCalled();
+    await feed(93);
+    expect(swap).toHaveBeenCalledWith(expect.objectContaining({ scene: "combat" }), "combat_start");
+    expect(recognize).not.toHaveBeenCalled();
+    expect(result.current.lines).toEqual([]);
+    expect(result.current.combatStart).toBeUndefined();
+    expect(analyze).not.toHaveBeenCalled();
+    if (mode === "pause") act(() => result.current.stop("paused"));
+    else {
+      if (mode === "combat") recognize.mockResolvedValue({ ...recognized, signal: "combat" });
+      if (mode === "noise") recognize.mockResolvedValue({ ...recognized, utterance: null, skipped: "noise" });
+      await feed(120, false);
+      expect(recognize).toHaveBeenCalledOnce();
+    }
+    if (mode === "combat") {
+      expect(undo).not.toHaveBeenCalled();
+      expect(result.current.combatStart).toEqual([]);
+    } else expect(undo).toHaveBeenCalledOnce();
+  } finally { swap.mockRestore(); }
+});
+
+it.each(["другое место", "устойчивое место", "изменение в процессе"])("сверяет карточку места между прогнозами и окончательным текстом — %s", async (mode) => {
+  const { feed, swap, undo } = await early();
+  try {
+    const first = { signal: "arrival", documents: ["opal"] };
+    const other = { signal: "arrival", documents: ["quartz"] };
+    vi.mocked(liveApi.preview).mockResolvedValue(first);
+    if (mode === "изменение в процессе") vi.mocked(liveApi.preview).mockResolvedValueOnce(other);
+    await feed(55);
+    await feed(74);
+    await feed(93);
+    if (mode === "изменение в процессе") {
+      expect(swap).not.toHaveBeenCalled();
+      return;
+    }
+    expect(swap).toHaveBeenCalledOnce();
+    recognize.mockResolvedValue({ ...recognized, ...(mode === "другое место" ? other : first) });
+    await feed(120, false);
+    expect(undo).toHaveBeenCalledTimes(mode === "другое место" ? 1 : 0);
+  } finally { swap.mockRestore(); }
+});
+
+it("отбрасывает запоздалый разбор и не превращает переменчивые гипотезы в событие", async () => {
+  const { feed, swap } = await early();
+  try {
+    vi.mocked(liveApi.preview).mockResolvedValueOnce({}).mockResolvedValueOnce({ signal: "city" });
+    await feed(55);
+    await feed(74);
+    await feed(93);
+    await feed(112);
+    let done!: (value: { signal: string }) => void;
+    vi.mocked(liveApi.preview).mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    await feed(131);
+    await feed(152, false);
+    await act(async () => done({ signal: "combat" }));
+    expect(recognize).toHaveBeenCalledOnce();
+    expect(swap).not.toHaveBeenCalled();
+  } finally { swap.mockRestore(); }
+});
+
+it("не отправляет черновой звук в облачный API и не пробует прогноз при выключенном подборе", async () => {
+  const { audio, result } = await play();
+  await act(async () => result.current.save({ ...result.current.settings!, music: true }));
+  await act(async () => { for (let i = 0; i < 96; i++) audio.block(0, i, i >= 20); });
+  expect(liveApi.preview).not.toHaveBeenCalled();
+  act(() => result.current.stop());
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, active: "gigaam-v4" });
+  const local = await play();
+  await act(async () => { for (let i = 0; i < 96; i++) local.audio.block(0, i, i >= 20); });
+  expect(liveApi.preview).not.toHaveBeenCalled();
+});
+
+it("пропускает бесполезные запросы перед отправкой, когда для трёх совпадений уже не хватает времени", async () => {
+  const { feed, swap } = await early();
+  try {
+    vi.mocked(liveApi.preview).mockResolvedValue({});
+    for (const until of [55, 74, 93, 112, 131]) await feed(until);
+    expect(liveApi.preview).toHaveBeenCalledTimes(3);
+    await feed(152, false);
+    expect(recognize).toHaveBeenCalledOnce();
+    expect(swap).not.toHaveBeenCalled();
+  } finally { swap.mockRestore(); }
+});
 
 it("принимает одновременную речь мастера и двух игроков, обрыв USB не теряет фразу и другие входы", async () => {
   const { audio, gm, first, second, result } = await play(true);

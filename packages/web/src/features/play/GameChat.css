@@ -3,6 +3,14 @@
 .game-conversation, .game-welcome { width: 100%; margin: auto; display: flex; flex-direction: column; gap: var(--s6); }
 .game-conversation { max-width: 656px; padding: 32px 4px; line-height: 1.65; }
 .game-empty { text-align: center; }
+.game-image-requests { max-height: 28dvh; overflow-y: auto; overflow-wrap: anywhere; }
+.game-image-requests > div + div { margin-top: 12px; }
+.game-fact { display: flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: var(--small); }
+.game-fact svg { flex: none; align-self: flex-start; margin-top: 4px; }
+.game-fact[data-important=true] { color: var(--text); }
+.game-fact[data-important=true] svg { color: var(--warning); }
+.game-fact span { overflow-wrap: anywhere; }
+.game-fact time { flex: none; white-space: nowrap; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .game-welcome { max-width: 480px; }
 .game-welcome .ui-row { gap: 16px; padding-inline: 20px; }
 .game-welcome .ui-row span { flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

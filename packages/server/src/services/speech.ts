@@ -50,6 +50,8 @@ class SpeechSlots {
 
   constructor(private limit: number) {}
 
+  get busy() { return this.active >= this.limit; }
+
   async acquire(signal: AbortSignal) {
     signal.throwIfAborted();
     if (this.active < this.limit) {
@@ -81,6 +83,7 @@ class SpeechSlots {
 export class SpeechClient {
   private local = new SpeechSlots(1);
   private remote = new SpeechSlots(2);
+  get localBusy() { return this.local.busy; }
 
   async transcribe(config: SpeechConfig, audio: Buffer | undefined, prompt: string, client: AbortSignal, timeoutMs = 60_000): Promise<string> {
     const signal = AbortSignal.any([client, AbortSignal.timeout(timeoutMs)]);

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { Mic, MicOff, Pause, Play, Sparkles, TriangleAlert } from "lucide-react";
 import { parseCombat, speechServer, type ActiveSystem, type CombatState, type Document } from "@master-ai/shared";
@@ -6,10 +6,13 @@ import { Button, IconButton, Wave } from "../../ui/Controls.js";
 import { Modal } from "../../ui/Modal.js";
 import { Popover } from "../../ui/Popover.js";
 import { LocalHint } from "../play/LocalHint.js";
-import type { MusicControl } from "../audio/music-scene.js";
-import { SceneCombat } from "../play/SceneCombat.js";
+import { musicScene, type MusicControl } from "../audio/music-scene.js";
+import { TablePanel } from "./TablePanel.js";
+import type { PinControl, SaveCombat } from "./TablePlanPanel.js";
+import type { TablePlan } from "@master-ai/shared";
+import { useSceneIllustration } from "./SceneIllustration.js";
 import { devicesKey, isPlayer, rememberedDevices, roles, sources, type Devices } from "./capture/devices.js";
-import { useVoice, type UpdateEvents, type Voice } from "./useVoice.js";
+import { useVoice, type UpdateEvents, type Voice, type TableInput } from "./useVoice.js";
 import { InputStatus, Level, sourceName, VoiceSetup } from "./VoiceSetup.js";
 import { Hints, Transcript, type AddNote } from "./LivePanel.js";
 import "./live.css";
@@ -21,7 +24,10 @@ type Props = {
   systemId?: string | null; onHint?: () => void; panel?: HTMLElement | null;
   onEvents?: UpdateEvents; addNote?: AddNote;
   system?: ActiveSystem; combat?: CombatState;
-  onCombat?: (combat: CombatState) => void; openCard?: (id: string) => void;
+  action?: TableInput;
+  plan?: TablePlan; version?: string; change?: SaveCombat; pins?: PinControl;
+  refreshImages?: () => void; openImages?: () => void;
+  onCombat?: (combat: CombatState) => void; reviewCombat?: () => void; openCard?: (id: string) => void;
 };
 
 function LastAnswer({ at, delay }: { at?: number; delay?: number }) {
@@ -36,12 +42,28 @@ function LastAnswer({ at, delay }: { at?: number; delay?: number }) {
 }
 
 export function LiveMode({ sessionId, documents, playerView, onHint, panel, systemId, onEvents, addNote, finishRef, ending,
-  system, combat, onCombat, openCard, musicRef }: Props) {
-  const voice = useVoice(sessionId, onEvents, system);
+  system, combat, onCombat, reviewCombat, openCard, musicRef, action: chatAction, plan, version, change, pins, refreshImages, openImages }: Props) {
+  const voice = useVoice(sessionId, onEvents, system, version);
+  const illustration = useSceneIllustration(sessionId, voice, playerView || !!ending, refreshImages, openImages);
   const { phase, stop, settings } = voice;
   const [devices, setDevices] = useState<Devices>(rememberedDevices);
   const [open, setOpen] = useState(false);
-  const [roster, setRoster] = useState<string[]>();
+  const handled = useRef<string>();
+  useEffect(() => {
+    if (!settings || !chatAction || handled.current === chatAction.id || ending) return;
+    handled.current = chatAction.id;
+    if (chatAction.correction) {
+      musicScene.invalidate();
+      voice.resume.current = undefined;
+      voice.setTurn(undefined);
+      voice.setCombatStart(undefined);
+      voice.propose();
+    }
+    if (chatAction.cue) voice.react(chatAction.cue, chatAction.id, chatAction.text, chatAction.at, chatAction.documents,
+      true, undefined, chatAction.details);
+    else if (chatAction.details && voice.resume.current) voice.resume.current = { ...voice.resume.current, details: chatAction.details };
+  }, [chatAction, voice.react, voice.setTurn, voice.setCombatStart, voice.propose, voice.resume, settings, ending]);
+  useEffect(() => { if (plan) voice.propose(plan); }, [plan, voice.propose]);
   const [transcript, setTranscript] = useState(false);
   const key = `master-ai:voice-consent:${sessionId}`;
   const [consent, setConsent] = useState(() => {
@@ -50,10 +72,15 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
   });
   const preview = phase === "preview" || phase === "checking";
   const active = phase === "live" || phase === "starting";
+  const heard = voice.latest(chatAction);
   useImperativeHandle(musicRef, () => settings ? {
     enabled: settings.music, voiceActive: active, saving: voice.saving,
+    resume: !version || (voice.resume.current?.lastSignal?.at ?? "") >= version ? voice.resume.current : undefined,
+    heard: settings.hints && heard ? { id: heard.id, text: heard.text, details: heard.details } : undefined,
+    arrival: settings.music && heard?.documents?.length && !heard.cue && !heard.correction
+      ? { id: heard.id, documents: heard.documents } : undefined,
     toggle: () => void voice.save({ ...settings, music: !settings.music }),
-  } : null, [settings, active, voice.saving]);
+  } : null, [settings, active, voice.saving, voice.resume, version, heard?.id, heard?.text, heard?.documents, heard?.cue, heard?.correction, heard?.details]);
   useImperativeHandle(finishRef, () => active ? { finish: voice.finish } : null, [active, voice.finish]);
   const paused = phase === "paused";
   const fault = sources.some((source) => voice.inputs[source]?.state === "lost");
@@ -78,7 +105,6 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
 
   function close() {
     if (preview) stop();
-    setRoster(undefined);
     setOpen(false);
   }
 
@@ -87,7 +113,6 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
       if (preview) stop();
       setOpen(false);
       setTranscript(false);
-      setRoster(undefined);
     }
   }, [playerView, ending, preview, stop]);
 
@@ -112,12 +137,6 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
     return () => window.removeEventListener("keydown", shortcut);
   }, [playerView, ending, phase, voice.force, onHint]);
 
-  useEffect(() => {
-    if (!panel || playerView || !voice.hints.length && !voice.recent && !voice.combatStart && !voice.waiting) return;
-    const feed = panel.closest(".game-feed");
-    if (feed) feed.scrollTop = feed.scrollHeight;
-  }, [panel, playerView, voice.hints, voice.recent?.line, voice.combatStart, voice.waiting]);
-
   if (ending) return null;
   const played = documents.some((d) => d.id === sessionId && d.status === "played");
   const starting = phase === "starting";
@@ -134,7 +153,10 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
   const pause = <IconButton label={action} onClick={toggle}>{paused ? <Play size={14} /> : <Pause size={14} />}</IconButton>;
   const indicator = <>{warning ? <TriangleAlert size={16} role="img" aria-label="Сбой записи" /> :
     paused ? <MicOff size={16} /> : <Mic size={16} />}<span>{state}</span></>;
-  if (playerView) return active ? <div className="ui-line live-indicator">{indicator}{pause}</div> : null;
+  const plans = <TablePanel documents={documents} combat={combat} system={system} voice={voice} playerView={playerView}
+    action={chatAction} version={version} change={change} pins={pins} addNote={addNote} onCombat={onCombat} reviewCombat={reviewCombat} openCard={openCard} />;
+  const planPanel = panel ? createPortal(plans, panel, "plans") : panel === undefined && plans;
+  if (playerView) return <>{active && <div className="ui-line live-indicator">{indicator}{pause}</div>}{planPanel}</>;
 
   const errors = <>
     {voice.loadError && <div role="alert">Не удалось загрузить голосовой режим. <Button onClick={voice.retry}>Повторить</Button></div>}
@@ -154,6 +176,7 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
   const quote = latest && voice.lines.filter((line) => line.relevant && !line.missed && line.endedAt <= latest.createdAt
     && (!latest.characterId || latest.characterId === line.characterId)).at(-1);
   const hints = <>
+    {illustration}
     {voice.waiting && <div className="live-row">
       <Button disabled>Жду конец фразы</Button>
       <Button disabled={voice.analysis.busy} onClick={() => void voice.force(true)}>По предыдущей</Button>
@@ -165,14 +188,6 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
     </div>}
     {settings?.hints && voice.hints.length > 0 && <Hints hints={voice.hints} systemId={systemId} system={system}
       documents={documents} addNote={addNote} hide={voice.hide} />}
-    {(active || paused) && voice.combatStart && onCombat && combat && (roster
-      ? <SceneCombat ids={roster} documents={documents} combat={combat} system={system}
-          cancel={() => setRoster(undefined)} add={(next) => {
-            onCombat(next);
-            voice.combatReady();
-            setRoster(undefined);
-          }} />
-      : <Button onClick={() => setRoster(voice.combatStart)}>К бою</Button>)}
   </>;
   return <>
     {active || paused ? <div className={"ui-line live-indicator " + (warning || paused ? "live-warn" : "live-ok")}>
@@ -231,6 +246,7 @@ export function LiveMode({ sessionId, documents, playerView, onHint, panel, syst
     {transcript && <Modal title="Вся расшифровка" className="voice-sheet" onClose={() => setTranscript(false)}>
       <Transcript sessionId={sessionId} lines={voice.lines} setLines={voice.setLines} documents={documents} clear={voice.clear} />
     </Modal>}
+    {planPanel}
     {panel ? createPortal(hints, panel) : panel === undefined && hints}
   </>;
 }

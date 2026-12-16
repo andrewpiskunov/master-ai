@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import type { GameSystem, GameSystemDetails, RuleHeading, RuleHit } from "@master-ai/shared";
+import { tableSystem, type GameSystem, type GameSystemDetails, type RuleHeading, type RuleHit } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import { Markdown } from "../../ui/Markdown.js";
 import { BookOpen, ChevronRight, LockKeyhole } from "lucide-react";
@@ -173,6 +173,7 @@ export function SystemView({ id, play = false, copied, revision, onChange, onEdi
               ? <Link className="ui-button ui-link" to={"/campaigns/" + campaign.id}>{campaign.name}</Link>
               : <Link className="ui-button ui-link" to="/">Выбрать кампанию</Link>}</Row>
           </div>
+          <small className="muted">{tableSystem(id).description}</small>
           {manual && <Button variant="link" onClick={() => onEdit?.(details)}>Описать вручную</Button>}
         </div>
         <div className="ui-stack"><h2>Правила</h2>{search}</div>

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AudioMoodSchema, AudioSceneSchema } from "./audio.js";
+import { TablePlanSchema } from "./table-actions.js";
 
 // Голосовой режим сессии. Звук сервер не хранит: после распознавания остаётся только текст.
 
@@ -29,6 +30,32 @@ export const UtteranceSchema = z.object({
 });
 export type Utterance = z.infer<typeof UtteranceSchema>;
 
+export const LiveEventSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  at: z.string().datetime(),
+  title: z.string().min(1).max(200),
+  important: z.boolean(),
+});
+export type LiveEvent = z.infer<typeof LiveEventSchema>;
+
+// Последнее наблюдение и ведущее действие могут различаться. Например,
+// во время допроса пошёл дождь. Его можно предложить как фоновый звук.
+export const SceneDetailsSchema = z.object({
+  focus: z.string().max(48),
+  activity: z.string().max(48).optional(),
+  place: z.string().max(200).optional(),
+  site: z.string().max(48).optional(),
+  weather: z.string().max(48).optional(),
+  time: z.string().max(48).optional(),
+  mood: AudioMoodSchema.optional(),
+  danger: z.number().int().min(0).max(5),
+  important: z.boolean(),
+  id: z.string().optional(),
+  at: z.string().datetime().optional(),
+});
+export type SceneDetails = z.infer<typeof SceneDetailsSchema>;
+
 // Ответ на отправленный фрагмент: реплика или причина, по которой она не сохранена.
 export const UtteranceResultSchema = z.object({
   utterance: UtteranceSchema.nullable(),
@@ -37,6 +64,11 @@ export const UtteranceResultSchema = z.object({
   skipped: z.enum(["noise", "echo", "cleared"]).nullable(),
   // Копии той же речи, удалённые после распознавания другого входа.
   replacedIds: z.array(z.string()).default([]),
+  // Локальное решение приходит вместе с текстом, до фонового анализа.
+  signal: z.string().optional(),
+  details: SceneDetailsSchema.optional(),
+  documents: z.array(z.string()).max(20).optional(),
+  event: LiveEventSchema.optional(),
 });
 export type UtteranceResult = z.infer<typeof UtteranceResultSchema>;
 
@@ -101,6 +133,8 @@ export const LiveSettingsSchema = z.object({
   journal: z.boolean().default(true),
   // Автоматическая музыка включается отдельно: она меняет то, что слышат игроки.
   music: z.boolean().default(false),
+  earlyMusic: z.boolean().optional(),
+  autoImages: z.boolean().optional(),
   // Не чаще одного анализа за это время, секунды.
   intervalSec: z.number().int().min(10).max(300).default(20),
 });
@@ -108,6 +142,7 @@ export type LiveSettings = z.infer<typeof LiveSettingsSchema>;
 
 // Что сейчас происходит за столом: обновляется после каждого анализа.
 export const LiveSceneSchema = z.object({
+  details: SceneDetailsSchema.optional(),
   summary: z.string().max(2_000).default(""),
   confidence: z.number().min(0).max(1).optional(),
   scene: AudioSceneSchema.nullable().default(null),
@@ -115,6 +150,8 @@ export const LiveSceneSchema = z.object({
   energy: z.number().int().min(1).max(5).nullable().default(null),
   // Карточки, которые сейчас в сцене: персонажи, место, сама сцена. По ним включаются закреплённые темы.
   documents: z.array(z.string()).max(20).default([]),
+  // Порядок задаётся временем речи, а не порядком ответов от разных микрофонов.
+  lastSignal: z.object({ key: z.string(), id: z.string(), at: z.string().datetime() }).optional(),
 });
 export type LiveScene = z.infer<typeof LiveSceneSchema>;
 
@@ -139,16 +176,6 @@ export const LiveHintSchema = z.object({
 });
 export type LiveHint = z.infer<typeof LiveHintSchema>;
 
-// Событие журнала, найденное по речи. Дополняет события игрового чата.
-export const LiveEventSchema = z.object({
-  id: z.string(),
-  sessionId: z.string(),
-  at: z.string().datetime(),
-  title: z.string().min(1).max(200),
-  important: z.boolean(),
-});
-export type LiveEvent = z.infer<typeof LiveEventSchema>;
-
 // Состояние при открытии сессии.
 export const LiveStateSchema = z.object({
   settings: LiveSettingsSchema,
@@ -163,6 +190,7 @@ export type LiveState = z.infer<typeof LiveStateSchema>;
 // Итог одного анализа. status: done — сцена обновлена, idle — новой речи нет,
 // busy — предыдущий анализ ещё идёт, failed — ИИ не ответил или ответ не разобрался.
 export const LiveAnalysisSchema = z.object({
+  plan: TablePlanSchema.optional(),
   status: z.enum(["done", "idle", "busy", "failed"]),
   moment: LiveMomentSchema.nullable().optional(),
   message: z.string().default(""),

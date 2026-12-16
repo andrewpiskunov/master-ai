@@ -29,7 +29,7 @@ export class Crossfade {
     this.setVolume(this.volume);
   }
 
-  async play(src?: string, gain = 1) {
+  async play(src?: string, gain = 1, duration = 3000) {
     const revision = ++this.revision;
     clearInterval(this.timer);
     if (src) {
@@ -54,7 +54,7 @@ export class Crossfade {
     if (revision !== this.revision || this.fraction === 1) return;
     const start = Date.now();
     this.timer = setInterval(() => {
-      this.fraction = Math.min(1, Math.max(0, (Date.now() - start) / 3000));
+      this.fraction = Math.min(1, Math.max(0, (Date.now() - start) / duration));
       this.setVolume(this.volume);
       if (this.fraction === 1) {
         clearInterval(this.timer);

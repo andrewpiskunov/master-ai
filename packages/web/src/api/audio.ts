@@ -29,6 +29,8 @@ function upload(file: File, { kind, energy, loudness }: UploadInfo, progress: (p
 }
 
 export const audioApi = {
+  collection: (videoIds: string[]) => request<{ tracks: AudioTrack[]; added: number }>(
+    tracks + "/collection", { method: "POST", body: JSON.stringify({ videoIds }) }),
   list: () => request<AudioTrack[]>(tracks),
   hidden: () => request<{ count: number }>(tracks + "/hidden"),
   restore: () => request<AudioTrack[]>(tracks + "/restore", { method: "POST" }),
@@ -45,9 +47,9 @@ export const audioApi = {
     request<AudioTrack[]>(`${tracks}/suggest-tags`, { method: "POST", body: JSON.stringify({ ids, campaignId }) }),
   search: (text: string, campaignId?: string, ids?: string[]) =>
     request<AudioSearchHit[]>("/api/audio/search", { method: "POST", body: JSON.stringify({ text, campaignId, ids }) }),
-  suggest: (campaignId: string, sessionId: string, history: string[], previousScene?: AudioScene | null, combat?: boolean) =>
+  suggest: (campaignId: string, sessionId: string, history: string[], previousScene?: AudioScene | null, combat?: boolean, mode: "local" | "assistant" = "local") =>
     request<AudioSuggestion>(`${campaignAudio(campaignId)}/suggest`, {
-      method: "POST", body: JSON.stringify({ sessionId, history, previousScene, combat }),
+      method: "POST", body: JSON.stringify({ sessionId, history, previousScene, combat, local: mode === "local" }),
     }),
   links: (campaignId: string) => request<AudioLink[]>(`${campaignAudio(campaignId)}/links`),
   trackLinks: (id: string) => request<TrackLink[]>(`${tracks}/${id}/links`),

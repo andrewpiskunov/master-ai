@@ -10,6 +10,7 @@
     "check": "pnpm typecheck && pnpm test && pnpm build && pnpm docs:check",
     "docs:check": "node scripts/check-docs.mjs && pnpm demo:check",
     "demo:check": "pnpm --filter @master-ai/server exec tsx ../../scripts/check-demo.ts",
+    "bench:table": "pnpm --filter @master-ai/server exec tsx ../../scripts/bench-table.ts",
     "demo:import": "node scripts/import-demo.mjs"
   },
   "devDependencies": {

@@ -89,8 +89,8 @@ export const api = {
     request<ImageAttachment[]>(`/api/documents/${docId}/images`, { method: "POST", body: JSON.stringify({ imageId }) }),
   detachDocumentImage: (docId: string, imageId: string) =>
     request<ImageAttachment[]>(`/api/documents/${docId}/images/${imageId}`, { method: "DELETE" }),
-  startImageGeneration: (docId: string, prompt: string) =>
-    request<{ started: boolean }>(`/api/documents/${docId}/image-generation`, { method: "POST", body: JSON.stringify({ prompt }) }),
+  startImageGeneration: (docId: string, prompt: string, options?: { sceneOnly: true; automatic: boolean }) =>
+    request<{ started: boolean }>(`/api/documents/${docId}/image-generation`, { method: "POST", body: JSON.stringify({ prompt, ...options }) }),
   imageGenerationStatus: (docId: string) =>
     request<{ running: boolean; error: string | null; image?: ImageAttachment }>(`/api/documents/${docId}/image-generation`),
   stopImageGeneration: async (docId: string) => {
@@ -141,12 +141,16 @@ export const api = {
   // Серверная генерация помощника документа: старт / статус / остановка.
   // opts.mode="game" + opts.meta — игровой чат режима игры (актор действия).
   startAssistant: (docId: string, message: string, system?: string, opts?: { mode?: "game"; meta?: MessageMeta; images?: ImageAttachment[] }) =>
-    request<{ started: boolean }>(`/api/documents/${docId}/assistant`, {
+    request<{ started: boolean; table?: MessageMeta["table"] }>(`/api/documents/${docId}/assistant`, {
       method: "POST",
       body: JSON.stringify({ message, system, ...(opts?.mode ? { mode: opts.mode } : {}), ...(opts?.meta ? { meta: opts.meta } : {}), ...(opts?.images?.length ? { imageIds: opts.images.map((i) => i.id) } : {}) }),
     }),
   assistantStatus: (docId: string) =>
     request<{ running: boolean; partial: string; error: string | null }>(`/api/documents/${docId}/assistant`),
+  reviewGameImages: (docId: string, messageId: string, approve: boolean) =>
+    request<ConversationMessage>(`/api/documents/${docId}/assistant/images`, {
+      method: "POST", body: JSON.stringify({ messageId, approve }),
+    }),
   stopAssistant: (docId: string) =>
     fetch(`/api/documents/${docId}/assistant/stop`, { method: "POST" }).then(() => undefined),
   stopBrainstorm: (campaignId: string) =>

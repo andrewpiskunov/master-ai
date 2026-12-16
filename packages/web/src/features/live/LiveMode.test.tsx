@@ -57,6 +57,16 @@ it.each(["", "a"])("открывает старый выбор устройст�
   expect(audio.getUserMedia).toHaveBeenCalledTimes(gm ? 2 : 1);
 });
 
+it("позволяет оставить подбор по готовым фразам, выключив ранний прогноз GigaAM", async () => {
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, active: "gigaam-v4" });
+  await setup();
+  fireEvent.click(screen.getByLabelText("Подбирать музыку по сцене"));
+  const early = await screen.findByLabelText("Менять музыку до конца фразы");
+  expect(early).toBeChecked();
+  fireEvent.click(early);
+  await waitFor(() => expect(liveApi.settings).toHaveBeenLastCalledWith("s", expect.objectContaining({ music: true, earlyMusic: false })));
+});
+
 it("не включает голос в завершённой встрече", async () => {
   const session = { id: "s", campaignId: "c", type: "session", title: "Сессия 1", status: "played", contentJson: null, fields: {}, createdAt: "", updatedAt: "" };
   const view = render(<LiveMode {...props} documents={[session]} />);

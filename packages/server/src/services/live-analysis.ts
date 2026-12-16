@@ -1,7 +1,9 @@
-import { parseCombat, type Document, type LiveAnalysis, type LiveEvent } from "@master-ai/shared";
+import { parseCombat, tableScene, type Document, type LiveAnalysis, type LiveEvent } from "@master-ai/shared";
+import { readSituation } from "./situations.js";
 import type { RouteDependencies } from "../routes/dependencies.js";
 import { buildLiveContext } from "./live-context.js";
 import { parseLiveResponse, sameEvent } from "./live-response.js";
+import { sceneKey } from "./table-context.js";
 
 type Dependencies = Pick<RouteDependencies,
   "liveSvc" | "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "systemsSvc" | "llmFor" | "trackUsage">;
@@ -79,8 +81,10 @@ export class LiveAnalysisService {
       stop.throwIfAborted();
       const campaign = campaignsSvc.get(campaignId);
       if (!campaign) return result("failed", "Кампания не найдена. Обновите страницу.");
+      const conversation = this.deps.conversationsSvc.getOrCreateForDocument(campaignId, id);
+      const journal = liveSvc.recentEventTitles(id, conversation.id, 8);
       const context = buildLiveContext(systemsSvc, campaign, session, documentsSvc.listByCampaign(campaignId),
-        scene, settings, pending, history, force);
+        scene, settings, pending, history, force, journal);
       this.started.set(id, now);
       timer = setTimeout(() => timeout.abort(), 60_000);
       const stream = llmFor(campaignId, "fast").complete(context.input, { ...trackUsage(campaignId, "live"), signal: stop });
@@ -116,10 +120,46 @@ export class LiveAnalysisService {
       if (context.included.length && !parsed.changes.length) {
         return result("failed", "Нейросеть не распознала номера реплик. Повторите анализ.");
       }
-      const events = this.newEvents(session, parsed.events);
-      const saved = liveSvc.saveAnalysis(id, parsed.sceneChecked ? parsed.scene : undefined, parsed.changes, events);
+      // Пока ждали модель, за столом могла уже начаться другая сцена.
+      // Сохраняем разбор реплик, но не проигрываем тот же переход повторно.
+      const currentScene = liveSvc.scene(id);
+      const signal = currentScene.lastSignal;
+      const stale = currentSession.updatedAt !== session.updatedAt || sceneKey(currentScene) !== sceneKey(scene);
+      const covered = signal && context.included.some((line) => line.id === signal.id || line.endedAt <= signal.at);
+      const classify = (title: string) => readSituation(title, "", { previous: scene.scene, journal }, currentScene);
+      const events = this.newEvents(session, parsed.events.filter((event) => {
+        const { cue } = classify(event.title);
+        if (!cue) return true;
+        if (stale) return false;
+        if (!signal) return true;
+        if (event.at <= signal.at) return false;
+        return cue.key !== signal.key || Date.parse(event.at) - Date.parse(signal.at) >= 30_000;
+      }));
+      const transition = events.map((event, index) => ({ index, at: event.at, ...classify(event.title) }))
+        .filter((entry) => entry.cue).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+      const cue = transition?.cue;
+      // Позднее по времени событие может относиться к той же порции речи.
+      // Если переход уже был, принимаем уточнения по этой же сцене без повтора.
+      // Нейтральная реплика в следующей порции не отменяет последний
+      // переход. Для новой обстановки нужен факт с новым сигналом.
+      const anchored = !!signal && (covered || signal.key !== "dismissed");
+      const local = stale || (anchored && !cue);
+      const checked = !local && (!!cue || parsed.sceneChecked);
+      const sameScene = !stale && anchored && parsed.sceneChecked && parsed.scene.scene === currentScene.scene;
+      const present = [...new Set([...parsed.scene.documents, ...currentScene.documents])].slice(0, 20);
+      const next = cue ? {
+        ...tableScene(cue, transition?.details?.site !== currentScene.details?.site ? parsed.scene.documents : present),
+        details: transition?.details,
+        summary: parsed.scene.summary && parsed.scene.summary !== scene.summary && parsed.scene.scene === cue.scene
+          ? parsed.scene.summary : cue.title,
+      } : parsed.scene;
+      const update = checked ? { ...next, lastSignal: signal } : sameScene ?
+        { ...currentScene, summary: parsed.scene.summary, documents: present } : undefined;
+      const saved = liveSvc.saveAnalysis(id, update, parsed.changes, events,
+        transition && cue ? { index: transition.index, key: cue.key } : undefined);
       return {
-        ...result("done"), sceneChecked: parsed.sceneChecked, moment: parsed.moment, hints: parsed.hints,
+        ...result("done"), sceneChecked: checked, moment: local ? null : cue?.moment ?? parsed.moment, hints: stale ? [] : parsed.hints,
+        ...(!stale && parsed.actions.length && { plan: { version: session.updatedAt, actions: parsed.actions } }),
         events: saved.events, utterances: [...expired, ...saved.utterances],
       };
     } catch {

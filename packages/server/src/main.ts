@@ -6,6 +6,7 @@ import { buildApp } from "./app.js";
 import { SearchService } from "./services/search.js";
 import { backupDaily } from "./services/backup.js";
 import { LocalSpeech } from "./services/local-speech.js";
+import { warmSituationIndex } from "./services/situation-search.js";
 
 mkdirSync("./data", { recursive: true });
 const { db, sqlite } = createDb("./data/master-ai.sqlite");
@@ -14,6 +15,7 @@ backupDaily(sqlite, "./data/backups").then((f) => {
   if (f) console.log(`бэкап БД: ${f}`);
 }).catch((err) => console.error("не удалось сделать бэкап БД:", err));
 new SearchService(db).reindexAll();
+warmSituationIndex();
 new GameSystemService(db).syncBuiltin(fileURLToPath(new URL("../systems", import.meta.url)));
 const app = buildApp({ db, sqlite, audioDir: "./data/audio", localSpeech: new LocalSpeech("./data/speech-models") });
 

@@ -6,3 +6,4 @@
 *.ogg binary
 *.wav binary
 *.m4a binary
+packages/server/scene-vectors/ru.bin binary

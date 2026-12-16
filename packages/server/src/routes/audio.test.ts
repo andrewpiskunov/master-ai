@@ -73,6 +73,30 @@ function setup(reply = "") {
   return { app, dir, kit, writeKit, restart, db, llm, seed, upload, campaigns, documents, campaignId, links };
 }
 
+it("добавляет только выбранные записи из подборки с проверенными метками, без сети и перезаписи правок", async () => {
+  const { app } = setup();
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error("Сеть недоступна"));
+  onTestFinished(() => { fetch.mockRestore(); });
+  const importTracks = (videoIds: string[]) => app.inject({ method: "POST", url: path + "/collection", payload: { videoIds } });
+  expect((await importTracks(["5GUiNoIm0E4", "abcdefghijk"])).statusCode).toBe(400);
+  expect((await importTracks([])).statusCode).toBe(400);
+  expect((await app.inject({ method: "GET", url: path })).json()).toEqual([]);
+  const first = await importTracks(["5GUiNoIm0E4", "5GUiNoIm0E4", "RPkHu8M_U4c"]);
+  expect(first.statusCode).toBe(200);
+  const result = first.json<{ tracks: AudioTrack[]; added: number }>();
+  expect(result.added).toBe(2);
+  expect(result.tracks).toHaveLength(2);
+  const [kaer, negotiations] = result.tracks;
+  expect(kaer).toMatchObject({ title: "Kaer Morhen", source: "youtube", kind: "music", externalId: "5GUiNoIm0E4",
+    tagsConfirmed: true, tags: { genres: expect.arrayContaining(["fantasy"]) } });
+  expect(negotiations.tags).toMatchObject({ moods: expect.arrayContaining(["tense"]), scenes: expect.arrayContaining(["dialogue"]) });
+  await app.inject({ method: "PATCH", url: path + "/" + kaer.id, payload: { title: "Возвращение", tags: { moods: ["sad"] } } });
+  const repeat = await importTracks(["5GUiNoIm0E4"]);
+  expect(repeat.json()).toMatchObject({ added: 0, tracks: [{ id: kaer.id, title: "Возвращение", tags: { moods: ["sad"] } }] });
+  expect((await app.inject({ method: "GET", url: path })).json()).toHaveLength(2);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 function kitTrack(file: string) {
   return {
     id: randomUUID(), file, title: "Море", kind: "music", artist: "Ветер", license: "CC-BY-4.0",
@@ -307,6 +331,19 @@ it("ответ модели не затирает ручную правку, с�
   const res = await app.inject({ method: "POST", url: path + "/suggest-tags", payload: { ids: [id] } });
   expect(res.json()).toEqual([]);
   expect((await app.inject({ url: path })).json()[0]).toMatchObject({ tagsConfirmed: true, tags: { scenes: ["city"] } });
+});
+
+it("автоматический подбор восстанавливает последнюю ситуацию за столом без вызова модели", async () => {
+  const { app, campaignId, documents, llm } = setup();
+  const sessionId = documents.create({ campaignId, title: "Тайный план финального боя", type: "session" }).id;
+  const spy = vi.spyOn(llm, "complete");
+  const url = `/api/campaigns/${campaignId}/audio/suggest`;
+  const request = async () => (await app.inject({ method: "POST", url, payload: { sessionId, local: true } })).json();
+  expect((await request()).scene.scene).not.toBe("combat");
+  await app.inject({ method: "POST", url: `/api/documents/${sessionId}/conversation/messages`,
+    payload: { role: "user", content: "После боя весь отряд полёг", journal: true } });
+  expect(await request()).toMatchObject({ scene: { scene: "finale", moods: ["sad"], moment: "combat_end" } });
+  expect(spy).not.toHaveBeenCalled();
 });
 
 it("не передаёт чужую сессию модели и сообщает об ошибке провайдера", async () => {

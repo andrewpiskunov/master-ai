@@ -31,6 +31,54 @@ function sequence(library = tracks, links: AudioLink[] = [], locations: string[]
 }
 
 describe("автоматическая музыка", () => {
+  it("сохраняет настроение при конце трека, смене исхода и повторном упоминании той же сцены", () => {
+    const sad = { ...track("lament"), tags: AudioTagsSchema.parse({ scenes: ["finale"], moods: ["sad"] }) };
+    const comfort = { ...track("memory"), tags: AudioTagsSchema.parse({ scenes: ["dialogue"], moods: ["sad", "calm"] }) };
+    const win = { ...track("victory"), tags: AudioTagsSchema.parse({ scenes: ["finale"], moods: ["heroic"] }) };
+    const boss = { ...track("boss"), tags: AudioTagsSchema.parse({ scenes: ["finale", "combat"], moods: ["tense", "epic"] }) };
+    const library = [win, sad, comfort, boss];
+    const player = { playing: true, trackId: "victory", paused: false };
+    const input = { now: 100, source: "table" as const, moment: "combat_end" as const, tracks: library, player };
+    const scene = { scene: "finale" as const, energy: 4, summary: "", documents: [] };
+    const won = autoMusic({ ...input, scene: { ...scene, moods: ["heroic", "joyful"] }, history: ["victory"] });
+    expect(automaticTracks(library, [], won.state, 110)).toEqual([win]);
+    const manual = musicStarted(won.state, 125, win.id, [], "manual");
+    const lost = autoMusic({ ...input, state: manual, scene: { ...scene, energy: 1, moods: ["sad"] } });
+    expect(lost).toMatchObject({ action: "switch", trackId: "lament" });
+    expect(automaticTracks(library, [], lost.state, 130)).toEqual([sad, comfort]);
+  });
+
+  it("при переходе от исследования к страху выбирает тревожную тему, даже если у неё другая метка места", () => {
+    const day = { ...track("day"), tags: AudioTagsSchema.parse({ scenes: ["exploration"], moods: ["joyful"] }) };
+    const night = { ...track("night"), tags: AudioTagsSchema.parse({ scenes: ["stealth"], moods: ["scary", "tense"] }) };
+    const input = { now: 110, source: "table" as const, tracks: [day, night], player: { playing: true, trackId: "day", paused: false },
+      moment: "scene_change" as const };
+    const scene = { scene: "exploration" as const, energy: 3, summary: "", documents: [] };
+    const first = autoMusic({ ...input, scene: { ...scene, moods: ["joyful"] } });
+    expect(autoMusic({ ...input, state: first.state, scene: { ...scene, moods: ["scary", "tense", "dark"] } }))
+      .toMatchObject({ action: "switch", trackId: "night" });
+  });
+  it("сразу снимает бой даже со свежим треком и выбирает скорбь, а не битву с боссом", () => {
+    const sad = { ...track("lament", "dialogue"), tags: AudioTagsSchema.parse({ scenes: ["dialogue"], moods: ["sad"] }) };
+    const library = [track("boss", "finale"), track("fight", "combat"), sad];
+    const playing = { playing: true, trackId: "fight", paused: false };
+    const loss = { scene: "finale" as const, moods: ["sad" as const], summary: "", energy: 1, documents: [] };
+    const start = sequence(library)(0, "combat", {}, [], { moment: "combat_start", source: "tracker" });
+    const input = { state: start.state, now: 100, scene: loss, moment: "combat_end" as const, source: "table" as const, player: playing };
+    const change = autoMusic({ ...input, tracks: library });
+    expect(change).toMatchObject({ action: "switch", trackId: "lament" });
+    expect(autoMusic({ ...input, tracks: library.slice(0, 2) }).action).toBe("stop");
+    expect(autoMusic({ ...input, tracks: library, player: { ...playing, paused: true } }).action).toBe("keep");
+    expect(autoMusic({ ...input, tracks: library, state: change.state, player: { ...playing, trackId: "lament" } }).action).toBe("keep");
+  });
+
+  it("явный переход из речи обходит задержку, повтор не отменяет выбор мастера", () => {
+    const step = sequence();
+    const signal = { source: "table" as const, moment: "scene_change" as const };
+    step(0, "travel", {}, [], signal);
+    expect(step(100, "tavern", {}, [], signal)).toMatchObject({ action: "switch", trackId: "зал" });
+    expect(step(200, "tavern", { trackId: "лес" }, [], signal).action).toBe("keep");
+  });
   it("подтверждает сцену подряд и ждёт ровно 90 секунд даже после подтверждения", () => {
     const step = sequence();
     expect(step(0, "tavern").action).toBe("keep");
