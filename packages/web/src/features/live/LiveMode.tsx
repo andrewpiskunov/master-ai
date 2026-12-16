@@ -1,7 +1,9 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { Mic, Pause, TriangleAlert, X } from "lucide-react";
-import { speechServer, type Document } from "@master-ai/shared";
+import { parseCombat, speechServer, type ActiveSystem, type CombatState, type Document } from "@master-ai/shared";
+import { LocalHint } from "../play/LocalHint.js";
+import { SceneCombat } from "../play/SceneCombat.js";
 import { devicesKey, isPlayer, rememberedDevices, roles, sources, type Devices } from "./capture/devices.js";
 import { useVoice, type UpdateEvents, type Voice } from "./useVoice.js";
 import { Level, VoiceSetup } from "./VoiceSetup.js";
@@ -13,6 +15,8 @@ type Props = {
   finishRef?: Ref<Pick<Voice, "finish"> | null>; ending?: boolean;
   systemId?: string | null; header?: HTMLElement | null; panel?: HTMLElement | null;
   onEvents?: UpdateEvents; addNote?: AddNote;
+  system?: ActiveSystem; combat?: CombatState;
+  onCombat?: (combat: CombatState) => void; openCard?: (id: string) => void;
 };
 
 const tabs = { hints: "Подсказки", lines: "Расшифровка", setup: "Настройки" };
@@ -28,14 +32,17 @@ function LastAnswer({ at, delay }: { at?: number; delay?: number }) {
     {delay != null && ` · ответ через ${delay} с после фразы`}</> : <>Анализ ждёт речь</>;
 }
 
-export function LiveMode({ sessionId, documents, playerView, header, panel, systemId, onEvents, addNote, finishRef, ending }: Props) {
-  const voice = useVoice(sessionId, onEvents);
+export function LiveMode({ sessionId, documents, playerView, header, panel, systemId, onEvents, addNote, finishRef, ending,
+  system, combat, onCombat, openCard }: Props) {
+  const voice = useVoice(sessionId, onEvents, system);
   const { phase, stop, settings } = voice;
   const [devices, setDevices] = useState<Devices>(rememberedDevices);
   const [open, setOpen] = useState(false);
+  const [roster, setRoster] = useState<string[]>();
   const [tab, setTab] = useState<keyof typeof tabs>("setup");
   const button = useRef<HTMLButtonElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const key = `master-ai:voice-consent:${sessionId}`;
   const [consent, setConsent] = useState(() => {
     try { return sessionStorage.getItem(key) === "yes"; }
@@ -65,6 +72,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
 
   function close() {
     if (preview) stop();
+    setRoster(undefined);
     setOpen(false);
     button.current?.focus();
   }
@@ -94,6 +102,9 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   }, [playerView, ending, phase, voice.force]);
 
   if (ending) return null;
+  const latest = voice.hints.find((h) => h.id === voice.lastAnswer?.hintId);
+  const many = sources.filter((source) => devices[source]).length > 2;
+  const showRoster = roster && voice.combatStart && onCombat && combat;
 
   const indicator = (active || preview || (playerView && voice.error && !paused)) && <div className="live-indicator">
     {fault || voice.error ? <TriangleAlert size={18} role="img" aria-label="Сбой записи" /> : <Mic size={16} />}
@@ -112,20 +123,28 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
     <div className="live-row live-tabs" ref={tabsRef}>
       {(Object.keys(tabs) as (keyof typeof tabs)[]).map((id) =>
         <button key={id} type="button" className="btn-ghost" aria-pressed={tab === id}
-          onClick={() => { if (preview && id !== "setup") stop(); setTab(id); }}>{tabs[id]}</button>)}
+          onClick={() => { if (preview && id !== "setup") stop(); setRoster(undefined); setTab(id); }}>{tabs[id]}</button>)}
       <button type="button" className="btn-ghost" onClick={close} aria-label="Закрыть панель голоса"><X size={15} /></button>
     </div>
-    <div className="live-scroll live-stack" key={tab}>
+    <div className="live-scroll live-stack" key={tab} ref={scroll}>
       {voice.loadError && <div role="alert">Не удалось загрузить голосовой режим. <button type="button" onClick={voice.retry}>Повторить</button></div>}
       {voice.error && <div role="alert">{voice.error}</div>}
       {voice.analysis.error && <div role="alert">{voice.analysis.error}</div>}
       {tab === "setup" && <VoiceSetup voice={voice} devices={devices} documents={documents} choose={choose} consent={consent} agree={agree}
         enable={() => { void voice.start(devices); setTab("hints"); }} />}
-      {tab === "hints" && settings && <label>
+      {tab === "hints" && showRoster && <SceneCombat ids={roster} documents={documents} combat={combat} system={system}
+        cancel={() => setRoster(undefined)} add={(next) => {
+          onCombat(next);
+          voice.combatReady();
+          setRoster(undefined);
+          if (!window.matchMedia?.("(min-width: 1280px)").matches) close();
+        }} />}
+      {tab === "hints" && !showRoster && settings && <label>
         <input type="checkbox" checked={settings.hints} disabled={voice.saving}
           onChange={() => void voice.save({ ...settings, hints: !settings.hints })} /> Показывать подсказки
       </label>}
-      {tab === "hints" && settings?.hints && <Hints hints={voice.hints} systemId={systemId} addNote={addNote} hide={voice.hide} />}
+      {tab === "hints" && settings?.hints && <Hints hints={voice.hints} systemId={systemId} system={system}
+        documents={documents} addNote={addNote} hide={voice.hide} />}
       {tab === "lines" && <Transcript sessionId={sessionId} lines={voice.lines} setLines={voice.setLines} documents={documents} clear={voice.clear} />}
     </div>
   </section>;
@@ -143,11 +162,26 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
       }}>
         <Mic size={15} /> Голос{(active || paused) && voice.hints.length > 0 && <span className="live-count">{voice.hints.length}</span>}
       </button>
+      {(active || paused) && settings && <div className="live-row live-actions">
+        <button type="button" className="btn-ghost" disabled={phase !== "live" || voice.analysis.busy || voice.waiting}
+          onClick={() => void voice.force()} title="Подскажи сейчас (Alt+H)" aria-keyshortcuts="Alt+H">
+          {voice.waiting ? "Жду конец фразы" : "Подскажи сейчас"}
+        </button>
+        {voice.waiting && <button type="button" disabled={voice.analysis.busy} onClick={() => void voice.force(true)}>По предыдущей</button>}
+        {voice.combatStart && onCombat && combat && <button type="button" onClick={() => {
+          if (scroll.current) scroll.current.scrollTop = 0;
+          setRoster(voice.combatStart); setTab("hints"); setOpen(true);
+        }}>К бою</button>}
+        {settings.hints && (!open || tab !== "hints") && latest && <button type="button" className="btn-ghost live-latest"
+          onClick={() => { setOpen(true); setTab("hints"); setRoster(undefined); }}>
+          <span>{[latest.title, latest.check, latest.rule?.title, latest.rule?.page != null && "с. " + latest.rule.page].filter(Boolean).join(" · ")}</span>
+        </button>}
+      </div>}
       {paused && <button type="button" disabled={!voice.ready} onClick={() => void voice.start(devices)}>Продолжить</button>}
       {paused && !voice.ready && (!open || tab !== "setup") &&
         <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>{server?.managed ? "Настроить распознавание" : "Сохранить и проверить"}</button>}
       {(active || paused) && recipient && <span className="muted">Звук → {recipient}</span>}
-      {(active || preview || paused) && sources.map((source) => {
+      {(active || preview || paused) && <div className={many ? "live-inputs many" : "live-inputs"}>{sources.map((source) => {
         const status = voice.inputs[source];
         if (!devices[source]) return null;
         const character = isPlayer(source) && documents.find((d) => d.id === devices.characters?.[source]);
@@ -155,17 +189,15 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
           <span className="live-meter">{character ? character.title : roles[source]} <Level source={source} levels={voice.levels} /></span>
           {status?.state === "waiting" && <button type="button" onClick={() => void voice.reconnect(source)}>Подключить звонок</button>}
           {status?.state === "connecting" && (status.message || "Подключаем…")}
-          {status?.state === "ready" && <span className="muted">{voice.recognition[source] === "retry" ? "Повторяем…" :
+          {status?.state === "ready" && (!many || voice.recognition[source] === "retry") && <span className="muted">{voice.recognition[source] === "retry" ? "Повторяем…" :
             voice.recognition[source] === "sending" ? "Отправляем…" : "Подключён"}</span>}
           {status?.state === "lost" && <>
             <span className="live-fault" role="alert">{status.message}</span>
             <button type="button" onClick={() => void voice.reconnect(source)}>Подключить снова · {roles[source]}</button>
           </>}
         </span>;
-      })}
+      })}</div>}
       {(active || paused) && settings && <>
-        <button type="button" className="btn-ghost" disabled={phase !== "live" || voice.analysis.busy} onClick={() => void voice.force()}
-          title="Подскажи сейчас (Alt+H)" aria-keyshortcuts="Alt+H">Подскажи сейчас</button>
         <label><input type="checkbox" checked={settings.music} disabled={voice.saving}
           onChange={() => void voice.save({ ...settings, music: !settings.music })} /> Музыка сама</label>
         <button type="button" className="btn-ghost" onClick={() => { stop(); setOpen(false); }}>Выключить голос</button>
@@ -179,6 +211,12 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
         {voice.lastLost && ` · последний — ${roles[voice.lastLost.source]}, ${new Date(voice.lastLost.at).toLocaleTimeString("ru-RU")}`}
       </span>}
       {!open && active && voice.error && <span role="alert">{voice.error}</span>}
+      {active && settings?.hints && voice.recent && <LocalHint key={voice.recent.line.id}
+        {...voice.recent} documents={documents} combat={combat ?? parseCombat(null, system)}
+        system={system} openCard={(id) => {
+          openCard?.(id);
+          if (!window.matchMedia?.("(min-width: 1280px)").matches) close();
+        }} />}
     </div>}
     {panel ? createPortal(content, panel) : content}
   </>;

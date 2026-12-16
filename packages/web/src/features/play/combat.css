@@ -16,6 +16,7 @@ button.combat-name[aria-expanded=true] svg { transform: rotate(90deg); }
 .combat-status { margin-left: auto; max-width: 45%; }
 .combat-identity .combat-acted { margin: 0 0 0 auto; font-size: .8rem; }
 .combat-acted input { width: auto; }
+.combat-identity .combat-sheet { padding: 2px 6px; font-size: .77rem; flex: none; }
 .combat-side { display: block; margin: 4px 0; overflow-wrap: anywhere; }
 .combat-add-side { width: 40%; }
 .combat .track-line input.track-input { width: 2.8rem; padding: 2px; }

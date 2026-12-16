@@ -56,15 +56,32 @@ it("показывает последние сто событий из 1800 и �
   expect(container).toHaveTextContent("Событие 1800");
 });
 
-function Notes() {
+function Notes({ choice = false }: { choice?: boolean }) {
   const chat = useGameChat("s");
   const hint = LiveHintSchema.parse({ id: "h", createdAt: at, moment: "check", title: "Ворота",
-    check: "Проверка ловкости", outcomes: [{ name: "Успех", text: "Секрет" }] });
+    check: "Проверка ловкости", outcomes: [{ name: "Успех", text: "Секрет" },
+      ...(choice ? [{ name: "Провал", text: "Дозор догнал" }] : [])] });
   return <>
     <Hints hints={[hint]} addNote={chat.addNote} hide={vi.fn()} />
     <GameLogPanel messages={chat.messages} onJump={vi.fn()} onToggleImportant={vi.fn()} />
   </>;
 }
+
+it("после выбора исхода Enter добавляет в общий журнал только исправленный факт", async () => {
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([]);
+  vi.mocked(api.assistantStatus).mockResolvedValue({ running: false, error: null, partial: "" });
+  vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: "m", role, content, createdAt: at }));
+  const { container } = render(<ToastProvider><Notes choice /></ToastProvider>);
+  expect(screen.queryByText("В журнал")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /Провал/ }));
+  fireEvent.change(screen.getByLabelText("Факт для журнала"), { target: { value: "Дозор задержал Ладу" } });
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(container.querySelectorAll(".game-log-item")).toHaveLength(1));
+  expect(container.querySelector(".game-log")).toHaveTextContent("Дозор задержал Ладу");
+  expect(container.querySelector(".game-log")).not.toHaveTextContent(/Секрет|Дозор догнал|Ворота/);
+  expect(api.addDocumentMessage).toHaveBeenCalledOnce();
+  expect(api.addDocumentMessage).toHaveBeenCalledWith("s", "user", "Дозор задержал Ладу", true);
+});
 
 it("в журнал отправляет только заголовок одной операцией, в чат — полную подсказку", async () => {
   vi.mocked(api.getDocumentConversation).mockResolvedValue([]);

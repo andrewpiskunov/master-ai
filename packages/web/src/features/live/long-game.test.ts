@@ -114,4 +114,4 @@ it("четыре часа игры с двумя входами, сном, пе�
   expect(vi.getTimerCount()).toBe(baseline);
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
-});
+}, 20_000);

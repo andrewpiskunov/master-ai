@@ -9,6 +9,7 @@ import { docText } from "../documents/docText.js";
 import { relTime } from "../../lib/format.js";
 import { CampaignOnboarding, foundationDoneCount } from "./CampaignOnboarding.js";
 import { ConsistencyCheck } from "./ConsistencyCheck.js";
+import { GameReadiness } from "../play/GameReadiness.js";
 
 // Порядок разделов на «Обзоре». «session» выведен отдельной вкладкой сверху.
 const SECTION_ORDER = ["pc", "npc", "location", "faction", "arc", "scene", "encounter", "secret", "item", "lore", "reference", "note"];
@@ -149,6 +150,7 @@ export function CampaignHome() {
         </div>
       </header>
 
+      {campaign && <GameReadiness key={campaign.id} campaign={campaign} documents={documents} createHero={() => createDocument("pc")} />}
       {foundationDoneCount(campaign, documents) < 3 && sessions.length === 0 ? (
         <CampaignOnboarding campaignId={campaignId} campaign={campaign} documents={documents} createDocument={createDocument} />
       ) : (

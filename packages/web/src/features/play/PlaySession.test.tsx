@@ -84,6 +84,12 @@ it("показывает лист только мастеру, нумерует 
   await userEvent.selectOptions(add, "npc");
   await userEvent.selectOptions(add, "npc");
   expect(screen.getByRole("button", { name: "Проводник 1" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Ход" }));
+  await userEvent.click(screen.getByRole("button", { name: "Лист · Проводник 2" }));
+  expect(screen.getByText("6 из 9")).toBeVisible();
+  await userEvent.click(screen.getByText("Вернуться в бой"));
+  expect(screen.getByText("Раунд 1")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Проводник 2" }).closest(".combat-row")).toHaveAttribute("aria-current", "step");
   await userEvent.click(screen.getAllByRole("button", { name: "Хиты −1" })[1]);
   expect(vi.mocked(api.updateDocument).mock.calls.every(([id, patch]) => id === "d1" && Object.keys(patch.fields!).join() === "combat" && patch.expectedUpdatedAt === "x")).toBe(true);
   await userEvent.selectOptions(screen.getByLabelText("Чьи шкалы записать"), "Проводник 2");
