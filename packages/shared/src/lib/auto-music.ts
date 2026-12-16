@@ -14,10 +14,13 @@ export type AutoMusicState = {
   themes: Record<string, number>;
 };
 
+export type AutoMusicSource = "tracker" | "voice" | "suggest" | "manual";
+
 type Input = {
   state?: AutoMusicState;
   now: number;
   scene: LiveScene;
+  source?: AutoMusicSource;
   moment?: LiveMoment | null;
   locations?: string[];
   player: { trackId: string | null; playing: boolean; paused: boolean };
@@ -26,7 +29,7 @@ type Input = {
   history?: string[];
 };
 
-export type AutoMusicDecision = { state: AutoMusicState; reason: string } & (
+export type AutoMusicDecision = { state: AutoMusicState; reason: string; retryAt?: number } & (
   | { action: "keep" | "stop" }
   | { action: "switch"; trackId: string; documentId?: string }
 );
@@ -67,12 +70,20 @@ export function automaticTracks(tracks: AudioTrack[], links: AudioLink[], state:
     (state?.scene !== "combat" || t.tags.scenes.includes("combat")));
 }
 
-export function autoMusic({ state: previous, now, scene, moment, locations = [], player, tracks, links = [], history }: Input): AutoMusicDecision {
+export function autoMusic({ state: previous, now, scene, source, moment, locations = [], player, tracks, links = [], history }: Input): AutoMusicDecision {
   const state = previous ? { ...previous } : initial();
   const keep = (reason: string): AutoMusicDecision => ({ action: "keep", state, reason });
   const from = state.scene;
   const next = moment === "combat_start" ? "combat" : scene.scene;
-  const turned = moment === "scene_change" || (next !== from && (moment === "combat_start" || moment === "combat_end"));
+  if (from === "combat" && moment === "combat_end" && !next) {
+    return { action: player.paused ? "keep" : "stop", state: { ...initial(), themes: state.themes },
+      reason: "Бой завершён. Жду следующую сцену." };
+  }
+  const leftCombat = from === "combat" && next !== null && next !== "combat";
+  // В речи одиночная смена места может описывать сам бой. У чата второго ответа может не быть.
+  const sceneChange = moment === "scene_change" && !(leftCombat && source === "voice");
+  const turned = sceneChange || (leftCombat && source === "suggest") ||
+    (next !== from && (moment === "combat_start" || moment === "combat_end"));
   const confirmed = next !== null && (turned || (next !== from && next === state.pending));
   if (confirmed) state.scene = next;
   state.pending = next === state.scene ? null : next;
@@ -119,16 +130,20 @@ export function autoMusic({ state: previous, now, scene, moment, locations = [],
     if (current && inCombat && !current.tags.scenes.includes("combat")) {
       return { action: "stop", state, reason: "Нет музыки с меткой «Бой»" };
     }
+    if (current && leftCombat && confirmed && current.tags.scenes.includes("combat") && !fits(current)) {
+      return { action: "stop", state, reason: "Бой завершён. Нет музыки для новой сцены." };
+    }
     return keep("Нет подходящей музыки");
   }
   if (current && (best.track.id === current.id || entrance.some((t) => t.id === current.id))) {
     state.waiting = false;
     return keep("Трек подходит к сцене");
   }
-  if (!fight && !entrance.length && state.lastSwitchAt !== null && now - state.lastSwitchAt < SWITCH_PAUSE) {
-    return keep("С прошлой смены прошло меньше 90 секунд");
+  const immediate = source === "manual" || fight || (source === "tracker" && moment === "combat_end") || entrance.length > 0;
+  if (!immediate && state.lastSwitchAt !== null && now - state.lastSwitchAt < SWITCH_PAUSE) {
+    return { ...keep("С прошлой смены прошло меньше 90 секунд"), retryAt: state.lastSwitchAt + SWITCH_PAUSE };
   }
   const trackId = best.track.id;
-  return { action: "switch", trackId, reason: best.reason, state: musicStarted(state, now, trackId, links, "auto"),
+  return { action: "switch", trackId, reason: best.reason, state: musicStarted(state, now, trackId, links, source === "manual" ? "manual" : "auto"),
     documentId: themeOf(trackId, scene.documents) };
 }

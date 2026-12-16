@@ -1,10 +1,11 @@
 import { useState } from "react";
 import {
-  AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, AudioBatchSchema, AudioTagsSchema, type AudioTrack,
+  AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, AudioBatchSchema, AudioTagsSchema, type AudioTrack, type Campaign,
 } from "@master-ai/shared";
 import { Modal } from "../../ui/Modal.js";
 import { audioApi } from "../../api/audio.js";
 import { audioError, kindNames } from "./track-info.js";
+import { TrackLinks } from "./TrackLinks.js";
 
 const groups = [
   ["scenes", "Сцены", AUDIO_SCENES],
@@ -13,7 +14,8 @@ const groups = [
 ] as const;
 type Change = "add" | "remove";
 
-export function TrackEditor({ tracks, onSave, onClose }: {
+export function TrackEditor({ tracks, campaigns, onSave, onClose }: {
+  campaigns: Campaign[];
   tracks: AudioTrack[]; onSave: (updated: AudioTrack[]) => void; onClose: () => void;
 }) {
   const track = tracks.length === 1 ? tracks[0] : undefined;
@@ -102,6 +104,7 @@ export function TrackEditor({ tracks, onSave, onClose }: {
         </select></label>
       </div>
       <small className="muted">Изменённые метки будут подтверждены.</small>
+      {track && <TrackLinks track={track} campaigns={campaigns} />}
       {error && <span role="alert">{error}</span>}
       <div className="modal-actions">
         <button disabled={saving || (!!track && !title.trim())}>Сохранить</button>

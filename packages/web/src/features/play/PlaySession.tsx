@@ -26,6 +26,8 @@ import { usePlayerScreen } from "./usePlayerScreen.js";
 import { useGameEntityEdits } from "./GameEntityEdits.js";
 import { RulesPanel } from "../systems/RulesPanel.js";
 import { AudioPlayer } from "../audio/AudioPlayer.js";
+import { CardMusic } from "../audio/CardMusic.js";
+import type { MusicControl } from "../audio/music-scene.js";
 import { LiveMode } from "../live/LiveMode.js";
 import type { FinishProgress, FinishResult, Voice } from "../live/useVoice.js";
 
@@ -125,6 +127,8 @@ export function PlaySession() {
   const [combatAiBusy, setCombatAiBusy] = useState(false);
   // Режим показа игрокам — прячет секции, помеченные «только мастер».
   const [playerView, setPlayerView] = useState(false);
+  const [music, setMusic] = useState<MusicControl | null>(null);
+  const [musicEvent, setMusicEvent] = useState<string>();
   const [voiceHeader, setVoiceHeader] = useState<HTMLDivElement | null>(null);
   const [voicePanel, setVoicePanel] = useState<HTMLDivElement | null>(null);
   const [voiceEnd, setVoiceEnd] = useState<Pick<Voice, "finish"> | null>(null);
@@ -149,6 +153,7 @@ export function PlaySession() {
     setCombatAiBusy(false);
     rosterRequest.current?.abort();
     setLiveEvents([]);
+    setMusicEvent(undefined);
     setView({ stack: [], idx: -1 });
     setProposed({});
     setTab("scenario");
@@ -263,7 +268,7 @@ export function PlaySession() {
   const chat = useGameChat(documentId!, (content) => {
     openMentionedDocs(content);
     parseAssistant(content).newDocs.forEach((nd) => showProposedDoc(nd));
-  }, () => { void refreshImages(); });
+  }, () => { void refreshImages(); }, setMusicEvent);
 
   // Переход из лога к сообщению в ленте чата.
   function jumpToMessage(messageId: string) {
@@ -519,8 +524,10 @@ export function PlaySession() {
       </div>}
 
       {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
-      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView} />
+      <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView}
+        music={music} combat={combat.combatants.length > 0} eventId={musicEvent} shownCard={playerScreen.cardId} />
       <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
+        musicRef={setMusic}
         finishRef={setVoiceEnd} ending={nextBusy}
         system={system} combat={combat} openCard={openSheet}
         onCombat={campaign && !systemLoading && !systemError ? (next) => {
@@ -642,6 +649,7 @@ export function PlaySession() {
                     {!playerView && combat.combatants.some((c) => c.documentId === viewerDoc.id) &&
                       <button type="button" className="btn-ghost" onClick={() => setTab("combat")}>Вернуться в бой</button>}
                     {!playerView && <SheetSummary doc={viewerDoc} system={system} />}
+                    {!playerView && <CardMusic card={viewerDoc} />}
                     <div className="md" dangerouslySetInnerHTML={{ __html: viewerHtml }} />
                   </>
                 ) : viewerProposed ? (

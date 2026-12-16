@@ -235,7 +235,7 @@ it("анализирует распознанное после паузы, ош�
   act(() => audio.talk(0, 80));
   expect(liveApi.recognize).toHaveBeenCalledTimes(2);
   const key = { code: "KeyH", altKey: true };
-  fireEvent.keyDown(screen.getByLabelText("Музыка сама"), key);
+  fireEvent.keyDown(screen.getByLabelText("Показывать подсказки"), key);
   expect(liveApi.analyze).toHaveBeenCalledTimes(1);
   await act(async () => { fireEvent.keyDown(window, key); });
   expect(liveApi.analyze).toHaveBeenLastCalledWith("s", true, expect.any(AbortSignal));

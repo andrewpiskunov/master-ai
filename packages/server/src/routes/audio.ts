@@ -4,10 +4,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   AudioBatchSchema, AudioIdSchema, AudioIdsSchema, AudioKindSchema, AudioLinkSchema, AudioLoudnessSchema, AudioPatchSchema,
-  pickAudio,
+  AudioSceneSchema, pickAudio,
 } from "@master-ai/shared";
 import { AudioError, MAX_AUDIO_BYTES } from "../services/audio-files.js";
-import { suggestScene, suggestTags } from "../services/audio-ai.js";
+import { searchTracks, suggestScene, suggestTags } from "../services/audio-ai.js";
 import { youtubeId } from "../services/audio-youtube.js";
 import type { RouteDependencies } from "./dependencies.js";
 
@@ -23,7 +23,14 @@ const uploadQuery = z.object({
 }).strict();
 const youtubeRequest = z.object({ url: z.string().trim().max(4096).transform(youtubeId) }).strict();
 const tagRequest = z.object({ ids: AudioIdsSchema, campaignId: AudioIdSchema.optional() }).strict();
-const sceneRequest = z.object({ sessionId: AudioIdSchema, history: z.array(AudioIdSchema).max(5).default([]) }).strict();
+const sceneRequest = z.object({
+  sessionId: AudioIdSchema, history: z.array(AudioIdSchema).max(5).default([]), previousScene: AudioSceneSchema.nullish(),
+  combat: z.boolean().optional(),
+}).strict();
+const searchRequest = z.object({
+  text: z.string().trim().min(1).max(500), campaignId: AudioIdSchema.optional(),
+  ids: z.array(AudioIdSchema).min(1).max(40).optional(),
+}).strict();
 const linkRequest = z.object({
   trackId: AudioIdSchema,
   relation: AudioLinkSchema.shape.relation,
@@ -128,6 +135,7 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
       return { deleted: true };
     });
 
+    api.get(tracks + "/:id/links", (req) => audioSvc.trackLinks(params.parse(req.params).id));
     api.get(links, (req) => audioSvc.links(campaign(req.params)));
     api.post(links, (req, reply) => {
       const campaignId = campaign(req.params);
@@ -143,6 +151,11 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
       return { deleted: true };
     });
 
+    api.post("/api/audio/search", (req) => {
+      const { text, campaignId, ids } = searchRequest.parse(req.body);
+      if (campaignId) campaign({ id: campaignId });
+      return searchTracks(deps, text, campaignId, ids);
+    });
     api.post(tracks + "/suggest-tags", (req) => {
       const { ids, campaignId } = tagRequest.parse(req.body);
       if (campaignId) campaign({ id: campaignId });
@@ -150,14 +163,14 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
     });
     api.post("/api/campaigns/:id/audio/suggest", async (req) => {
       const campaignId = campaign(req.params);
-      const { sessionId, history } = sceneRequest.parse(req.body);
+      const { sessionId, history, previousScene, combat } = sceneRequest.parse(req.body);
       const session = documentsSvc.get(sessionId);
       if (session?.campaignId !== campaignId || session.type !== "session") {
         throw new AudioError(404, "Выберите игровую сессию этой кампании.");
       }
       const conversation = conversationsSvc.getOrCreateForDocument(campaignId, sessionId);
       const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id), liveSvc.events(sessionId),
-        audioSvc.themeCards(campaignId));
+        audioSvc.themeCards(campaignId), previousScene, combat);
       return { scene, tracks: pickAudio(scene, audioSvc.list(), audioSvc.links(campaignId), history).slice(0, 5) };
     });
   });

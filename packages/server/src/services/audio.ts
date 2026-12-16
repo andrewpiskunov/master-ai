@@ -153,6 +153,14 @@ export class AudioService {
     return this.db.select().from(audioLinks).where(eq(audioLinks.campaignId, campaignId)).all() as AudioLink[];
   }
 
+  trackLinks(trackId: string) {
+    this.get(trackId);
+    return this.db.select({ link: audioLinks, title: documents.title, type: documents.type })
+      .from(audioLinks).leftJoin(documents, eq(audioLinks.documentId, documents.id))
+      .where(eq(audioLinks.trackId, trackId)).all()
+      .map(({ link, title, type }) => ({ ...link, title, type }));
+  }
+
   themeCards(campaignId: string) {
     const tracks = new Set(this.list().filter((t) => t.kind === "music").map((t) => t.id));
     const links = this.links(campaignId);

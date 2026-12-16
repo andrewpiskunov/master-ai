@@ -4,7 +4,8 @@ import { AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES, type AudioTrack, type Campaign
 import { audioApi } from "../../api/audio.js";
 import { api } from "../../api/client.js";
 import { Modal } from "../../ui/Modal.js";
-import { audioError, clockTime, kindNames, matchesSearch, tagsText } from "./track-info.js";
+import { audioError, clockTime, kindNames, tagsText } from "./track-info.js";
+import { AudioSearch, SearchHeading, useAudioSearch } from "./AudioSearch.js";
 import { TrackEditor } from "./TrackEditor.js";
 import { UploadTracks } from "./UploadTracks.js";
 import { YouTubeLinks } from "./YouTubeLinks.js";
@@ -18,7 +19,6 @@ export function MusicPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [campaignId, setCampaignId] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const [query, setQuery] = useState("");
   const [kind, setKind] = useState("");
   const [hidden, setHidden] = useState(0);
   const [scene, setScene] = useState("");
@@ -52,12 +52,14 @@ export function MusicPage() {
     setPreviewId(undefined);
     setError(message);
   }, []);
-  const filtered = useMemo(() => tracks.filter((t) =>
-    matchesSearch(t, query) && (!kind || t.kind === kind) && (!pending || !t.tagsConfirmed) &&
+  const visible = useMemo(() => tracks.filter((t) =>
+    (!kind || t.kind === kind) && (!pending || !t.tagsConfirmed) &&
     (!scene || t.tags.scenes.some((s) => s === scene)) &&
     (!mood || t.tags.moods.some((m) => m === mood)) &&
     (!genre || t.tags.genres.some((g) => g === genre))
-  ), [tracks, query, pending, scene, mood, genre, kind]);
+  ), [tracks, pending, scene, mood, genre, kind]);
+  const search = useAudioSearch(visible);
+  const filtered = search.items;
   const pages = Math.ceil(filtered.length / pageSize);
   const currentPage = Math.max(0, Math.min(page, pages - 1));
   const checked = new Set(selected);
@@ -125,7 +127,7 @@ export function MusicPage() {
       })}>Вернуть треки комплекта ({hidden})</button>}
     </>}
     <div className="audio-tools audio-filters" onChange={() => setPage(0)}>
-      <input type="search" aria-label="Поиск трека" placeholder="Трек, исполнитель или альбом" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <AudioSearch search={search} />
       <select aria-label="Вид трека" value={kind} onChange={(e) => setKind(e.target.value)}>
         <option value="">Все виды</option>
         {Object.entries(kindNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -164,11 +166,13 @@ export function MusicPage() {
       {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((track) => {
         const { id, title, artist, album, durationMs, tagsConfirmed } = track;
         return <li key={id} className="audio-row">
+          <SearchHeading search={search} id={id} />
           <input type="checkbox" aria-label={`Выбрать ${title}`} checked={checked.has(id)}
             onChange={() => setSelected(checked.has(id) ? selected.filter((item) => item !== id) : [...selected, id])} />
           <button className="btn-ghost" aria-label={`Слушать ${title}`} onClick={() => { setError(""); setPreviewId(id); }}><Play size={15} /></button>
           <div className="audio-name">
             <strong>{title}</strong>{artist && " — " + artist}{album && <span className="muted"> · {album}</span>}
+            <small>{search.reasons.get(id)}</small>
             <small className="muted">{kindNames[track.kind]}{track.source === "youtube" && " · YouTube"} · {!tagsConfirmed && <span className="audio-unchecked">Не проверено · </span>}{tagsText(track)}</small>
             {track.attribution && <small className="muted">Комплект · {track.attribution.replace([title, artist].filter(Boolean).join(" · ") + " · ", "")} · {track.sourceUrl &&
               <a href={track.sourceUrl} target="_blank" rel="noopener noreferrer">Источник</a>}</small>}
@@ -189,7 +193,7 @@ export function MusicPage() {
       {currentPage + 1} из {pages}
       <button className="btn-ghost" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Дальше</button>
     </div>}
-    {editing && <TrackEditor tracks={editing} onClose={() => setEditing(undefined)} onSave={(updated) => {
+    {editing && <TrackEditor tracks={editing} campaigns={campaigns} onClose={() => setEditing(undefined)} onSave={(updated) => {
       update(updated);
       setEditing(undefined);
       setStatus("");

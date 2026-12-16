@@ -27,7 +27,8 @@ const voiceLog = "Запись журнала · голос\n\n";
 
 // Состояние игрового чата: живёт в PlaySession, чтобы лог-панель в правой
 // колонке строилась из тех же сообщений (один источник правды).
-export function useGameChat(docId: string, onAssistantMessage?: (content: string) => void, onImagesChange?: () => void) {
+export function useGameChat(docId: string, onAssistantMessage?: (content: string) => void, onImagesChange?: () => void,
+  onNewEvent?: (id: string) => void) {
   const { showToast } = useToast();
   const [messages, setMessages] = useState<GameMsg[]>([]);
   const [busy, setBusy] = useState(false);
@@ -68,6 +69,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
           if (notify && last?.role === "assistant") {
             if (last.meta?.imageAttachments?.some((result) => result.image)) onImagesChange?.();
             onAssistantMessage?.(last.content);
+            if (!st.error) onNewEvent?.(last.id);
           }
         } else {
           // Сервер недоступен: убираем пустую заглушку ответа, чтобы не висел вечный «печатает».
@@ -141,6 +143,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
       if (!scope.alive) return false;
       const note = logTitle ? { ...saved, meta: { log: { title: logTitle, important: false } } } : saved;
       setMessages((prev) => [...prev, note]);
+      if (logTitle) onNewEvent?.(saved.id);
       return true;
     } catch {
       return false;

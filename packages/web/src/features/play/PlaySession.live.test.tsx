@@ -1,7 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { AudioTagsSchema, type AudioScene, type AudioTrack } from "@master-ai/shared";
+import { audioApi } from "../../api/audio.js";
 import { api } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
 import { streamComplete } from "../../api/stream.js";
@@ -13,7 +15,9 @@ vi.mock("../../api/live.js");
 vi.mock("../../api/speech.js", () => ({ speechApi: { get: async () => ({ settings: null, hasApiKey: false, local: false, fingerprint: null }) } }));
 vi.mock("../../api/stream.js");
 
-it("использует общий журнал для сбора участников без передачи расшифровки", async () => {
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+function openSession() {
   const at = new Date(0).toISOString();
   vi.mocked(api.getDocument).mockResolvedValue({
     id: "s", type: "session", campaignId: "c", title: "Таверна", fields: {}, contentJson: null, status: null, createdAt: at, updatedAt: at,
@@ -37,6 +41,10 @@ it("использует общий журнал для сбора участн�
   render(<ToastProvider><MemoryRouter initialEntries={["/c/s"]}>
     <Routes><Route path="/:campaignId/:documentId" element={<PlaySession />} /></Routes>
   </MemoryRouter></ToastProvider>);
+}
+
+it("использует общий журнал для сбора участников без передачи расшифровки", async () => {
+  openSession();
   await screen.findByText("Вошла стража");
   await userEvent.click(screen.getByRole("button", { name: "Бой" }));
   await userEvent.click(screen.getByRole("button", { name: "Из чата" }));
@@ -44,4 +52,43 @@ it("использует общий журнал для сбора участн�
   const prompt = vi.mocked(streamComplete).mock.calls[0][0].messages[0].content;
   expect(prompt).toContain("- [важно] Лада позвала на помощь\n- Вошла стража");
   expect(prompt).not.toContain("СЕКРЕТ");
+});
+
+it("без голоса включает подбор, реагирует на трекер боя и новый ответ в чате", async () => {
+  function song(scene: AudioScene): AudioTrack {
+    return { id: scene, title: scene, artist: null, album: null, kind: "music", source: "file",
+      tags: AudioTagsSchema.parse({ scenes: [scene] }), tagsConfirmed: true, createdAt: "", updatedAt: "",
+      size: null, attribution: null, sourceUrl: null, externalId: null, durationMs: null, loudness: null, mimeType: "audio/wav" };
+  }
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.spyOn(audioApi, "list").mockResolvedValue([song("combat"), song("tavern"), song("travel")]);
+  vi.spyOn(audioApi, "links").mockResolvedValue([]);
+  const suggest = vi.spyOn(audioApi, "suggest").mockResolvedValue({
+    scene: { scene: "tavern", moment: null, moods: [], energy: 3, reason: "По плану" }, tracks: [],
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  openSession();
+  vi.mocked(api.updateDocument).mockImplementation(async (id, patch) => ({ ...await api.getDocument(id), ...patch }));
+  await screen.findByText("Вошла стража");
+  expect(suggest).not.toHaveBeenCalled();
+  const control = screen.getByRole("switch", { name: "Подбирать самой" });
+  fireEvent.click(control);
+  await screen.findByText("tavern");
+  expect(liveApi.settings).toHaveBeenCalledWith("s", { music: true, hints: true, journal: true, intervalSec: 20 });
+  fireEvent.click(screen.getByRole("button", { name: "Бой" }));
+  fireEvent.change(screen.getByLabelText("Имя участника"), { target: { value: "Страж" } });
+  fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
+  await screen.findByText("Бой начался → combat");
+  fireEvent.click(screen.getByRole("button", { name: "Завершить" }));
+  await screen.findByText("tavern");
+  expect(suggest).toHaveBeenCalledOnce();
+  vi.setSystemTime(Date.now() + 100_000);
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([{ id: "new", role: "assistant", content: "Выходим", createdAt: "x" }]);
+  suggest.mockResolvedValue({ scene: { scene: "travel", moment: "scene_change", moods: [], energy: 3, reason: "В путь" }, tracks: [] });
+  fireEvent.change(screen.getByLabelText("Сообщение ИИ-мастеру"), { target: { value: "Дальше" } });
+  fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+  await screen.findByText("travel");
+  expect(suggest).toHaveBeenCalledTimes(2);
+  expect(liveApi.analyze).not.toHaveBeenCalled();
 });
