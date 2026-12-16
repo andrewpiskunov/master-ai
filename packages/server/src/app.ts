@@ -36,7 +36,6 @@ import { registerSystemRoutes } from "./routes/systems.js";
 import { registerAudioRoutes } from "./routes/audio.js";
 import { registerLiveRoutes } from "./routes/live.js";
 import { registerSpeechRoutes } from "./routes/speech.js";
-import { registerLocalSpeechRoutes } from "./routes/local-speech.js";
 import type { LocalSpeech } from "./services/local-speech.js";
 import { loadImageGenerator, type ImageGenerator } from "./llm/image-generation.js";
 
@@ -99,7 +98,6 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   app.addHook("onReady", async () => { routes.audioSvc.syncKit(deps.audioKitDir); });
   registerAudioRoutes(app, routes);
   registerSpeechRoutes(app, routes);
-  if (deps.localSpeech) registerLocalSpeechRoutes(app, deps.localSpeech);
   registerLiveRoutes(app, routes);
   registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc });
 

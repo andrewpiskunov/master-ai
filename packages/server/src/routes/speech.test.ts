@@ -28,7 +28,7 @@ function setup() {
   const live = new LiveService(db);
   const base = "/api/documents/" + session.id + "/live/utterances";
   const save = (payload: object = { settings }) => app.inject({ method: "PUT", url: "/api/speech", payload });
-  const test = () => app.inject({ method: "POST", url: "/api/speech/test" });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text: "" })));
   const identity = () => ({
     fragmentId: randomUUID(), epoch: String(live.epoch(session.id)), fingerprint: new SpeechStore(db).view().fingerprint ?? "0".repeat(64),
   });
@@ -41,16 +41,15 @@ function setup() {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text })));
     return UtteranceResultSchema.parse((await post(source, start)).json());
   };
-  return { app, db, save, test, post, say, session, card, live, base, campaigns, documents, campaignId, identity };
+  return { app, db, save, post, say, session, card, live, base, campaigns, documents, campaignId, identity };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("Настройки речи", () => {
   it("сохраняет, заменяет и удаляет ключ, при смене сервера не пересылает старый", async () => {
-    const { app, save, test, post } = setup();
-    expect((await app.inject("/api/speech")).json()).toEqual({ settings: null, hasApiKey: false, local: false, fingerprint: null });
-    expect((await test()).json()).toMatchObject({ ok: false });
+    const { app, save, post } = setup();
+    expect((await app.inject("/api/speech")).json()).toMatchObject({ settings: null, hasApiKey: false, local: false, fingerprint: null, active: null, language: "ru" });
     expect((await post()).statusCode).toBe(400);
     const fetch = vi.fn(async (_url, _init: RequestInit) => Response.json({ text: "" }));
     vi.stubGlobal("fetch", fetch);
@@ -59,19 +58,31 @@ describe("Настройки речи", () => {
     expect(initial.json()).toMatchObject({ local: true, hasApiKey: true });
     expect((await save({ settings: { ...settings, model: "other" } })).json().hasApiKey).toBe(true);
     expect((await app.inject("/api/speech")).body).not.toContain(secret);
-    expect((await test()).json()).toMatchObject({ ok: true, ms: expect.any(Number) });
+    expect(fetch.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer " + secret });
     expect(fetch.mock.calls[0][1].headers).toEqual({ Authorization: "Bearer " + secret });
     const data = fetch.mock.calls[0][1].body as FormData;
     expect(readPcm(Buffer.from(await (data.get("file") as Blob).arrayBuffer()))?.length).toBe(32000);
     await save({ settings, apiKey: "replacement" });
-    await test();
-    expect(fetch.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer replacement" });
+    expect(fetch.mock.calls[2][1].headers).toEqual({ Authorization: "Bearer replacement" });
     expect((await save({ settings, apiKey: null })).json().hasApiKey).toBe(false);
     await save({ settings, apiKey: secret });
     const changed = await save({ settings: { baseUrl: "https://speech.example" } });
     expect(changed.json()).toMatchObject({ local: false, hasApiKey: false });
-    await test();
-    expect(fetch.mock.calls[2][1].headers).toEqual({});
+    expect(fetch.mock.calls[5][1].headers).toEqual({});
+  });
+
+  it("передаёт общий язык в облако, при автоопределении пропускает поле даже в пробе", async () => {
+    const { app, save, post } = setup();
+    const fetch = vi.fn(async (_url, _init: RequestInit) => Response.json({ text: "" }));
+    vi.stubGlobal("fetch", fetch);
+    const language = (language: string) => app.inject({ method: "PATCH", url: "/api/speech", payload: { language } });
+    expect((await language("xx")).statusCode).toBe(400);
+    await language("");
+    await save();
+    await post();
+    await language("uk");
+    await post();
+    expect(fetch.mock.calls.map(([, options]) => (options.body as FormData).get("language"))).toEqual([null, null, "uk"]);
   });
 
   it("различает loopback и чужие имена, отвергает подмену адреса", async () => {
@@ -91,12 +102,13 @@ describe("Настройки речи", () => {
   });
 
   it("не выдаёт ключ и текст из ошибок сервера", async () => {
-    const { save, test, post } = setup();
+    const { app, save, post } = setup();
     await save({ settings, apiKey: secret });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(secret + " Наша тайна", { status: 401 })));
-    const probe = await test();
-    expect(probe.json()).toMatchObject({ ok: false, message: expect.stringContaining("ключ") });
+    const probe = await save({ settings: { ...settings, model: "different" } });
+    expect(probe.json()).toMatchObject({ error: expect.stringContaining("ключ") });
     expect(probe.body).not.toContain(secret);
+    expect((await app.inject("/api/speech")).json().settings.model).toBe(settings.model);
     const result = await post();
     expect(result.statusCode).toBe(422);
     expect(result.body).not.toMatch(/sample-secret|тайна/);
@@ -109,9 +121,9 @@ describe("Фрагмент речи", () => {
     const campaignId = campaigns.create({ name: "Другая" }).id;
     const stranger = documents.create({ campaignId, title: "Тень", type: "pc" });
     const pc = card("pc", "Ли");
+    await save();
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    await save();
     for (const characterId of [stranger.id, card("npc", "Орк").id, "нет"]) {
       const bad = await post("table", 0, wav, undefined, { ...identity(), characterId, level: "0.1" });
       expect(bad.statusCode).toBe(400);
@@ -191,7 +203,7 @@ describe("Фрагмент речи", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     expect((await post("gm", 0, wav, base, ids)).statusCode).toBe(409);
-    const probe = await app.inject({ method: "POST", url: "/api/speech/test", payload: { fingerprint: ids.fingerprint } });
+    const probe = await app.inject({ method: "POST", url: "/api/speech/prepare", payload: { fingerprint: ids.fingerprint } });
     expect(probe.statusCode).toBe(409);
     expect((await post("gm", 0, wav, base, { ...ids, epoch: "" })).statusCode).toBe(400);
     expect((await post("gm", 0, wav, base, { ...ids, fingerprint: "" })).statusCode).toBe(400);
@@ -242,6 +254,13 @@ describe("Фрагмент речи", () => {
     expect((await post()).statusCode).toBe(502);
     expect((await post()).statusCode).toBe(422);
     expect((await post()).statusCode).toBe(422);
+  });
+
+  it("сохраняет кавычки совместимого сервиса без изменений даже на своём компьютере", async () => {
+    const { save, say } = setup();
+    await save();
+    const text = 'В таверну"Три цапли"заходит маг.';
+    expect((await say(text)).utterance?.text).toBe(text);
   });
 
   it("сохраняет короткий ответ после фразы мастера, а одновременное эхо убирает", async () => {
@@ -372,6 +391,7 @@ describe("Фрагмент речи", () => {
     const { save, app, base, live, session, identity } = setup();
     await save();
     const origin = await app.listen({ port: 0, host: "127.0.0.1" });
+    vi.unstubAllGlobals();
     const send = globalThis.fetch;
     const client = new AbortController();
     const upstream = vi.fn((_url, { signal }: RequestInit) => new Promise<Response>((_, reject) => {

@@ -1,170 +1,130 @@
-import { rmSync, writeFileSync } from "node:fs";
-import { connect, createServer } from "node:net";
-import { dirname, join, relative } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import type { SpeechUpdate } from "@master-ai/shared";
+import { fork, type ChildProcess } from "node:child_process";
+import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import type { LocalModel } from "@master-ai/shared";
 import { SpeechError } from "./speech.js";
-import { checkFiles, reinstall, type Installed } from "./local-speech-install.js";
-import { modelNames, type Manifest } from "./local-speech-manifest.js";
-import type { launch } from "./local-speech-windows.js";
+import { manifest } from "./local-speech-manifest.js";
 
-const host = "127.0.0.1";
-const path = "/v1/audio/transcriptions";
+const retry = "Локальное распознавание прервалось. Повторите попытку.";
+const reinstall = "Не удалось запустить распознавание три раза подряд. Удалите модель и скачайте её заново.";
 
-function freePort() {
-  return new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, host, () => {
-      const address = server.address();
-      server.close(() => {
-        if (address && typeof address !== "string") resolve(address.port);
-        else reject(new SpeechError("Нет свободного порта. Повторите запуск."));
-      });
+function libraryDir() {
+  const platform = process.platform === "win32" ? "win" : process.platform;
+  try {
+    // У pnpm платформенный пакет доступен из sherpa-onnx-node, но не из приложения.
+    const fromAddon = createRequire(createRequire(import.meta.url).resolve("sherpa-onnx-node"));
+    return dirname(fromAddon.resolve("sherpa-onnx-" + platform + "-" + process.arch));
+  } catch {
+    return null;
+  }
+}
+
+function recognizerConfig(dir: string, model: LocalModel, language: string) {
+  const paths = manifest[model].files.map(({ name }) => join(dir, model, name));
+  const [encoder, decoder, joiner] = paths;
+  const network = model === "whisper-turbo"
+    ? { whisper: { encoder, decoder, language, task: "transcribe" }, modelType: "whisper" }
+    : { transducer: { encoder, decoder, joiner }, modelType: "nemo_transducer" };
+  return {
+    featConfig: { sampleRate: 16000, featureDim: model === "whisper-turbo" ? 128 : 80 },
+    modelConfig: {
+      ...network, tokens: paths.at(-1), provider: "cpu", debug: 0,
+      numThreads: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
+    },
+  };
+}
+
+export class SpeechProcess {
+  private readonly library = libraryDir();
+  private worker?: { child: ChildProcess; model: LocalModel; language: string };
+  private idle?: NodeJS.Timeout;
+  private failures = new Map<LocalModel, number>();
+  private pending?: (reason: Error) => void;
+
+  constructor(private dir: string, private script?: URL, private idleMs = 600_000) {}
+
+  get unavailable() {
+    if (!this.library && !this.script) {
+      return "Нет сборки локального распознавания для этой системы (" + process.platform + ", " + process.arch + "). Выберите облако.";
+    }
+  }
+
+  blocked(model: LocalModel) {
+    if ((this.failures.get(model) ?? 0) >= 3) return reinstall;
+  }
+
+  reset(model: LocalModel) {
+    this.failures.delete(model);
+    if (this.worker?.model === model) this.stop();
+  }
+
+  stop() {
+    clearTimeout(this.idle);
+    const child = this.worker?.child;
+    this.worker = undefined;
+    this.pending?.(new SpeechError("Локальное распознавание остановлено."));
+    child?.kill();
+  }
+
+  private start(model: LocalModel, language: string) {
+    const env = { ...process.env };
+    const variable = process.platform === "darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
+    if (this.library && process.platform !== "win32") {
+      env[variable] = [this.library, env[variable]].filter(Boolean).join(delimiter);
+    }
+    const child = fork(this.script ?? new URL("./local-speech-worker.mjs", import.meta.url), {
+      env, execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
-  });
-}
-
-function listening(port: number) {
-  return new Promise<boolean>((resolve) => {
-    const socket = connect({ port, host });
-    function finish(ready: boolean) {
-      socket.destroy();
-      resolve(ready);
-    }
-    socket.setTimeout(500, () => finish(false));
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-  });
-}
-
-export class WhisperProcess {
-  config: SpeechUpdate | null = null;
-  error: string | null = null;
-  lastCrash: string | null = null;
-  private running?: { kill: () => void; closed: Promise<void> };
-  private starting?: Promise<void>;
-  private controller?: AbortController;
-  private timer?: NodeJS.Timeout;
-  private attempts: number[] = [];
-
-  constructor(private dir: string, private files: Manifest, private spawn: typeof launch, private retryMs = 2000) {}
-
-  get state() {
-    if (this.config) return "running";
-    if (this.timer) return "restarting";
-    if (this.starting) return "starting";
-    return this.error ? "failed" : "stopped";
-  }
-
-  start(installed: Installed, explicit = false): Promise<void> {
-    if (this.config) return Promise.resolve();
-    if (this.starting) return this.starting;
-    if (this.timer || (this.error && !explicit)) return Promise.reject(new SpeechError(this.error!));
-    this.error = null;
-    return this.begin(installed, false);
-  }
-
-  private begin(installed: Installed, retry: boolean) {
-    const controller = new AbortController();
-    this.controller = controller;
-    this.starting = this.run(installed, controller.signal).catch(async (error) => {
-      const child = this.running;
-      child?.kill();
-      await child?.closed;
-      if (controller.signal.aborted) throw new SpeechError("Запуск распознавания отменён.");
-      this.error = error instanceof SpeechError ? error.message : "Не удалось запустить распознавание. Повторите запуск.";
-      if (installed.server === "cuda") this.error += " Попробуйте вариант для процессора.";
-      if (retry) this.restart(installed);
-      throw new SpeechError(this.error);
-    }).finally(() => { this.starting = undefined; });
-    return this.starting;
-  }
-
-  private restart(installed: Installed) {
-    const now = Date.now();
-    this.attempts = this.attempts.filter((at) => now - at < 600_000);
-    if (this.attempts.length >= 3) {
-      this.error += " Три перезапуска за 10 минут. Проверьте настройки и нажмите «Запустить».";
-      return;
-    }
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      this.attempts.push(Date.now());
-      void this.begin(installed, true).catch(() => {});
-    }, this.retryMs * 2 ** this.attempts.length);
-  }
-
-  private async run(installed: Installed, signal: AbortSignal) {
-    const { exe, model } = await checkFiles(this.dir, installed, this.files, signal).catch(() => { throw reinstall(); });
-    const port = await freePort();
-    signal.throwIfAborted();
-    const cwd = dirname(exe);
-    // В аргументах whisper.cpp оставляем относительный путь без кириллицы в имени профиля.
-    const child = this.spawn(exe, ["-m", relative(cwd, model), "-l", "ru", "--host", host, "--port", String(port),
-      "--inference-path", path], cwd);
-    const pidFile = join(this.dir, "server.pid");
-    const kill = () => { if (child.pid && child.exitCode === null && !child.killed) child.kill(); };
-    process.once("exit", kill);
-    let diagnostics = "";
-    let ready = false;
-    const collect = (chunk: Buffer) => {
-      if (!ready) diagnostics = (diagnostics + chunk.toString()).slice(-2048);
+    this.worker = { child, model, language };
+    const crash = () => {
+      if (this.worker?.child === child) this.stop();
     };
-    child.stdout.on("data", collect);
-    child.stderr.on("data", collect);
-    let failure = "";
-    child.once("error", () => { failure = "Windows не смогла запустить whisper-server.exe."; });
-    const closed = new Promise<void>((resolve) => {
-      child.once("close", (code) => {
-        process.removeListener("exit", kill);
-        try { rmSync(pidFile, { force: true }); } catch { /* Сверим PID при следующем запуске. */ }
-        this.running = undefined;
-        this.config = null;
-        failure ||= "Сервер распознавания завершился" + (code === null ? "." : " с кодом " + code + ".");
-        if (ready && !signal.aborted) {
-          this.lastCrash = failure;
-          this.error = failure;
-          this.restart(installed);
-        }
-        resolve();
-      });
-    });
-    this.running = { kill, closed };
-    if (child.pid) writeFileSync(pidFile, JSON.stringify({ pid: child.pid, owner: process.pid, exe }));
-    const until = Date.now() + 75_000;
-    while (Date.now() < until) {
-      signal.throwIfAborted();
-      const open = await listening(port);
-      signal.throwIfAborted();
-      if (failure || child.exitCode !== null) {
-        const reason = /out of memory|allocat.*fail/i.test(diagnostics) ? "Недостаточно памяти. Выберите модель меньше."
-          : (failure || "Сервер не запустился.") + " Проверьте установку.";
-        throw new SpeechError(reason);
-      }
-      if (open) {
-        ready = true;
-        diagnostics = "";
-        this.error = null;
-        this.config = { settings: {
-          baseUrl: "http://" + host + ":" + port, path, language: "ru",
-          model: modelNames[installed.model],
-        } };
-        return;
-      }
-      await delay(200, undefined, { signal });
-    }
-    throw new SpeechError("Модель не загрузилась за 75 секунд. Попробуйте модель меньше.");
+    child.on("error", crash);
+    child.once("exit", crash);
+    child.once("disconnect", crash);
+    return child;
   }
 
-  async stop() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    this.controller?.abort();
-    this.config = null;
-    this.error = null;
-    this.lastCrash = null;
-    this.running?.kill();
-    await Promise.all([this.running?.closed, this.starting?.catch(() => {})]);
+  // Новая модель заменяет процесс на границе фраз, после освобождения слота.
+  async run(model: LocalModel, language: string, pcm: Buffer | undefined, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const problem = this.unavailable ?? this.blocked(model);
+    if (problem) throw new SpeechError(problem, true);
+    if (model !== "whisper-turbo") language = "";
+    clearTimeout(this.idle);
+    if (this.worker && (this.worker.model !== model || this.worker.language !== language)) this.stop();
+    try {
+      const config = this.worker ? undefined : recognizerConfig(this.dir, model, language);
+      const child = this.worker?.child ?? this.start(model, language);
+      const text = await new Promise<string>((resolve, reject) => {
+        const abort = () => this.stop();
+        const cleanup = () => {
+          signal.removeEventListener("abort", abort);
+          child.off("message", receive);
+          this.pending = undefined;
+        };
+        const receive = (result: unknown) => {
+          if (typeof result !== "string") return this.stop();
+          cleanup();
+          resolve(result);
+        };
+        this.pending = (reason) => { cleanup(); reject(reason); };
+        child.once("message", receive);
+        signal.addEventListener("abort", abort, { once: true });
+        child.send({ config, pcm }, (error) => {
+          if (error && child === this.worker?.child) this.stop();
+        });
+      });
+      this.failures.delete(model);
+      this.idle = setTimeout(() => this.stop(), this.idleMs);
+      this.idle.unref();
+      return text;
+    } catch {
+      this.stop();
+      signal.throwIfAborted();
+      this.failures.set(model, (this.failures.get(model) ?? 0) + 1);
+      throw new SpeechError(this.blocked(model) ?? retry, !!this.blocked(model));
+    }
   }
 }

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isLocalSpeechServer, type SpeechSettings } from "@master-ai/shared";
+import { isLocalSpeechServer, type SpeechUpdate } from "@master-ai/shared";
 
-export type SpeechConfig = { settings: SpeechSettings; apiKey?: string | null };
+export type SpeechConfig = SpeechUpdate | { recognize: (pcm: Buffer | undefined, signal: AbortSignal) => Promise<string> };
 export class SpeechError extends Error {
   constructor(message: string, readonly permanent = false) { super(message); }
 }
@@ -39,7 +39,7 @@ function statusError(status: number, body: string): SpeechError {
 }
 
 function timeoutError() {
-  return new SpeechError("Превышено время ожидания распознавания. Проверьте сервер или выберите более быструю модель.");
+  return new SpeechError("Превышено время ожидания распознавания. Повторите попытку или выберите более быструю модель.");
 }
 
 // Браузер держит по одному запросу от входа. FIFO ставит его следующую
@@ -82,14 +82,16 @@ export class SpeechClient {
   private local = new SpeechSlots(1);
   private remote = new SpeechSlots(2);
 
-  async transcribe(config: SpeechConfig, wav: Buffer, prompt: string, client: AbortSignal, timeoutMs = 60_000): Promise<string> {
+  async transcribe(config: SpeechConfig, audio: Buffer | undefined, prompt: string, client: AbortSignal, timeoutMs = 60_000): Promise<string> {
     const signal = AbortSignal.any([client, AbortSignal.timeout(timeoutMs)]);
-    const slots = isLocalSpeechServer(new URL(config.settings.baseUrl)) ? this.local : this.remote;
+    const slots = "recognize" in config || isLocalSpeechServer(new URL(config.settings.baseUrl)) ? this.local : this.remote;
     try {
       await slots.acquire(signal);
       try {
         signal.throwIfAborted();
-        return await this.send(config, wav, prompt, signal);
+        if ("recognize" in config) return await config.recognize(audio, signal);
+        if (!audio) throw new SpeechError("Выберите локальную модель.");
+        return await this.send(config, audio, prompt, signal);
       } finally {
         slots.release();
       }
@@ -97,17 +99,17 @@ export class SpeechClient {
       if (client.aborted) throw new SpeechError("Распознавание отменено.");
       if (signal.aborted) throw timeoutError();
       if (error instanceof SpeechError) throw error;
-      throw new SpeechError("Сервер распознавания недоступен. Запустите сервер и проверьте адрес и порт.");
+      throw new SpeechError("Сервис распознавания недоступен. Проверьте адрес и соединение.");
     }
   }
 
-  private async send({ settings, apiKey }: SpeechConfig, wav: Buffer, prompt: string, signal: AbortSignal) {
+  private async send({ settings, apiKey }: SpeechUpdate, wav: Buffer, prompt: string, signal: AbortSignal) {
     const url = new URL(settings.baseUrl);
     url.pathname = url.pathname.replace(/\/+$/, "") + settings.path;
     const form = new FormData();
     form.set("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "speech.wav");
     form.set("model", settings.model);
-    form.set("language", settings.language);
+    if (settings.language) form.set("language", settings.language);
     form.set("prompt", prompt);
     form.set("response_format", "json");
 

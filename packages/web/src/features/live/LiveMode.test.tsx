@@ -80,13 +80,13 @@ it("разрешает один звонок, показывает уровен�
   act(() => audio.talk(0, 0, 0, 45));
   expect((screen.getAllByLabelText("Уровень — Звук звонка")[0] as HTMLMeterElement).value).toBeGreaterThan(0);
   expect(liveApi.recognize).not.toHaveBeenCalled();
-  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, managed: true });
-  vi.mocked(speechApi.startLocal).mockResolvedValue({});
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, active: "gigaam-v4" });
+  vi.mocked(speechApi.prepare).mockResolvedValue({});
   fireEvent.click(button("Включить голос"));
   await screen.findByText("Пауза");
   expect(first.audio.stop).toHaveBeenCalledOnce();
   expect(getDisplayMedia).toHaveBeenCalledOnce();
-  expect(speechApi.startLocal).toHaveBeenCalledOnce();
+  expect(speechApi.prepare).toHaveBeenCalledOnce();
   await act(async () => { fireEvent.click(button("Подключить звонок")); });
   await act(async () => audio.talk(1));
   expect(getDisplayMedia).toHaveBeenCalledTimes(2);
@@ -269,21 +269,22 @@ it("убирает копию речи мастера и показывает п
   expect(screen.getByText(/Укажите сервер распознавания/)).toBeInTheDocument();
 });
 
-it("требует загруженного сохранённого получателя, сохраняет и проверяет его до записи", async () => {
-  let load!: (value: Awaited<ReturnType<typeof speechApi.get>>) => void;
-  vi.mocked(speechApi.get).mockReturnValueOnce(new Promise((resolve) => { load = resolve; }));
-  vi.mocked(speechApi.save).mockResolvedValue(savedSpeech);
-  vi.mocked(speechApi.test).mockResolvedValue({ ok: true, message: "Готово", ms: 10 });
+it("до выбора модели блокирует запись, из строки открывает таблицу, после выбора разрешает запись", async () => {
+  const local = { ...savedSpeech, settings: null, active: "gigaam-v4" as const };
+  vi.mocked(speechApi.get).mockResolvedValue({ ...local, active: null, fingerprint: null });
+  vi.mocked(speechApi.select).mockResolvedValue(local);
   await setup();
   expect(button("Включить голос")).toBeDisabled();
-  await act(async () => load({ settings: null, hasApiKey: false, fingerprint: null, local: false }));
-  expect(button("Включить голос")).toBeDisabled();
-  expect(screen.getByText("Получатель звука не задан.")).toBeVisible();
+  expect(screen.getByText("Выберите речевую модель")).toBeVisible();
+  fireEvent.click(button("Выбрать"));
+  expect(screen.getByRole("dialog", { name: "Речевая модель" })).toBeVisible();
+  fireEvent.click(button("Использовать"));
+  await screen.findByText("✓ Используется");
+  fireEvent.keyDown(button("Закрыть"), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Распознавание: GigaAM v4 · на этом компьютере")).toBeVisible();
+  expect(button("Включить голос")).toBeEnabled();
   expect(audio.getUserMedia).not.toHaveBeenCalled();
-  fireEvent.click(button("Сохранить и проверить"));
-  await waitFor(() => expect(button("Включить голос")).toBeEnabled());
-  expect(speechApi.save).toHaveBeenCalledOnce();
-  expect(speechApi.test).toHaveBeenCalledWith(savedSpeech.fingerprint);
 });
 
 it("при ошибке загрузки не предполагает локальное распознавание и даёт повторить", async () => {
@@ -294,26 +295,19 @@ it("при ошибке загрузки не предполагает лока�
   await waitFor(() => expect(button("Включить голос")).toBeEnabled());
 });
 
-it("правки адреса не меняют показанного получателя, блокируют запуск и продолжение даже при закрытии панели", async () => {
+it("показывает получателя в одной строке и не меняет его при отмене правки", async () => {
   vi.mocked(speechApi.get).mockResolvedValue(cloud);
-  audio.getUserMedia.mockResolvedValue(fakeStream().stream);
   await setup();
-  const address = (value: string) => fireEvent.change(screen.getByLabelText("Адрес сервера"), { target: { value } });
-  address(savedSpeech.settings.baseUrl);
-  expect(screen.getByText("Сейчас звук получит voice.example.")).toBeVisible();
-  expect(screen.queryByText("Звук остаётся на компьютере.")).toBeNull();
-  expect(button("Включить голос")).toBeDisabled();
-  address(cloud.settings.baseUrl);
-  fireEvent.click(button("Включить голос"));
-  fireEvent.click(await screen.findByText("Пауза"));
-  fireEvent.click(button("Настройки"));
-  address(savedSpeech.settings.baseUrl);
-  expect(button("Продолжить")).toBeDisabled();
-  fireEvent.click(button("Закрыть панель голоса"));
-  expect(button("Продолжить")).toBeDisabled();
-  await act(async () => { fireEvent.click(button("Сохранить и проверить")); });
-  expect(screen.getByLabelText("Адрес сервера")).toHaveValue(savedSpeech.settings.baseUrl);
-  expect(audio.getUserMedia).toHaveBeenCalledOnce();
+  const line = "Распознавание: Совместимый сервис · звук уходит на voice.example";
+  expect(screen.getByText(line)).toBeVisible();
+  expect(screen.queryByLabelText("Адрес сервера")).toBeNull();
+  fireEvent.click(button("Сменить"));
+  fireEvent.click(button("Изменить"));
+  fireEvent.change(screen.getByLabelText("Адрес сервера"), { target: { value: savedSpeech.settings.baseUrl } });
+  fireEvent.click(button("Закрыть"));
+  fireEvent.click(button("Закрыть"));
+  expect(screen.getByText(line)).toBeVisible();
+  expect(speechApi.save).not.toHaveBeenCalled();
 });
 
 it("проверяет адрес после паузы и не запускает микрофон при смене получателя в другом окне", async () => {
@@ -324,21 +318,47 @@ it("проверяет адрес после паузы и не запускае
   vi.mocked(speechApi.get).mockResolvedValue(cloud);
   fireEvent.click(button("Продолжить"));
   await screen.findByText(/Получатель звука изменился/);
-  expect(await screen.findByText("Сейчас звук получит voice.example.")).toBeVisible();
+  expect(await screen.findByText(/звук уходит на voice.example/)).toBeVisible();
   expect(audio.getUserMedia).toHaveBeenCalledOnce();
   expect(liveApi.recognize).not.toHaveBeenCalled();
 });
 
+it("смена встроенной модели оставляет микрофон включённым, переход в облако останавливает его", async () => {
+  const local = { ...savedSpeech, active: "gigaam-v4" as const, settings: cloud.settings, models: [
+    ...savedSpeech.models, { ...savedSpeech.models[0], id: "parakeet-v3" as const, name: "Parakeet TDT v3" },
+  ] };
+  vi.mocked(speechApi.get).mockResolvedValue(local);
+  vi.mocked(speechApi.prepare).mockResolvedValue({});
+  const mic = fakeStream();
+  audio.getUserMedia.mockResolvedValue(mic.stream);
+  await setup();
+  fireEvent.click(button("Включить голос"));
+  await screen.findByText("Пауза");
+  fireEvent.click(button("Настройки"));
+  fireEvent.click(button("Сменить"));
+  vi.mocked(speechApi.select).mockResolvedValue({ ...local, active: "parakeet-v3" });
+  fireEvent.click(button("Использовать"));
+  await screen.findByText(/Распознавание: Parakeet TDT v3/);
+  expect(mic.track.stop).not.toHaveBeenCalled();
+  expect(button("Пауза")).toBeVisible();
+  vi.mocked(speechApi.select).mockResolvedValue(cloud);
+  fireEvent.click(button("Облако"));
+  fireEvent.click(button("Использовать"));
+  await screen.findByText(/Получатель звука изменился/);
+  expect(mic.track.stop).toHaveBeenCalledOnce();
+  expect(audio.getUserMedia).toHaveBeenCalledOnce();
+});
+
 it("ждёт загрузку модели до включения микрофонов, отмена и сбой запуска их не включают", async () => {
   audio.getUserMedia.mockResolvedValue(fakeStream().stream);
-  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, settings: null, managed: true });
+  vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, settings: null, active: "gigaam-v4" });
   let loaded!: (value: unknown) => void;
-  vi.mocked(speechApi.startLocal).mockReturnValueOnce(new Promise((resolve) => { loaded = resolve; }))
+  vi.mocked(speechApi.prepare).mockReturnValueOnce(new Promise((resolve) => { loaded = resolve; }))
     .mockRejectedValueOnce(new ApiError(409, "Недостаточно памяти. Выберите быструю модель.")).mockResolvedValue({});
   await setup();
   fireEvent.click(button("Включить голос"));
   expect(await screen.findByText("Готовим распознавание, до минуты…")).toBeVisible();
-  await waitFor(() => expect(speechApi.startLocal).toHaveBeenCalledOnce());
+  await waitFor(() => expect(speechApi.prepare).toHaveBeenCalledOnce());
   fireEvent.click(button("Отмена"));
   await act(async () => loaded({}));
   expect(audio.getUserMedia).not.toHaveBeenCalled();

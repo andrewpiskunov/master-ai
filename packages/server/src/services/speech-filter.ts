@@ -1,5 +1,17 @@
 import { stemRussian } from "./russian-stemmer.js";
 
+export function formatSpeechQuotes(text: string): string {
+  const russian = /[а-яё]/i.test(text);
+  // После числа прямая кавычка может обозначать дюймы. Не начинаем с неё пару.
+  const pairs = /(?<!\d)"(?!\s)[^"\n]+(?<!\s)"|«[^«»\n]+»|“[^“”\n]+”/gu;
+  return text.replace(pairs, (pair: string, start: number) => {
+    const before = /[\p{L}\p{N}.,:;!?…]/u.test(text[start - 1] ?? "") ? " " : "";
+    const after = /[\p{L}\p{N}]/u.test(text[start + pair.length] ?? "") ? " " : "";
+    const quote = russian && pair.startsWith('"') ? "«" + pair.slice(1, -1) + "»" : pair;
+    return before + quote + after;
+  });
+}
+
 function words(text: string): string[] {
   return text.toLowerCase().replaceAll("ё", "е").match(/[\p{L}\p{N}]+/gu) ?? [];
 }

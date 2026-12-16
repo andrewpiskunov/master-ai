@@ -1,127 +1,123 @@
-import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { lstatSync } from "node:fs";
+import { mkdir, rename, rm, statfs } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { eq } from "drizzle-orm";
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import { z } from "zod";
-import { appSettings } from "../db/schema.js";
+import { LocalModelSchema, type LocalModel, type SpeechCatalogItem, type SpeechProgress } from "@master-ai/shared";
+import { download, partialSize } from "./local-speech-download.js";
+import { manifest } from "./local-speech-manifest.js";
+import { SpeechProcess } from "./local-speech-process.js";
 import { SpeechError } from "./speech.js";
-import { downloadSizes, extract, freeBytes, hasModel, installedSchema, installFiles, type Installer, type Progress } from "./local-speech-install.js";
-import { choiceSchema, manifest, modelSchema, type Choice } from "./local-speech-manifest.js";
-import { WhisperProcess } from "./local-speech-process.js";
-import { detectNvidia, launch, recoverProcess } from "./local-speech-windows.js";
 
-const settings = z.object({ managed: z.boolean(), selected: choiceSchema.nullable(), installed: installedSchema.nullable() });
-const key = "local-speech";
-const unsupported = "Автоматическая установка доступна в Windows x64. Выберите другой сервер.";
-type Options = Partial<Installer> & {
-  supported?: boolean;
-  gpu?: typeof detectNvidia;
-  spawn?: typeof launch;
-  retryMs?: number;
-};
+async function freeBytes(dir: string) {
+  const stat = await statfs(dir);
+  return stat.bavail * stat.bsize;
+}
+
+const noSpace = "Недостаточно места на диске. Освободите место и повторите загрузку.";
+const badFolder = "Проверьте доступ к папке речевых моделей.";
+type Options = { files?: typeof manifest; fetchFile?: typeof fetch; space?: typeof freeBytes; worker?: URL; idleMs?: number };
 
 export class LocalSpeech {
   private dir: string;
-  private installer: Installer;
-  private runtime: WhisperProcess;
-  private supported: boolean;
-  private gpu?: Promise<string | null>;
-  private selection: z.infer<typeof settings>;
-  private job?: { progress: Progress; cancel: AbortController; done: Promise<void> };
-  private error: string | null = null;
-  private busy = false;
-  private closing = false;
+  private files: typeof manifest;
+  private runtime: SpeechProcess;
+  private errors = new Map<LocalModel, string>();
+  private job?: { progress: SpeechProgress; cancel: AbortController; done: Promise<void> };
+  private removing?: LocalModel;
+  private closed = false;
 
-  constructor(private db: BetterSQLite3Database, dir: string, private options: Options = {}) {
+  constructor(dir: string, private options: Options = {}) {
     this.dir = resolve(dir);
-    this.supported = options.supported ?? (process.platform === "win32" && process.arch === "x64");
-    this.installer = { files: manifest, fetchFile: fetch, space: freeBytes, unpack: extract, ...options };
-    this.runtime = new WhisperProcess(this.dir, this.installer.files, options.spawn ?? launch, options.retryMs);
-    const read = (name: string) => db.select().from(appSettings).where(eq(appSettings.key, name)).get();
-    const row = read(key);
-    this.selection = row ? settings.parse(JSON.parse(row.value))
-      : { managed: this.supported && !read("speech"), selected: null, installed: null };
+    this.files = options.files ?? manifest;
+    this.runtime = new SpeechProcess(this.dir, options.worker, options.idleMs);
   }
 
-  get managed() { return this.selection.managed; }
-  get installed() { return !!this.selection.installed; }
+  get unavailable() { return this.runtime.unavailable; }
+  get progress() { return this.job?.progress; }
 
-  async recover() {
-    const installed = this.selection.installed;
-    if (this.supported && installed) {
-      await recoverProcess(this.dir, installed.folder).catch(() => {
-        this.error = "Не удалось проверить прошлый запуск. Проверьте whisper-server.exe в диспетчере задач.";
+  private installed(id: LocalModel) {
+    if (this.removing === id) return false;
+    const dir = join(this.dir, id);
+    try {
+      return lstatSync(dir).isDirectory() && this.files[id].files.every(({ name, size }) => {
+        const file = lstatSync(join(dir, name));
+        return file.isFile() && file.size === size;
       });
-    }
+    } catch { return false; }
   }
 
-  private save(value: typeof this.selection) {
-    const set = { value: JSON.stringify(value), updatedAt: new Date().toISOString() };
-    this.db.insert(appSettings).values({ key, ...set }).onConflictDoUpdate({ target: appSettings.key, set }).run();
-    this.selection = value;
+  compatible(id: LocalModel, language: string) {
+    return !language || this.files[id].languages?.includes(language) !== false;
   }
 
-  async status() {
-    const { files } = this.installer;
-    const gpu = this.supported ? await (this.gpu ??= (this.options.gpu ?? detectNvidia)()) : null;
-    const { installed, managed, selected } = this.selection;
-    return {
-      supported: this.supported, gpu, managed, selected, hasFiles: existsSync(this.dir),
-      sizes: Object.fromEntries(Object.entries(files).map(([name, { size }]) => [name, size])),
-      models: modelSchema.options.filter((model) => hasModel(this.dir, model)),
-      installed: installed && { server: installed.server, model: installed.model },
-      progress: this.job?.progress ?? null, state: this.runtime.state, error: this.error ?? this.runtime.error,
-      lastCrash: this.runtime.lastCrash,
-    };
-  }
-
-  private available() {
-    if (this.busy || this.job || this.closing) throw new SpeechError("Дождитесь окончания операции или отмените установку.");
-  }
-
-  private local() {
-    this.available();
-    if (!this.supported) throw new SpeechError(unsupported);
-    if (!this.managed) throw new SpeechError("Выберите распознавание на этом компьютере.");
-  }
-
-  async select(managed: boolean) {
-    this.available();
-    if (managed && !this.supported) throw new SpeechError(unsupported);
-    if (this.managed === managed) return;
-    await this.stop();
-    this.save({ ...this.selection, managed });
-  }
-
-  install(choice: Choice) {
-    this.local();
-    this.save({ ...this.selection, selected: choice });
-    const cancel = new AbortController();
-    const { files } = this.installer;
-    const { zipSize, modelSize } = downloadSizes(this.dir, files, this.selection.installed, choice);
-    const progress: Progress = { ...choice, phase: "download", bytes: 0, total: zipSize + modelSize };
-    this.error = null;
-    let stopped = false;
-    // Загрузка идёт минутами. Прежняя модель распознаёт речь, пока новая не готова к замене.
-    const stopServer = async () => {
-      stopped = ["starting", "running", "restarting"].includes(this.runtime.state);
-      await this.runtime.stop();
-    };
-    const done = installFiles(this.dir, this.installer, this.selection.installed, progress, cancel.signal,
-      (installed) => this.save({ ...this.selection, installed }), stopServer,
-    ).catch((error) => {
-      if (cancel.signal.aborted) return;
-      this.error = error instanceof SpeechError ? error.message : error?.code === "ENOSPC"
-        ? "На диске закончилось место. Освободите место и повторите установку."
-        : "Не удалось установить распознавание. Проверьте свободное место и доступ к папке приложения.";
-    }).finally(() => {
-      this.job = undefined;
-      // Возвращаем сервер сразу, не дожидаясь следующей фразы.
-      const { installed } = this.selection;
-      if (stopped && installed && !this.closing) void this.runtime.start(installed, true).catch(() => {});
+  catalog(language: string): SpeechCatalogItem[] {
+    return LocalModelSchema.options.map((id) => {
+      const { name, url, size } = this.files[id];
+      return { id, name, url, size, installed: this.installed(id), compatible: this.compatible(id, language),
+        error: this.errors.get(id) ?? this.runtime.blocked(id) };
     });
-    this.job = { cancel, progress, done };
+  }
+
+  problem(id: LocalModel, language: string) {
+    if (this.closed) return "Приложение завершает работу.";
+    if (!this.compatible(id, language)) return "Модель не поддерживает выбранный язык.";
+    if (!this.installed(id)) return "Скачайте речевую модель.";
+    return this.unavailable ?? this.runtime.blocked(id);
+  }
+
+  async run(id: LocalModel, language: string, pcm: Buffer | undefined, signal: AbortSignal) {
+    const problem = this.problem(id, language);
+    if (problem) throw new SpeechError(problem, true);
+    return this.runtime.run(id, language, pcm, signal);
+  }
+
+  install(model: LocalModel, language: string, ready: () => void) {
+    if (this.closed || this.job || this.removing) throw new SpeechError("Дождитесь окончания загрузки или отмените её.");
+    if (this.unavailable) throw new SpeechError(this.unavailable);
+    if (!this.compatible(model, language)) throw new SpeechError("Модель не поддерживает выбранный язык.");
+    if (this.installed(model)) throw new SpeechError("Модель уже скачана.");
+    this.errors.delete(model);
+    const cancel = new AbortController();
+    const progress = { model, bytes: 0, total: this.files[model].size, checking: false };
+    const done = this.downloadFiles(progress, cancel.signal).then(() => {
+      this.runtime.reset(model);
+      ready();
+    }).catch((error) => {
+      if (!cancel.signal.aborted) this.errors.set(model,
+        error instanceof SpeechError ? error.message : error.code === "ENOSPC" ? noSpace : badFolder);
+    }).finally(() => { this.job = undefined; });
+    this.job = { progress, cancel, done };
+  }
+
+  private async downloadFiles(progress: SpeechProgress, signal: AbortSignal) {
+    const { model, total } = progress;
+    const dir = join(this.dir, model);
+    await mkdir(dir, { recursive: true });
+    if (!lstatSync(dir).isDirectory()) throw new SpeechError(badFolder);
+    const pending = [];
+    let complete = 0;
+    let retained = 0;
+    for (const artifact of this.files[model].files) {
+      const file = join(dir, artifact.name);
+      const part = file + ".part";
+      // Только проверенный файл получает окончательное имя.
+      if (await partialSize(file) === artifact.size) complete += artifact.size;
+      else {
+        retained += Math.min(await partialSize(part), artifact.size);
+        pending.push({ artifact, file, part });
+      }
+    }
+    progress.bytes = complete + retained;
+    if (await (this.options.space ?? freeBytes)(dir) < total - progress.bytes) throw new SpeechError(noSpace);
+    for (const { artifact, file, part } of pending) {
+      signal.throwIfAborted();
+      await download(part, artifact, this.options.fetchFile ?? fetch, signal, (bytes, _, checking) => {
+        progress.bytes = complete + bytes;
+        progress.checking = checking;
+      });
+      signal.throwIfAborted();
+      await rename(part, file);
+      complete += artifact.size;
+    }
   }
 
   async cancel() {
@@ -129,79 +125,19 @@ export class LocalSpeech {
     await this.job?.done;
   }
 
-  config() {
-    return this.managed ? this.runtime.config : null;
-  }
-
-  private begin(explicit: boolean) {
-    this.local();
-    const installed = this.selection.installed;
-    if (!installed) throw new SpeechError("Установите распознавание на этом компьютере или выберите другой сервер.");
-    this.error = null;
-    return this.runtime.start(installed, explicit);
-  }
-
-  start() {
-    return this.begin(true);
-  }
-
-  async ensureRunning(signal: AbortSignal) {
-    signal.throwIfAborted();
-    // Во время загрузки другой модели прежняя остаётся доступной.
-    const current = this.config();
-    if (current) return current;
-    const ready = this.begin(false);
-    // Два микрофона ждут один запуск. Закрытие одного запроса не отменяет второй.
-    let rejectAbort: () => void;
-    const aborted = new Promise<never>((_, reject) => {
-      rejectAbort = () => reject(new SpeechError("Распознавание отменено."));
-      signal.addEventListener("abort", rejectAbort, { once: true });
-    });
+  async remove(model: LocalModel) {
+    if (this.closed || this.job?.progress.model === model || this.removing) throw new SpeechError("Дождитесь окончания операции.");
+    this.removing = model;
     try {
-      await Promise.race([ready, aborted]);
-      const config = this.config();
-      if (!config) throw new SpeechError("Сервер остановлен. Повторите запуск.");
-      return config;
-    } finally {
-      signal.removeEventListener("abort", rejectAbort!);
-    }
-  }
-
-  async stop() {
-    this.available();
-    this.busy = true;
-    try { await this.runtime.stop(); }
-    finally { this.busy = false; }
-  }
-
-  async remove() {
-    this.available();
-    this.busy = true;
-    try {
-      await this.runtime.stop();
-      await rm(this.dir, { recursive: true, force: true, maxRetries: 3 });
-      this.save({ managed: this.managed, installed: null, selected: null });
-      this.error = null;
-    } finally {
-      this.busy = false;
-    }
-  }
-
-  async removeModel(model: Choice["model"]) {
-    this.available();
-    if (this.selection.installed?.model === model) {
-      throw new SpeechError("Эта модель сейчас выбрана. Сначала выберите другую.");
-    }
-    this.busy = true;
-    try {
-      for (const name of [model + ".bin", model + ".bin.part"]) await rm(join(this.dir, name), { force: true, maxRetries: 3 });
-    } finally {
-      this.busy = false;
-    }
+      this.runtime.reset(model);
+      await rm(join(this.dir, model), { recursive: true, force: true, maxRetries: 3 });
+      this.errors.delete(model);
+    } finally { this.removing = undefined; }
   }
 
   async close() {
-    this.closing = true;
-    await Promise.all([this.cancel(), this.runtime.stop()]);
+    this.closed = true;
+    this.runtime.stop();
+    await this.cancel();
   }
 }

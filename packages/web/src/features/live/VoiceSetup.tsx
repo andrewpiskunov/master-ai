@@ -1,7 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Document } from "@master-ai/shared";
 import { callSupported, deviceError, isPlayer, players, roles, sources, type Devices, type InputId } from "./capture/devices.js";
-import { SpeechSettingsForm } from "./SpeechSettingsForm.js";
+import { SpeechDialog } from "./SpeechSettingsForm.js";
+import { speechDestination, speechName } from "./CloudSpeech.js";
 import type { Voice } from "./useVoice.js";
 
 export function Level({ source, levels }: { source: InputId; levels: Voice["levels"] }) {
@@ -14,6 +15,8 @@ export function VoiceSetup({ voice, devices, documents, played, choose, consent,
   voice: Voice; devices: Devices; choose: (devices: Devices) => void;
   consent: boolean; agree: (value: boolean) => void; enable: () => void;
 }) {
+  const [choosing, setChoosing] = useState(false);
+  const { view, error: speechError, reload } = voice.speech;
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const preview = voice.phase === "preview" || voice.phase === "checking";
   const characters = documents.filter((d) => d.type === "pc");
@@ -64,7 +67,7 @@ export function VoiceSetup({ voice, devices, documents, played, choose, consent,
     <div className="live-stack">
       {!running && <>
         <div className="live-privacy">
-          Звук уходит на сервер распознавания. При облачном распознавании он покидает компьютер.
+          Встроенные модели обрабатывают звук на этом компьютере. При выборе внешнего сервиса звук уходит ему.
           Приложение не сохраняет аудио. Текст расшифровки уходит нейросети кампании даже при локальном распознавании.
         </div>
         <label><input type="checkbox" checked={consent} onChange={(e) => {
@@ -106,7 +109,18 @@ export function VoiceSetup({ voice, devices, documents, played, choose, consent,
           {preview ? "Закончить проверку" : "Проверить уровни"}
         </button>
         <small className="muted">При проверке уровней звук остаётся в браузере. После разрешения доступа появятся названия устройств.</small>
-        <SpeechSettingsForm form={voice.speech} />
+      </>}
+      <div className="speech-choice">
+        {!view ? speechError ? <><span role="alert">{speechError}</span>
+          <button type="button" onClick={reload}>Повторить загрузку</button></> : "Загрузка настроек речи…" : <>
+          <span>{view.fingerprint ? "Распознавание: " + speechName(view) + " · " + speechDestination(view)
+            : "Выберите речевую модель"}</span>
+          <button type="button" className={view.fingerprint ? "btn-ghost" : undefined}
+            onClick={() => { setChoosing(true); void reload(); }}>{view.fingerprint ? "Сменить" : "Выбрать"}</button>
+        </>}
+        {choosing && <SpeechDialog form={voice.speech} close={() => setChoosing(false)} />}
+      </div>
+      {!running && <>
         {played && <span role="alert">Встреча уже завершена. Откройте следующую сессию или верните этой статус «Запланировано» на её странице.</span>}
         <button type="button" disabled={!valid || !voice.ready || played} onClick={enable}>
           {voice.phase === "paused" ? "Продолжить запись" : "Включить голос"}
