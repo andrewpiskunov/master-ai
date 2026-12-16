@@ -29,6 +29,9 @@ Campaigns live in a local SQLite database. AI requests use an installed CLI or a
 | Workshop conversations and reviewable drafts | Player characters, NPCs and a combat tracker |
 | Full-text search, mentions and a document relationship map | Player-facing text and private GM notes |
 | Campaign import/export as JSON | Print views and session progression |
+| [Game systems](docs/game-systems.md): D&D 5e (2014), a generic system, and your own built from PDF, Markdown or TXT rulebooks | AI answers and hints that follow the system rules and link to the rulebook section |
+| [Music library](docs/music.md): 37 free tracks included, plus your own files and YouTube links | Music that changes with the scene, combat and character appearances |
+| [Speech recognition](docs/speech-setup.md) on your own computer or through a cloud service | [Voice mode](docs/voice-mode.md): GM hints and event log entries as the table talks |
 
 Full database backups and token statistics are also available. CLI token counts are estimates; API usage is used when the provider returns it.
 
@@ -38,6 +41,8 @@ Full database backups and token statistics are also available. CLI token counts 
 ![Campaign document editor](docs/assets/screenshots/document.jpg)
 
 ![Session workspace](docs/assets/screenshots/play.jpg)
+
+![Music library with scene tags and search by description](docs/assets/screenshots/music.jpg)
 
 </details>
 
