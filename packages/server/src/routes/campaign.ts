@@ -1,7 +1,18 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { NewCampaignSchema, CampaignPatchSchema, type LlmUsage } from "@master-ai/shared";
 import type { LLMProvider } from "../llm/provider.js";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
+import { InvalidSystemError } from "../services/campaigns.js";
+import { buildSystemContext } from "../services/system-context.js";
+
+const campaignParams = z.object({ id: z.string().min(1) });
+
+function validationMessage(error: z.ZodError): string {
+  return error.issues.some((issue) => issue.path[0] === "systemId")
+    ? "Выберите систему из списка или снимите выбор."
+    : error.message;
+}
 
 function buildWelcome(name: string): string {
   return [
@@ -17,7 +28,7 @@ function buildWelcome(name: string): string {
 }
 
 // Приветствие подбирается ИИ под название кампании; при сбое — статичный текст.
-async function generateWelcome(llm: LLMProvider, name: string, onUsage?: (u: LlmUsage) => void): Promise<string> {
+async function generateWelcome(llm: LLMProvider, name: string, rules: string, onUsage?: (u: LlmUsage) => void): Promise<string> {
   try {
     let out = "";
     for await (const chunk of llm.complete({
@@ -26,7 +37,7 @@ async function generateWelcome(llm: LLMProvider, name: string, onUsage?: (u: Llm
         `1) Поздоровайся и скажи, что поможешь подготовить кампанию «${name}» к первой игре; цель — не расписывать тонны лора, а уверенно вести сессии за столом. ` +
         "2) Сделай короткую догадку о сеттинге, теме или тоне ИМЕННО по названию кампании. " +
         "3) Задай 1–2 открытых вопроса: как мастер видит игру на практике, кем будут герои и какая завязка столкнёт их на первой сессии. " +
-        "Пиши живо и по делу, обращайся на «вы».",
+        "Пиши живо и по делу, обращайся на «вы»." + rules,
       messages: [{ role: "user", content: `Название кампании: «${name}». Напиши приветствие.` }],
     }, { onUsage })) {
       out += chunk;
@@ -44,12 +55,19 @@ export function registerCampaignRoutes(app: FastifyInstance, deps: Pick<RouteDep
 
   app.post("/api/campaigns", (req, reply) => {
     const parsed = NewCampaignSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
-    const campaign = campaignsSvc.create(parsed.data);
+    if (!parsed.success) return reply.code(400).send({ error: validationMessage(parsed.error) });
+    let campaign;
+    try {
+      campaign = campaignsSvc.create(parsed.data);
+    } catch (error) {
+      if (error instanceof InvalidSystemError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
     // Приветствие ИИ генерируем в фоне и НЕ блокируем создание: клиент сразу
     // попадает в кампанию, а приветствие «допечатывается» в беседе, когда готово.
     const conv = conversationsSvc.getOrCreateForCampaign(campaign.id);
-    void generateWelcome(llmFor(campaign.id), campaign.name, trackUsage(campaign.id, "welcome").onUsage)
+    const rules = buildSystemContext(campaignsSvc.systems, campaign.systemId);
+    void generateWelcome(llmFor(campaign.id), campaign.name, rules, trackUsage(campaign.id, "welcome").onUsage)
       // Пока генерировалось приветствие, кампанию могли удалить — не создаём «висячее» сообщение.
       .then((text) => {
         if (campaignsSvc.get(campaign.id) && conversationsSvc.listMessages(conv.id).length === 0) {
@@ -74,10 +92,18 @@ export function registerCampaignRoutes(app: FastifyInstance, deps: Pick<RouteDep
   });
 
   app.patch<IdParams>("/api/campaigns/:id", (req, reply) => {
-    const { id } = req.params;
+    const params = campaignParams.safeParse(req.params);
+    if (!params.success) return reply.code(400).send({ error: "Проверьте адрес кампании." });
+    const { id } = params.data;
     const parsed = CampaignPatchSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
-    const updated = campaignsSvc.update(id, parsed.data);
+    if (!parsed.success) return reply.code(400).send({ error: validationMessage(parsed.error) });
+    let updated;
+    try {
+      updated = campaignsSvc.update(id, parsed.data);
+    } catch (error) {
+      if (error instanceof InvalidSystemError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
     if (!updated) return reply.code(404).send({ error: "кампания не найдена" });
     return updated;
   });

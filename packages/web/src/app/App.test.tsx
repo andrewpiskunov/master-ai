@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { App } from "./App.js";
 
+vi.mock("../api/systems.js", () => ({ systemsApi: { list: vi.fn().mockResolvedValue([]) } }));
 vi.mock("../api/client.js", () => ({
   api: {
     listCampaigns: vi.fn().mockResolvedValue([]),

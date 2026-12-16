@@ -12,7 +12,6 @@ import { UsageService } from "./services/usage.js";
 import { TransferService } from "./services/transfer.js";
 import { MediaService } from "./services/media.js";
 import { WorkshopImageService } from "./services/workshop-images.js";
-import { GameSystemService } from "./services/game-systems.js";
 import { AudioService } from "./services/audio.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
@@ -65,7 +64,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     usageSvc,
     mediaSvc,
     workshopImagesSvc,
-    systemsSvc: new GameSystemService(deps.db),
+    systemsSvc: campaignsSvc.systems,
     audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
     brainstormSvc,
     linksSvc: new LinkService(deps.db),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
-import { gameLogText, getDocumentType, type Document } from "@master-ai/shared";
+import { gameLogText, getDocumentType, type Campaign, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
@@ -109,7 +109,7 @@ export function PlaySession() {
   const docRef = useRef<Document | null>(null);
   docRef.current = doc;
   const [docs, setDocs] = useState<Document[]>([]);
-  const [campaignName, setCampaignName] = useState("");
+  const [campaign, setCampaign] = useState<Campaign | null>();
   const [tab, setTab] = useState<"scenario" | "docs" | "combat" | "images" | "rules">("scenario");
   const [imageTargetId, setImageTargetId] = useState<string | undefined>();
   const [imagesRevision, setImagesRevision] = useState(0);
@@ -156,8 +156,8 @@ export function PlaySession() {
     let current = true;
     const version = ++imageRefreshVersion.current;
     setDocs([]);
-    setCampaignName("");
-    api.getCampaign(campaignId).then((c) => { if (current) setCampaignName(c.name); }).catch(() => {});
+    setCampaign(undefined);
+    api.getCampaign(campaignId).then((c) => { if (current) setCampaign(c); }).catch(() => { if (current) setCampaign(null); });
     api.listCampaignDocuments(campaignId).then((result) => { if (current && version === imageRefreshVersion.current) setDocs(result); }).catch(() => {});
     return () => { current = false; };
   }, [campaignId]);
@@ -410,7 +410,7 @@ export function PlaySession() {
       <header className="play-head">
         <div className="play-head-title">
           <strong>{doc.title}</strong>
-          <span className="play-head-campaign">{campaignName}</span>
+          <span className="play-head-campaign">{campaign?.name}</span>
         </div>
         <div className="play-head-right">
           <span className="play-badge">● PLAY MODE</span>
@@ -558,7 +558,7 @@ export function PlaySession() {
             </div>
 
             <div className="play-content" style={{ display: tab === "rules" ? undefined : "none" }}>
-              <RulesPanel campaignId={campaignId!} />
+              <RulesPanel campaign={campaign} />
             </div>
           </div>
         </aside>

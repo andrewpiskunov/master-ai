@@ -5,10 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Campaign } from "@master-ai/shared";
 import { ManageCampaign } from "./ManageCampaign.js";
 import { api } from "../../api/client.js";
+import { systemsApi } from "../../api/systems.js";
 import { ToastProvider } from "../../ui/toast.js";
 
 const { useCampaignMock } = vi.hoisted(() => ({ useCampaignMock: vi.fn() }));
 vi.mock("./shared.js", () => ({ useCampaign: useCampaignMock }));
+vi.mock("../../api/systems.js");
 vi.mock("../../api/client.js", () => ({
   api: { llmUsage: vi.fn(), llmConfig: vi.fn(), updateCampaign: vi.fn() },
 }));
@@ -20,6 +22,7 @@ const campaign: Campaign = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(systemsApi.list).mockResolvedValue([]);
   useCampaignMock.mockReturnValue({ campaignId: "c1", campaign, reloadCampaign: vi.fn() });
   vi.mocked(api.llmUsage).mockResolvedValue({
     total: { requests: 0, promptTokens: 0, completionTokens: 0, estimated: false, avgDurationMs: 0 },
@@ -38,6 +41,25 @@ function renderPage() {
     </ToastProvider>,
   );
 }
+
+describe("Выбор системы", () => {
+  it("скрывает черновики, подставляет название и оставляет подпись при отключении", async () => {
+    const system = { id: "island", name: "Остров", key: "island", builtin: true, edition: "", ruleCount: 0, updatedAt: "" };
+    vi.mocked(systemsApi.list).mockResolvedValue([{ ...system, status: "ready" }, { ...system, id: "test", name: "Черновик", status: "draft" }]);
+    vi.mocked(api.updateCampaign).mockResolvedValueOnce({ ...campaign, systemId: "island", system: "Остров" })
+      .mockResolvedValueOnce({ ...campaign, system: "Остров" });
+    renderPage();
+    await screen.findByRole("option", { name: "Остров" });
+    expect(screen.queryByText("Черновик")).not.toBeInTheDocument();
+    const select = screen.getByLabelText("Система для правил и ИИ");
+    await userEvent.selectOptions(select, "island");
+    expect(api.updateCampaign).toHaveBeenCalledWith("c1", { systemId: "island", system: null });
+    expect(screen.getByLabelText("Подпись системы в каталоге")).toHaveValue("Остров");
+    await userEvent.selectOptions(select, "");
+    expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { systemId: null, system: "Остров" });
+    expect(select).toHaveValue("");
+  });
+});
 
 describe("ManageCampaign: фактический CLI", () => {
   it("показывает Codex и его команду вместо жёстко заданного Claude", async () => {

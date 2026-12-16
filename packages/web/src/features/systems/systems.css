@@ -1,1 +1,33 @@
 /* Игровые системы и вкладка «Правила». */
+.system-select { margin-top: 16px; }
+.system-select select, .system-view input { width: 100%; }
+.system-select select { margin-top: 6px; }
+.systems-list { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0; }
+.systems-list button { flex: 1 1 220px; display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left; }
+.systems-list small { display: block; margin-top: 4px; }
+.systems-list button[aria-pressed="true"], .rule-heading[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--text-strong);
+  background: var(--accent-soft);
+}
+.system-view { line-height: 1.6; overflow-wrap: anywhere; }
+.system-view h2 { margin: 0 0 14px; }
+.system-view h2 small { font-size: 0.85rem; font-weight: 400; }
+.system-view h3 { margin-top: 20px; }
+.system-view summary { cursor: pointer; color: var(--accent-hover); padding-block: 4px; }
+.rules-list { list-style: none; padding: 0; margin: 0; }
+.rules-list > li { border-top: 1px solid var(--border-soft); padding-block: 4px; }
+.rules-list .rule-heading {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  white-space: normal;
+}
+.rule-heading svg, .rule-page { flex: none; }
+.rule-page { margin-left: auto; font-size: 0.85rem; }
+.rules-list .md { margin: 12px 8px; }
+.rule-snippet { font-size: 0.9rem; margin: 6px 12px 12px; }
+.system-source { margin-top: 22px; font-size: 0.8rem; }
+.system-source p { margin-top: 4px; }

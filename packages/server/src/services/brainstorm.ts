@@ -3,6 +3,7 @@ import type { LLMProvider } from "../llm/provider.js";
 import { parseProposals } from "../llm/parse-proposals.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { buildWorkshopContext } from "./workshop-context.js";
+import { buildSystemContext } from "./system-context.js";
 import { buildImageActionsContext, IMAGE_ACTIONS_PROMPT } from "./image-actions-context.js";
 
 // Разбор JSON-ответа с противоречиями (терпим к обрамлению текстом/фенсами).
@@ -114,7 +115,8 @@ export class BrainstormService {
     const documentImages = this.deps.media ? Object.fromEntries(existing.map((doc) => [doc.id, this.deps.media!.listForDocument(doc.id)])) : {};
     const context = buildWorkshopContext(existing, pending, userMessage, documentImages);
     const imageContext = this.deps.media ? `\n\n${buildImageActionsContext(existing, this.deps.media, storedHistory)}` : "";
-    const system = `${SYSTEM_PROMPT}${brief}${tone}${imageContext}\n\n${context}`;
+    const rules = buildSystemContext(campaigns.systems, campaign?.systemId, history);
+    const system = `${SYSTEM_PROMPT}${brief}${tone}${rules}${imageContext}\n\n${context}`;
 
     return { conversationId: conv.id, stream: llm.complete({ system, messages: history }, { ...this.track(campaignId, "workshop"), signal }) };
   }
@@ -229,13 +231,15 @@ export class BrainstormService {
       .join("\n")
       .slice(0, 4000);
     const text = proseMirrorToText(sess.contentJson).trim().slice(0, 4000);
+    const { campaigns } = this.deps;
+    const rules = buildSystemContext(campaigns.systems, campaigns.get(sess.campaignId)?.systemId);
 
     let out = "";
     for await (const chunk of llm.complete({
       system:
         "Ты — ассистент мастера НРИ. По логу и заметкам СЫГРАННОЙ сессии составь два блока по-русски. " +
         "(1) Блок ИТОГИ: 2–4 предложения — что произошло, ключевые решения игроков, изменения статусов, добыча. Живым языком, без списков. " +
-        "(2) С новой строки, начиная строго со слова «ЗАДЕЛ:», дай 2–4 зацепки для следующей сессии — незакрытые нити, реакции мира, назревающие угрозы. Каждую с новой строки как «- …».",
+        "(2) С новой строки, начиная строго со слова «ЗАДЕЛ:», дай 2–4 зацепки для следующей сессии — незакрытые нити, реакции мира, назревающие угрозы. Каждую с новой строки как «- …»." + rules,
       messages: [{ role: "user", content: `Лог сессии:\n${log || "(пусто)"}\n\nХод игры (чат с ИИ-мастером):\n${chatTail || "(пусто)"}\n\nЗаметки сессии:\n${text || "(пусто)"}` }],
     }, this.track(sess.campaignId, "session-summary"))) {
       out += chunk;

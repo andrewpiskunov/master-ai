@@ -1,0 +1,259 @@
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildApp } from "../app.js";
+import { createDb } from "../db/client.js";
+import { FakeProvider } from "../llm/fake.js";
+import { CampaignService } from "./campaigns.js";
+import { DocumentService } from "./documents.js";
+import { GameSystemService } from "./game-systems.js";
+import { buildSystemContext } from "./system-context.js";
+import { TransferService } from "./transfer.js";
+
+const tmp = fileURLToPath(new URL("../../../../.superpowers/tmp/", import.meta.url));
+const rules = "# Бой\n<!-- стр. 94 -->\n## Захват\nХватай на 1d6.\n## Защита\nБонус к КД при захвате.\n## Полёт\nБрось d20.";
+let dir: string;
+let svc: GameSystemService;
+let database: ReturnType<typeof createDb>;
+let app: ReturnType<typeof buildApp>;
+const llm = new FakeProvider(["ответ"]);
+const complete = vi.spyOn(llm, "complete");
+
+function write(key: string, text: string) {
+  const folder = join(dir, key);
+  mkdirSync(join(folder, "rules"), { recursive: true });
+  writeFileSync(join(folder, "system.json"), JSON.stringify({
+    meta: { name: "Остров" }, core: "ВЫЖИМКА", turnOrder: { kind: "free" },
+    checks: [{ id: "roll", name: "Удача", kind: "modifier", dice: "1d6", outcomes: [{ id: "ok", name: "Уцелел" }] }],
+    examples: [{ situation: "Шторм", answer: "ОБРАЗЕЦ" }],
+  }));
+  writeFileSync(join(folder, "rules", "01.md"), text);
+}
+
+beforeEach(() => {
+  mkdirSync(tmp, { recursive: true });
+  dir = mkdtempSync(join(tmp, "systems-"));
+  database = createDb(":memory:");
+  svc = new GameSystemService(database.db);
+  write("island", rules);
+  svc.syncBuiltin(dir);
+  complete.mockClear();
+  app = buildApp({ db: database.db, llm });
+});
+
+afterEach(async () => {
+  await app.close();
+  database.sqlite.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("Комплект и поиск", () => {
+  it("принимает обе поставляемые системы без файлов перевода", () => {
+    for (const id of ["universal", "dnd5e"]) {
+      mkdirSync(join(dir, id));
+      copyFileSync(new URL(`../../systems/${id}/system.json`, import.meta.url), join(dir, id, "system.json"));
+    }
+    svc.syncBuiltin(dir);
+    expect(svc.ready("dnd5e")?.checks).toHaveLength(5);
+    expect(svc.ready("dnd5e")?.meta.attribution).toContain("Wizards of the Coast LLC");
+    expect(svc.ready("dnd5e")?.sheets.npc.length).toBeGreaterThan(0);
+    expect(svc.ready("universal")?.core).toBe("");
+    expect(buildSystemContext(svc, "universal", [])).toBe("");
+  });
+
+  it("пропускает тот же хэш, обновляет индекс и сохраняет id при повторной загрузке", () => {
+    const toc = svc.get("island")!.toc;
+    const writes = () => database.sqlite.prepare("select total_changes()").pluck().get();
+    const before = writes();
+    svc.syncBuiltin(dir);
+    expect(writes()).toBe(before);
+    write("island", "# Море\nПаруса");
+    svc.syncBuiltin(dir);
+    expect(svc.search("island", "захват")).toHaveLength(0);
+    expect(svc.search("island", "парус")).toHaveLength(1);
+    write("island", rules);
+    svc.syncBuiltin(dir);
+    expect(svc.get("island")!.toc).toEqual(toc);
+    expect(svc.search("island", "захват")).toHaveLength(2);
+  });
+
+  it("изолирует ошибки JSON и правил, откатывает замену при сбое внутри транзакции", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      write("bad", rules);
+      writeFileSync(join(dir, "bad/system.json"), '{"meta":{}}');
+      write("island", "нет главы");
+      write("other", "# Лес\nДуб");
+      svc.syncBuiltin(dir);
+      expect(error).toHaveBeenCalledTimes(2);
+      expect(svc.ready("bad")).toBeUndefined();
+      expect(svc.search("other", "дуб")).toHaveLength(1);
+      expect(svc.search("island", "захват")).toHaveLength(2);
+      writeFileSync(join(dir, "island/rules/01.md"), Buffer.from([35, 32, 65, 10, 255]));
+      svc.syncBuiltin(dir);
+      expect(svc.search("island", "захват")).toHaveLength(2);
+      database.sqlite.exec("CREATE TRIGGER broken BEFORE INSERT ON system_rules BEGIN SELECT RAISE(ABORT, 'сбой'); END");
+      write("island", "# Новая\nТекст");
+      svc.syncBuiltin(dir);
+      expect(svc.search("island", "захват")).toHaveLength(2);
+      expect(svc.search("island", "текст")).toHaveLength(0);
+      expect(svc.ruleCount("island")).toBe(3);
+    } finally { error.mockRestore(); }
+  });
+
+  it("ищет по основам через OR, повышает вес пути, не принимает синтаксис FTS", () => {
+    expect(svc.search("island", 'как если можно что НЕИЗВЕСТНОЕ "захватом"* - OR () :^').map((r) => r.path[1])).toEqual(["Захват", "Защита"]);
+    expect(svc.search("island", "что можно если как")).toEqual([]);
+    expect(svc.search("island", "КД 1D6 d20")).toHaveLength(3);
+    expect(svc.search("island", "полетом")[0].path).toEqual(["Бой", "Полёт"]);
+    expect(svc.search("island", "бой")).toHaveLength(3);
+  });
+
+  it("находит раздел в первой пятёрке для 30 вопросов на небольшом тестовом комплекте", () => {
+    const cases = [
+      ["Концентрация", "После урона проверьте Телосложение.", "Как сбить концентрацию мага?"],
+      ["Захват", "Схваченный не может двигаться.", "Как освободиться от захвата?"],
+      ["Падение", "Высота определяет урон.", "Как считать урон при падении?"],
+      ["Отдых", "Долгий отдых занимает ночь.", "Что восстанавливается после долгого отдыха?"],
+      ["Критическое попадание", "Бросьте дополнительные кубы урона.", "Что удваивается на критическом попадании?"],
+      ["Спасброски от смерти", "Считайте успехи и провалы отдельно.", "Что при единице на спасброске от смерти?"],
+      ["Временные хиты", "Новый запас заменяет старый.", "Складываются ли временные хиты?"],
+      ["Помеха", "Преимущество устраняет помеху.", "Как быть с преимуществом и двумя помехами?"],
+      ["Укрытие", "Половина даёт бонус к КД.", "Что даёт половинное укрытие?"],
+      ["Уязвимость", "Урон увеличивается.", "Если есть уязвимость к холоду, сколько урона?"],
+      ["Сопротивление", "Уменьшите урон вдвое.", "Как округлить урон при сопротивлении?"],
+      ["Инициатива", "При равенстве договоритесь о порядке.", "У двоих равная инициатива, кто ходит первым?"],
+      ["Истощение", "Каждый уровень добавляет эффект.", "Как снять уровень истощения?"],
+      ["Реакция", "Возвращается в начале хода.", "Когда можно снова потратить реакцию?"],
+      ["Бонусное действие", "Одно за ход.", "Можно ли два бонусных действия?"],
+      ["Рывок", "Увеличивает запас движения.", "Что со скоростью после рывка?"],
+      ["Сложная местность", "Расход движения повышен.", "Как пройти по сложной местности?"],
+      ["Скрытность", "Проверка Ловкости против Восприятия.", "Чем проверяют скрытность?"],
+      ["Атаки по возможности", "Реакция на уход из зоны досягаемости.", "Когда выход из досягаемости вызывает атаку?"],
+      ["Заклинания", "Расходуйте подходящую ячейку.", "Можно ли усилить заклинание ячейкой выше?"],
+      ["Заговоры", "Не расходуют ячейки.", "Нужны ли ячейки для заговоров?"],
+      ["Невидимость", "Скрывает от обычного зрения.", "Как обнаружить цель под невидимостью?"],
+      ["Тёмное зрение", "В темноте не различает цвета.", "Видно ли цвета с темным зрением?"],
+      ["Пассивная проверка", "Учитывайте бонусы к проверке.", "Как подсчитать пассивную проверку Восприятия?"],
+      ["Состязание", "Сравните результаты проверок.", "Что значит ничья в состязании?"],
+      ["Утопление", "Сколько можно задерживать дыхание, зависит от Телосложения.", "Надолго ли хватит дыхания под водой?"],
+      ["Отравление", "Даёт помеху на проверки.", "Какие помехи при отравлении?"],
+      ["Уклонение", "Защищает от видимого противника.", "Когда перестаёт действовать уклонение?"],
+      ["Стабилизация", "Проверка Медицины.", "Какая СЛ Медицины для стабилизации?"],
+      ["Скорость полёта", "Без опоры есть риск упасть.", "Что если скорость полета снизилась до нуля?"],
+    ];
+    write("sample", "# Примеры\n" + cases.map(([title, body]) => `## ${title}\n${body}`).join("\n"));
+    svc.syncBuiltin(dir);
+    for (const [title, , query] of cases) {
+      expect.soft(svc.search("sample", query, 5).map((rule) => rule.path[1]), query).toContain(title);
+    }
+  });
+
+  it("возвращает оглавление, оригинальные фрагменты и полный текст только в своей системе", async () => {
+    write("other", "# Примеры\n" + Array.from({ length: 25 }, (_, i) => `## ${i}\nПолет\n`).join(""));
+    svc.syncBuiltin(dir);
+    const base = "/api/systems/island";
+    expect((await app.inject("/api/systems")).json()).toContainEqual(expect.objectContaining({ id: "island", key: "island", ruleCount: 3 }));
+    const { toc, definition } = (await app.inject(base)).json();
+    expect(definition.core).toBe("ВЫЖИМКА");
+    expect(toc[0]).not.toHaveProperty("text");
+    const hits = (await app.inject(base + "/rules?q=1d6")).json();
+    expect(hits).toEqual([{ ...toc[0], snippet: "Хватай на 1d6." }]);
+    expect((await app.inject(base + "/rules/" + toc[0].id)).json()).toEqual({ ...toc[0], text: "Хватай на 1d6." });
+    expect((await app.inject("/api/systems/other/rules/" + toc[0].id)).statusCode).toBe(404);
+    expect((await app.inject("/api/systems/other/rules?q=" + encodeURIComponent("полёт"))).json()).toHaveLength(20);
+    for (const suffix of ["", "?q=%20", "?q=a&q=b", "?q=" + "a".repeat(501)]) {
+      expect((await app.inject(base + "/rules" + suffix)).statusCode).toBe(400);
+    }
+    expect((await app.inject("/api/systems/unknown")).statusCode).toBe(404);
+  });
+});
+
+describe("Выбор и перенос", () => {
+  it("сохраняет подпись, разрешает снять выбор и отвергает черновики и неизвестные системы", async () => {
+    database.sqlite.exec("INSERT INTO game_systems SELECT 'draft',NULL,'draft',definition,NULL,created_at,updated_at FROM game_systems");
+    const url = "/api/campaigns";
+    const create = (systemId: unknown) => app.inject({ url, method: "POST", payload: { name: "Мир", systemId } });
+    for (const id of ["draft", "missing", 42]) expect((await create(id)).statusCode).toBe(400);
+    const campaign = (await create("island")).json();
+    expect(campaign).toMatchObject({ systemId: "island", system: "Остров" });
+    const patch = (systemId: string | null, system?: string) => app.inject({ url: url + "/" + campaign.id, method: "PATCH", payload: { systemId, system } });
+    expect((await patch("draft")).statusCode).toBe(400);
+    expect((await patch(null)).json()).toMatchObject({ systemId: null, system: "Остров" });
+    expect((await patch("island", "Своя")).json()).toMatchObject({ systemId: "island", system: "Своя" });
+    expect((await patch("island", " ")).json().system).toBe("Остров");
+  });
+
+  it("восстанавливает доступный ключ, без системы импортирует с прежней подписью", () => {
+    const transfer = new TransferService(database.db);
+    const campaign = new CampaignService(database.db).create({ name: "Мир", systemId: "island" });
+    const data = transfer.export(campaign.id)!;
+    expect(transfer.import(data).systemId).toBe("island");
+    const other = createDb(":memory:");
+    try {
+      expect(new TransferService(other.db).import(data)).toMatchObject({ system: "Остров", systemId: null });
+    } finally { other.sqlite.close(); }
+  });
+});
+
+describe("Контекст системы", () => {
+  it("добавляет предыдущий вопрос только при коротком запросе без совпадений", () => {
+    const context = (last: string) => buildSystemContext(svc, "island", [
+      { role: "user", content: "захват" }, { role: "assistant", content: "Полёт" }, { role: "user", content: last },
+    ]);
+    expect(context("А если?")).toContain("Хватай на 1d6");
+    expect(context("А если?")).not.toContain("Брось d20");
+    expect(context("Полёт")).not.toContain("Хватай на 1d6");
+    expect(context("вопрос ".repeat(20))).toContain("не найдены");
+    write("island", "# Море\n" + Array.from({ length: 7 }, (_, i) => `## Ветер ${i}\n${"а".repeat(2980)}\n`).join(""));
+    svc.syncBuiltin(dir);
+    const long = context("ветер");
+    // Разделы идут целиком: сколько поместилось, столько и передано.
+    expect(long.match(/Море → Ветер/g)).toHaveLength(3);
+    expect(long.match(/а{2980}/g)).toHaveLength(3);
+    expect(long).not.toContain("…");
+  });
+
+  it("передаёт правила трём помощникам, а в приветствие и итоги только выжимку", async () => {
+    const post = (url: string, payload: Record<string, unknown> = {}) => app.inject({ method: "POST", url, payload });
+    const campaign = (await post("/api/campaigns", { name: "Мир", systemId: "island", description: "Домашняя удача" })).json();
+    const documents = new DocumentService(database.db);
+    const note = documents.create({ campaignId: campaign.id, title: "Заметка", type: "note" });
+    const session = documents.create({ campaignId: campaign.id, title: "Сессия", type: "session" });
+    const message = "Захваты";
+    await post(`/api/campaigns/${campaign.id}/brainstorm`, { message });
+    await post(`/api/documents/${note.id}/assistant`, { message });
+    await post(`/api/documents/${session.id}/assistant`, { message, mode: "game" });
+    await post(`/api/documents/${session.id}/next-session`);
+    const prompts = complete.mock.calls.map(([input]) => input.system!);
+    expect(prompts).toHaveLength(5);
+    for (const prompt of prompts) expect(prompt).toContain("ВЫЖИМКА");
+    for (const prompt of [prompts[0], prompts[4]]) expect(prompt).not.toMatch(/ОБРАЗЕЦ|Уцелел|Хватай/);
+    for (const prompt of prompts.slice(1, 4)) {
+      expect(prompt).toContain("Бой → Захват, стр. 94");
+      expect(prompt).toContain("Уцелел");
+      expect(prompt).toContain("ОБРАЗЕЦ");
+      expect(prompt).toContain("Домашние правила из брифа важнее");
+      expect(prompt).toContain("Домашняя удача");
+    }
+    expect(prompts[3]).not.toContain("1d4 урона");
+    expect(prompts[3]).toContain("Образец правильного ответа");
+  });
+
+  it("без выбора оставляет прежний игровой образец, подпись не меняет промпт", async () => {
+    expect(buildSystemContext(svc, null, [])).toBe("");
+    expect(buildSystemContext(svc, undefined)).toBe("");
+    const campaigns = new CampaignService(database.db);
+    const campaign = campaigns.create({ name: "Мир", system: "Остров" });
+    const session = new DocumentService(database.db).create({ campaignId: campaign.id, type: "session", title: "Вход" });
+    const ask = () => app.inject({ method: "POST", url: `/api/documents/${session.id}/assistant`, payload: { message: "Захват", mode: "game" } });
+    await ask();
+    campaigns.update(campaign.id, { system: null });
+    await ask();
+    const prompts = complete.mock.calls.map(([input]) => input.system!);
+    expect(prompts[0]).toContain("Восприятие СЛ 13");
+    expect(prompts[0]).not.toContain("ВЫЖИМКА");
+    expect(prompts[1]).toEqual(prompts[0]);
+  });
+});

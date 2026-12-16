@@ -132,3 +132,7 @@ export const SystemRuleSchema = z.object({
   text: z.string(),
 });
 export type SystemRule = z.infer<typeof SystemRuleSchema>;
+
+export type RuleHeading = Omit<SystemRule, "text">;
+export type RuleHit = RuleHeading & { snippet: string };
+export type GameSystemDetails = { id: string; definition: GameSystem; toc: RuleHeading[] };
