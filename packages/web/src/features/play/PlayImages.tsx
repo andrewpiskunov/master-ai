@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Image, Monitor, RefreshCw, X } from "lucide-react";
 import { type Document, type ImageAttachment } from "@master-ai/shared";
+import { Switch } from "../../ui/Controls.js";
 import { api } from "../../api/client.js";
 import { ImagePreview } from "../images/ImageViewer.js";
 import { imageError } from "../images/useImageDraft.js";
@@ -39,7 +40,6 @@ export function PlayImages(props: Props) {
 
 function EntityImages({ campaignId, documents, session, initialDocumentId, playerScreen, refreshKey, onRefreshEntities }: Props) {
   const deleted = useDeletedImageIds();
-  const captionId = useId();
   const entities = useMemo(() => {
     const byId = new Map(documents.filter((doc) => doc.campaignId === campaignId).map((doc) => [doc.id, doc]));
     if (session.campaignId === campaignId) byId.set(session.id, session);
@@ -90,14 +90,13 @@ function EntityImages({ campaignId, documents, session, initialDocumentId, playe
     {playerScreen.error && <p className="play-images-error" role="alert">{playerScreen.error}</p>}
 
     {selected && <EntityImagePicker entities={entities} selected={selected} preview={images[0]} onOpen={onRefreshEntities} onSelect={(id) => setChoice({ id, settled: true })} />}
-    <label className="play-images-caption" htmlFor={captionId}>
-      <input id={captionId} type="checkbox" checked={captionVisible} onChange={(event) => {
-        const visible = event.target.checked;
+    <div className="play-images-caption">
+      <Switch label="Показывать название изображения игрокам" checked={captionVisible} onChange={(visible) => {
         setCaptionVisible(visible);
         if (playerScreen.image) playerScreen.show(playerScreen.image, visible);
       }} />
       <span>Показывать название изображения игрокам</span>
-    </label>
+    </div>
 
     {loading ? <div className="play-images-empty" role="status"><Image size={24} strokeWidth={1.2} /><p>Загружаем изображения…</p></div>
       : error ? <div className="play-images-empty"><p className="play-images-error" role="alert">{error}</p><button type="button" className="btn-ghost" aria-label="Повторить загрузку изображений" onClick={() => setReload((value) => value + 1)}><RefreshCw size={13} /> Повторить загрузку</button></div>

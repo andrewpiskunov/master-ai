@@ -37,15 +37,18 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 it("подставляет модификатор личного листа, позволяет исправить формулу и не бросает до нажатия", () => {
   setup("ability", "Сила (Атлетика), СЛ 13");
+  expect(screen.getByRole("heading", { name: "Сила (Атлетика)" })).toBeVisible();
+  expect(screen.getByLabelText("Сложность")).toHaveValue(13);
   expect(formula()).toHaveValue("1d20+2");
   expect(current()).toBeNull();
   const random = vi.spyOn(Math, "random").mockReturnValue(0.45);
+  fireEvent.click(button("Изменить формулу"));
   fireEvent.change(formula(), { target: { value: "d20+3" } });
   expect(random).not.toHaveBeenCalled();
-  fireEvent.click(button("Бросить"));
+  fireEvent.click(button(/^Бросить/));
   expect(current()).toHaveTextContent("Дозор отстал");
   fireEvent.change(formula(), { target: { value: "нет" } });
-  fireEvent.click(button("Бросить"));
+  fireEvent.click(button(/^Бросить/));
   expect(screen.getByRole("alert")).toHaveTextContent("Проверьте формулу");
   expect(current()).toBeNull();
 });
@@ -53,7 +56,8 @@ it("подставляет модификатор личного листа, п�
 it("без checkId не угадывает проверку, при двух полях не выбирает модификатор", () => {
   setup(null, "Сила или Ловкость, d20");
   expect(screen.queryByLabelText("Формула броска")).toBeNull();
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "ability" } });
+  fireEvent.click(button("Проверка"));
+  fireEvent.click(screen.getByRole("option", { name: "Проверка" }));
   expect(formula()).toHaveValue("1d20");
 });
 
@@ -96,7 +100,7 @@ it("в пуле считает кубы не ниже порога, допуск
   setup("pool");
   expect(formula()).toHaveValue("4d10");
   vi.spyOn(Math, "random").mockReturnValueOnce(0.6).mockReturnValueOnce(0.95).mockReturnValue(0.5);
-  fireEvent.click(button("Бросить"));
+  fireEvent.click(button(/^Бросить/));
   expect(screen.getByRole("status")).toHaveTextContent("Успехов 2");
   expect(current()).toHaveTextContent("Дозор отстал");
   fireEvent.click(button("Бросили на столе"));
@@ -114,4 +118,23 @@ it("для d100 проверяет равенство навыку и превы
   expect(current()).toHaveTextContent("Успех");
   fireEvent.change(value, { target: { value: "61" } });
   expect(current()).toHaveTextContent("Провал");
+});
+
+it("показывает подпись пустой сложности, сокращает её после ввода и позволяет изменить порог", async () => {
+  setup("ability", "Ловкость");
+  const field = screen.getByRole("spinbutton", { name: "Сложность" });
+  expect(field).toHaveValue(null);
+  expect(screen.getByText("Сложность")).toBeVisible();
+  await userEvent.type(field, "15");
+  await userEvent.tab();
+  expect(screen.getByText("СЛ")).toBeVisible();
+  expect(field).toHaveValue(15);
+  fireEvent.click(button("Бросили на столе"));
+  fireEvent.change(screen.getByLabelText("Итог со стола"), { target: { value: "14" } });
+  expect(current()).toHaveTextContent("Провал");
+  await userEvent.clear(field);
+  expect(screen.getByText("Сложность")).toBeVisible();
+  expect(current()).toBeNull();
+  await userEvent.type(field, "14");
+  expect(current()).toHaveTextContent("Успех");
 });

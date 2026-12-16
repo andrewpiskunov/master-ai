@@ -1,4 +1,5 @@
 import { useId, useRef } from "react";
+import { IconButton } from "../../ui/Controls.js";
 import { ImagePlus, X } from "lucide-react";
 import type { ImageAttachment } from "@master-ai/shared";
 import type { ImageDraft } from "./useImageDraft.js";
@@ -11,7 +12,7 @@ export function MessageImages({ images }: { images?: ImageAttachment[] }) {
   ))}</div>;
 }
 
-export function ImageAttachments({ draft, disabled = false }: { draft: ImageDraft; disabled?: boolean }) {
+export function ImageAttachments({ draft, disabled = false, compact = false }: { draft: ImageDraft; disabled?: boolean; compact?: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const hintId = useId();
   return <div className="image-attachments">
@@ -23,9 +24,11 @@ export function ImageAttachments({ draft, disabled = false }: { draft: ImageDraf
       </li>)}
     </ul>}
     <div className="image-attach-bar">
-      <button type="button" className="btn-ghost image-attach-button" disabled={disabled} aria-describedby={hintId} onClick={() => fileRef.current?.click()}><ImagePlus size={14} /> Изображение</button>
-      <span id={hintId} className="image-paste-hint">или вставьте ⌘V / Ctrl+V · до 4 × 10 МБ</span>
-      <input ref={fileRef} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="Выбрать изображения" disabled={disabled} onChange={(e) => {
+      {compact ? <IconButton label="Добавить изображение" disabled={disabled} aria-describedby={hintId}
+        onClick={() => fileRef.current?.click()}><ImagePlus size={16} /></IconButton> :
+      <button type="button" className="btn-ghost image-attach-button" disabled={disabled} aria-describedby={hintId} onClick={() => fileRef.current?.click()}><ImagePlus size={14} /> Изображение</button>}
+      <span id={hintId} className={compact ? "sr-only" : "image-paste-hint"}>или вставьте ⌘V / Ctrl+V · до 4 × 10 МБ</span>
+      <input ref={fileRef} tabIndex={compact ? -1 : undefined} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="Выбрать изображения" disabled={disabled} onChange={(e) => {
         if (e.target.files) draft.addFiles(e.target.files);
         e.target.value = "";
       }} />

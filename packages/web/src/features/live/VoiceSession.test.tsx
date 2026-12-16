@@ -9,6 +9,8 @@ import { liveApi } from "../../api/live.js";
 import { speechApi } from "../../api/speech.js";
 import { systemsApi } from "../../api/systems.js";
 import { ToastProvider } from "../../ui/toast.js";
+import { Transcript } from "./LivePanel.js";
+import { reviewApi } from "./TranscriptReviewApi.js";
 import { PlaySession } from "../play/PlaySession.js";
 import { musicScene } from "../audio/music-scene.js";
 import { TestBroadcastChannel, fixtureChannelId } from "../play/player-screen.test-utils.js";
@@ -77,7 +79,7 @@ it("окно модели поверх игры и под уведомления
   document.head.append(styles);
   onTestFinished(() => styles.remove());
   await play();
-  click("Голос");
+  click("Включить голос");
   const panel = screen.getByRole("region", { name: "Голосовой режим" });
   await userEvent.click(await within(panel).findByRole("button", { name: "Сменить" }));
   const dialog = screen.getByRole("dialog", { name: "Речевая модель" });
@@ -103,11 +105,14 @@ it.each([false, true])("создаёт следующую сессию один 
   vi.mocked(liveApi.analyze).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
   vi.mocked(api.nextSession).mockReturnValue(new Promise(() => {}));
   await play();
-  click("Голос");
-  fireEvent.click(screen.getByLabelText(/Все участники/));
   click("Включить голос");
-  await screen.findByText("Пауза");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
   act(() => audio.talk(0, 0, 0, 45));
+  click("Меню сессии");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Завершить встречу" }));
+  expect(api.nextSession).not.toHaveBeenCalled();
   click("Завершить встречу");
   expect(screen.getByText(/Дослушиваем/)).toBeVisible();
   await act(async () => audio.talk(0, 0, 45));
@@ -150,10 +155,10 @@ it("объединяет журнал по времени, меняет важн
 
 it("не передаёт голос экрану игроков, скрывает заметки и панель при показе, оставляет паузу", async () => {
   const { container, unmount } = await play();
-  click("Голос");
-  fireEvent.click(screen.getByLabelText(/Все участники/));
   click("Включить голос");
-  await screen.findByText("Пауза");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
   const input = screen.getByLabelText("Сообщение ИИ-мастеру");
   input.focus();
   fireEvent.keyDown(input, { code: "KeyH", altKey: true });
@@ -173,14 +178,18 @@ it("не передаёт голос экрану игроков, скрывае
   await screen.findByText("Добавлено в журнал");
   expect(container.querySelector(".game-log")).toHaveTextContent("Секретная подсказка");
   expect(api.startAssistant).not.toHaveBeenCalled();
-  click("Расшифровка");
+  click("Слушаю");
+  click("Вся расшифровка");
   expect(screen.getByText("Фраза игроков")).toHaveClass("muted");
-  fireEvent.change(screen.getByLabelText(/Кто говорит/), { target: { value: "Астрид" } });
+  fireEvent.click(screen.getByLabelText(/Кто говорит/));
+  fireEvent.click(screen.getByRole("option", { name: "Астрид" }));
   await waitFor(() => expect(screen.getByLabelText(/Кто говорит/)).toHaveValue("Астрид"));
   expect(liveApi.edit).toHaveBeenCalledWith("s", "u", { speaker: "Астрид" });
-  click("Всё видно");
+  click("Закрыть");
+  click("Меню сессии");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Скрыть секреты от игроков" }));
   expect(container).not.toHaveTextContent(/Секретная подсказка|Фраза игроков|Тайное событие/);
-  expect(container.querySelector(".play-head")).toHaveTextContent("Микрофоны включены");
+  expect(container.querySelector(".play-head")).toHaveTextContent("Слушаю");
   const channel = TestBroadcastChannel.instances.find((c) => c.name.includes(fixtureChannelId))!;
   act(() => channel.onmessage?.({ data: { type: "ready", channelId: fixtureChannelId } } as MessageEvent));
   const blank = { type: "state", channelId: fixtureChannelId, image: null, captionVisible: false };
@@ -195,21 +204,24 @@ it("передаёт сцену плееру только после включ�
   const onScene = vi.fn();
   const disconnect = musicScene.connect(onScene);
   try {
-    click("Голос");
-    fireEvent.click(screen.getByLabelText(/Все участники/));
     click("Включить голос");
-    await screen.findByText("Пауза");
-    click("Подскажи сейчас");
+    fireEvent.click(screen.getByLabelText(/Все участники/));
+    click("Начать слушать");
+    await screen.findByText("Слушаю");
+    click("Слушаю"); click("Подсказать сейчас");
     await screen.findByText("Секретная подсказка");
     expect(onScene).not.toHaveBeenCalled();
+    click("Управление музыкой");
     const control = screen.getByRole("switch", { name: "Подбирать самой" });
     expect(screen.queryByText("Музыка сама")).toBeNull();
     fireEvent.click(control);
     await waitFor(() => expect(control).toBeChecked());
+    fireEvent.keyDown(window, { key: "Escape" });
     vi.mocked(liveApi.analyze).mockResolvedValueOnce({ ...result, sceneChecked: false, hints: [] });
-    await act(async () => { click("Подскажи сейчас"); });
+    click("Слушаю");
+    await act(async () => { click("Подсказать сейчас"); });
     expect(onScene).not.toHaveBeenCalled();
-    click("Подскажи сейчас");
+    click("Слушаю"); click("Подсказать сейчас");
     await waitFor(() => expect(onScene).toHaveBeenCalledWith(result.scene, result.moment));
     expect(liveApi.settings).toHaveBeenCalledWith("s", { ...state.settings, music: true });
     fireEvent.click(screen.getAllByRole("button", { name: "Скрыть" })[0]);
@@ -220,11 +232,12 @@ it("передаёт сцену плееру только после включ�
 it("сохраняет реплику при сбое удаления и останавливает микрофоны до очистки расшифровки", async () => {
   await play();
   vi.mocked(liveApi.remove).mockRejectedValueOnce(new Error());
-  click("Голос");
-  fireEvent.click(screen.getByLabelText(/Все участники/));
   click("Включить голос");
-  await screen.findByText("Пауза");
-  click("Расшифровка");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
+  click("Слушаю");
+  click("Вся расшифровка");
   fireEvent.click(screen.getByRole("button", { name: /Удалить реплику/ }));
   await screen.findByText(/Не удалось изменить расшифровку/);
   expect(screen.getByText("Фраза игроков")).toBeInTheDocument();
@@ -246,8 +259,8 @@ it("показывает пропуск отдельно, отменяет пр�
   const missed = { ...state.utterances[0], id: "m", missed: true, text: "Ранняя фраза" };
   vi.mocked(liveApi.state).mockResolvedValue({ ...state, utterances: [missed, ...state.utterances] });
   await play();
-  click("Голос");
-  click("Расшифровка");
+  click("Включить голос");
+  click("Вся расшифровка");
   expect(screen.getByText("Не анализировалось")).toBeVisible();
   expect(screen.getByText("Вне игры")).toBeVisible();
   click("Вернуть в игру");
@@ -273,21 +286,40 @@ it("показывает пропуск отдельно, отменяет пр�
 
 it("при очистке из другого окна останавливает микрофоны даже в тишине, снимает подсказки и получает новое поколение", async () => {
   const view = await play();
-  click("Голос");
-  fireEvent.click(screen.getByLabelText(/Все участники/));
   click("Включить голос");
-  await screen.findByText("Пауза");
-  click("Подскажи сейчас");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Начать слушать");
+  await screen.findByText("Слушаю");
+  click("Слушаю"); click("Подсказать сейчас");
   await screen.findByText("Секретная подсказка");
   const channel = TestBroadcastChannel.instances.find((c) => c.name === "master-ai:voice-clear:s")!;
   vi.mocked(liveApi.state).mockResolvedValue({ ...state, utterances: [], epoch: 1 });
   await act(async () => { channel.onmessage?.({ data: 1 } as MessageEvent); });
   expect(a.track.stop).toHaveBeenCalledOnce();
   expect(screen.getByText(/Расшифровку удалили/)).toBeVisible();
-  click("Расшифровка");
+  click("Вся расшифровка");
   expect(screen.getByText("Реплик пока нет.")).toBeVisible();
-  click("Подсказки");
+  fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByText("Секретная подсказка")).toBeNull();
   view.unmount();
   expect(channel.closed).toBe(true);
+});
+
+it("повторяет загрузку старых реплик и возвращается к последним без потери текста", async () => {
+  const first = state.utterances[0];
+  const lines = Array.from({ length: 200 }, (_, i) => ({ ...first, id: "u" + i, text: "Речь " + i }));
+  const page = vi.spyOn(reviewApi, "page").mockRejectedValueOnce(new Error()).mockResolvedValueOnce({
+    lines: [{ ...first, text: "Начало игры" }], earlier: false, later: true, speakers: [],
+  });
+  onTestFinished(() => { page.mockRestore(); });
+  render(<Transcript sessionId="s" lines={lines} setLines={vi.fn()} documents={[]} clear={vi.fn()} />);
+  fireEvent.click(screen.getByText("Раньше"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить реплики");
+  expect(screen.getByText("Речь 199")).toBeVisible();
+  fireEvent.click(screen.getByText("Раньше"));
+  expect(await screen.findByText("Начало игры")).toBeVisible();
+  expect(page).toHaveBeenLastCalledWith("s", {}, { direction: "before", at, cursorId: "u0" }, expect.any(AbortSignal));
+  expect(screen.queryByText("Раньше")).toBeNull();
+  fireEvent.click(screen.getByText("К последним репликам"));
+  expect(screen.getByText("Речь 199")).toBeVisible();
 });

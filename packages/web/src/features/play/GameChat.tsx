@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, Crown, Lock, Pencil, Plus, Send, Shield, Square, Star, Trash2, User, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, Lock, Pencil, Plus, ArrowUp, ArrowUpRight, MapPin, MessageCircle, Sparkles, Square, Star, Trash2, X } from "lucide-react";
 import { dedupeGameTail, extractLogBlock, mergeGameLog, parseGameSections, stripChoicePrompts, type LiveEvent, type MessageMeta, type ImageAttachment } from "@master-ai/shared";
+import { Button, IconButton, Loading, SearchField } from "../../ui/Controls.js";
+import { Popover } from "../../ui/Popover.js";
+import { Modal } from "../../ui/Modal.js";
 import "./GameChat.css";
 import { liveApi } from "../../api/live.js";
 import type { UpdateEvents } from "../live/useVoice.js";
@@ -173,11 +176,12 @@ export type GameChatState = ReturnType<typeof useGameChat>;
 export function GameChat({
   docId, campaignId, chat, pcs, npcs, documents, playerView,
   currentText, appliedBlocks, docUpdatedAt, onApply, onCreateEntity, onEditEntity,
-  mentions, onMentionClick, onImagesChange,
+  mentions, onMentionClick, onImagesChange, hintHost,
 }: {
   docId: string;
   campaignId?: string;
   chat: GameChatState;
+  hintHost?: (element: HTMLDivElement | null) => void;
   pcs: { id: string; title: string }[];
   npcs: { id: string; title: string }[];
   documents: { id?: string; title: string; type: string }[];
@@ -206,7 +210,6 @@ export function GameChat({
 
   // Сброс временных NPC-чипов и выбранного актора при смене документа.
   useEffect(() => { setExtraNpcs([]); setActor(MASTER); }, [docId]);
-  const [npcOpen, setNpcOpen] = useState(false);
   const [npcQuery, setNpcQuery] = useState("");
   const feedRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -245,16 +248,28 @@ export function GameChat({
   // Уже добавленные чипами NPC в списке не показываем — их незачем добавлять повторно.
   const npcResults = npcs
     .filter((n) => !extraNpcs.some((x) => x.id === n.id))
-    .filter((n) => !q || n.title.toLowerCase().includes(q))
-    .slice(0, 8);
+    .filter((n) => !q || n.title.toLowerCase().includes(q));
 
   // Пилюли сущностей показываем только мастеру («Всё видно») — в показе игрокам они выдают структуру кампании.
   const feedMentions = playerView ? undefined : mentions;
 
+  const actors: Actor[] = [MASTER, ...pcs.map((p) => ({ kind: "pc" as const, id: p.id, name: p.title })),
+    ...extraNpcs.map((p) => ({ kind: "npc" as const, id: p.id, name: p.title }))];
+  const visible = chat.messages.some((m) => m.role !== "user" ||
+    (!m.meta?.log && !m.content.startsWith(voiceLog) && !(playerView && m.content.startsWith(voiceNote))));
+  const inScene = documents.filter((d) => !playerView && d.title && currentText.includes(d.title));
+  const npc = inScene.find((d) => d.type === "npc");
+  const place = inScene.find((d) => d.type === "location");
+  const scene = inScene.find((d) => d.type === "scene");
+  const prompts = [
+    { icon: MessageCircle, text: npc ? "Что скажет " + npc.title + "?" : "Что скажет собеседник?" },
+    { icon: MapPin, text: place && !scene ? "Описать место «" + place.title + "»" : "Описать сцену" },
+    { icon: BookOpen, text: "Какую проверку предложить?" },
+  ];
   return (
     <div className="game-chat">
       <div
-        className="chat game-feed"
+        className="game-feed"
         ref={feedRef}
         onClickCapture={(e) => {
           if (!isPlainLinkClick(e) || !onMentionClick) return;
@@ -267,19 +282,33 @@ export function GameChat({
           onMentionClick(id);
         }}
       >
-        {chat.messages.length === 0 && !chat.busy && (
-          <p className="chat-empty">Выберите персонажа и опишите его действие — ИИ-мастер ответит. Чип «Мастер» — для вопросов без привязки к персонажу.</p>
+        <div className="game-conversation">
+        {!visible && !chat.busy && playerView && <p className="muted game-empty">В чате пока нет сообщений.</p>}
+        {!visible && !chat.busy && !playerView && (
+          <div className="game-welcome">
+            <div className="ui-stack">
+              <span className="ui-line"><Sparkles size={20} />ИИ-мастер</span>
+              <h1 className="page-title">Чем помочь в этой сцене?</h1>
+              <div className="ui-line muted"><MapPin size={16} />{[scene?.title, place?.title].filter(Boolean).join(" · ") ||
+                documents.find((d) => d.id === docId)?.title || "Текущая сессия"}</div>
+            </div>
+            <div className="ui-panel">{prompts.map(({ icon: Icon, text }) =>
+              <button type="button" key={text} className="ui-row" onClick={() => {
+                setInput(input ? input + "\n" + text : text);
+                textareaRef.current?.focus();
+              }}><Icon size={18} /><span title={text}>{text}</span><ArrowUpRight size={16} /></button>)}</div>
+          </div>
         )}
         {chat.messages.map((m, i) => m.role === "user" ? (
           (m.role === "user" && m.meta?.log) || m.content.startsWith(voiceLog) || (playerView && m.content.startsWith(voiceNote)) ? null :
           <div key={m.id ?? `i${i}`} className="msg gmsg-user" data-msg-id={m.id}>
-            <div className="msg-role">{m.meta?.actorName ?? "Мастер"}</div>
+            {!playerView && <div className="msg-role ui-line"><i className={"ui-dot actor-" + (m.meta?.actorKind ?? "master")} />{m.meta?.actorName ?? "Мастер"}</div>}
             <Markdown mentions={feedMentions}>{m.content}</Markdown>
             <AssistantMessageMedia campaignId={playerView ? undefined : campaignId} documentId={docId} meta={m.meta} onImagesChange={onImagesChange} />
           </div>
         ) : (
           <div key={m.id ?? `i${i}`} className="msg gmsg-ai" data-msg-id={m.id}>
-            <div className="msg-role">ИИ-мастер</div>
+            <div className="msg-role ui-line"><Sparkles size={16} />ИИ-мастер</div>
             <AssistantMessageMedia campaignId={playerView ? undefined : campaignId} documentId={docId} meta={m.meta} onImagesChange={onImagesChange} />
             {m.content ? (() => {
               // По контракту log-блок завершает ответ; если модель дописала сцену после него,
@@ -330,54 +359,21 @@ export function GameChat({
               </>
               );
             })() : chat.busy && i === chat.messages.length - 1 ? (
-              <div className="typing" aria-label="ИИ печатает"><span></span><span></span><span></span></div>
+              <Loading>ИИ печатает…</Loading>
             ) : null}
           </div>
         ))}
-      </div>
-
-      <div className="game-actors">
-        {pcs.map((p) => (
-          <button key={p.id} type="button" className={`actor-chip actor-chip-pc${actor.id === p.id ? " active" : ""}`}
-            title="Персонаж игрока"
-            onClick={() => setActor({ kind: "pc", id: p.id, name: p.title })}><Shield size={12} strokeWidth={2.1} /> {p.title}</button>
-        ))}
-        {extraNpcs.map((n) => (
-          <button key={n.id} type="button" className={`actor-chip actor-chip-npc${actor.id === n.id ? " active" : ""}`}
-            title="NPC"
-            onClick={() => setActor({ kind: "npc", id: n.id, name: n.title })}><User size={12} strokeWidth={2.1} /> {n.title}</button>
-        ))}
-        <div className="actor-npc">
-          <button type="button" className="actor-chip actor-add" onClick={() => setNpcOpen((v) => !v)}><Plus size={13} /> NPC</button>
-          {npcOpen && (
-            <div className="actor-npc-pop">
-              <input autoFocus placeholder="Найти NPC…" value={npcQuery} onChange={(e) => setNpcQuery(e.target.value)} />
-              <div className="actor-npc-list">
-                {npcResults.map((n) => (
-                  <button key={n.id} type="button" onClick={() => {
-                    setExtraNpcs((prev) => (prev.some((x) => x.id === n.id) ? prev : [...prev, n]));
-                    setActor({ kind: "npc", id: n.id, name: n.title });
-                    setNpcOpen(false);
-                    setNpcQuery("");
-                  }}>{n.title}</button>
-                ))}
-                {!npcResults.length && <p className="muted">Не найдено</p>}
-              </div>
-            </div>
-          )}
+        <div className="live-host" ref={hintHost} />
         </div>
-        <button type="button" className={`actor-chip actor-master${actor.kind === "master" ? " active" : ""}`}
-          onClick={() => setActor(MASTER)}><Crown size={13} /> Мастер</button>
       </div>
 
-      <ImageAttachments draft={images} disabled={chat.busy || uploading} />
-      <form className="chat-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      {!playerView && <form className="game-composer ui-panel" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <label htmlFor="game-chat-input" className="sr-only">Сообщение ИИ-мастеру</label>
         <MentionTextarea
           id="game-chat-input"
           ref={textareaRef}
-          rows={2}
-          placeholder={actor.kind === "master" ? "Спросите ИИ-мастера… (@ — вставить сущность)" : `Что делает ${actor.name}? (@ — вставить сущность)`}
+          rows={2} mentionButton
+          placeholder={actor.kind === "master" ? "Спросите ИИ-мастера…" : `Что делает ${actor.name}?`}
           value={input}
           onChange={setInput}
           onEnter={submit}
@@ -385,27 +381,45 @@ export function GameChat({
           disabled={chat.busy || uploading}
           onPaste={images.onPaste}
         />
+        <div className="game-speaker">
+          <Popover label={"Говорит · " + actor.name} trigger={<><i className={"ui-dot actor-" + actor.kind} /><span>{actor.name}</span><ChevronDown size={14} /></>}>
+            {(close) => <div className="game-actors ui-stack">
+              {actors.map((a) => <Button key={a.id ?? "master"} variant="link" aria-pressed={a.id === actor.id}
+                onClick={() => { setActor(a); close(); }}><i className={"ui-dot actor-" + a.kind} />{a.name}</Button>)}
+              <SearchField label="Найти NPC" value={npcQuery} onChange={setNpcQuery} />
+              {npcResults.map((n) => <Button key={n.id} variant="link" onClick={() => {
+                setExtraNpcs((prev) => [...prev, n]);
+                setActor({ kind: "npc", id: n.id, name: n.title });
+                setNpcQuery("");
+                close();
+              }}><i className="ui-dot actor-npc" />{n.title}</Button>)}
+              {!npcResults.length && <small>{q ? "Не найдено" : "Других NPC пока нет"}</small>}
+            </div>}
+          </Popover>
+        </div>
+        <ImageAttachments compact draft={images} disabled={chat.busy || uploading} />
         {chat.busy ? (
-          <button type="button" className="chat-send chat-stop" onClick={chat.stop} title="Остановить генерацию — набранный текст останется">
-            <Square size={13} strokeWidth={2.2} /> <span>Стоп</span>
-          </button>
+          <IconButton className="game-send ui-outline" label="Стоп" onClick={chat.stop}><Square size={16} /></IconButton>
         ) : (
-          <button type="submit" className="chat-send" title="Отправить" disabled={images.reading || uploading}>
-            <Send size={15} strokeWidth={1.9} /> <span>{uploading ? "Загрузка…" : "Отправить"}</span>
-          </button>
+          <Button type="submit" className="game-send" variant="primary" aria-label={uploading ? "Загрузка…" : "Отправить"}
+            title="Отправить" disabled={images.reading || uploading}><ArrowUp size={18} /></Button>
         )}
-      </form>
+      </form>}
     </div>
   );
 }
 
-export function GameLogPanel({ messages, onJump, onToggleImportant, events = [], onEvents }: {
+export function GameLogPanel({ messages, onJump, onToggleImportant, events = [], onEvents, addNote }: {
   messages: GameMsg[];
   onJump: (messageId: string) => void;
   onToggleImportant: (messageId: string) => void;
   events?: LiveEvent[];
   onEvents?: UpdateEvents;
+  addNote?: GameChatState["addNote"];
 }) {
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [failed, setFailed] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -463,33 +477,50 @@ export function GameLogPanel({ messages, onJump, onToggleImportant, events = [],
   }, [entries.length, offset]);
   return (
     <div className="game-log">
-      <div className="game-log-head">Лог событий
+      <div className="game-log-head ui-line"><h2>Журнал событий</h2>
         {start > 0 && <button type="button" className="btn-ghost" disabled={!!edit} onClick={() => setOffset(offset + size)}>Раньше</button>}
         {offset > 0 && <button type="button" className="btn-ghost" disabled={!!edit} onClick={() => setOffset(offset - size)}>Позже</button>}
+        {addNote && <IconButton label="Добавить событие" disabled={!!edit} onClick={() => { setAdding(true); setFailed(false); }}><Plus size={16} /></IconButton>}
       </div>
+      {adding && addNote && <Modal title="Добавить событие" onClose={() => { if (!saving) setAdding(false); }}>
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          if (!draft.trim() || saving) return;
+          setSaving(true);
+          const ok = await addNote(draft.trim(), draft.trim());
+          setSaving(false);
+          setFailed(!ok);
+          if (ok) { setAdding(false); setDraft(""); setOffset(0); }
+        }}>
+          <label>Что произошло?<input value={draft} maxLength={160} disabled={saving} onChange={(e) => setDraft(e.target.value)} /></label>
+          {failed && <span role="alert">Не удалось записать. Повторите попытку, когда чат свободен.</span>}
+          <Button type="submit" variant="primary" disabled={!draft.trim() || saving}>Добавить</Button>
+        </form>
+      </Modal>}
       {error && <span role="alert">Не удалось изменить событие. Повторите попытку.</span>}
       <div className="game-log-list" ref={listRef}>
         {entries.length === 0 && <p className="muted game-log-empty">Действия персонажей будут появляться здесь.</p>}
-        {entries.slice(start, end).map(({ id, title, important, event, note }) => (
+        {entries.slice(start, end).map(({ id, at, title, important, event, note }) => (
           <div key={id} className={`game-log-item${important ? " important" : ""}`}>
-            <button type="button" className="game-log-star" onClick={() => event ? void update(event) : onToggleImportant(id)}
-              title={important ? "Снять пометку важного" : "Пометить важным"}>
-              <Star size={13} fill={important ? "currentColor" : "none"} />
-            </button>
+            <time dateTime={at}>{Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "—"}</time>
             {event && edit?.id === id ? <form className="game-log-edit"
               onSubmit={(e) => { e.preventDefault(); void rename(event); }}
               onKeyDown={(e) => { if (!saving && e.key === "Escape") { setEdit(undefined); setError(false); } }}>
               <input autoFocus aria-label="Заголовок события" maxLength={200} disabled={saving} value={edit.title}
                 onChange={(e) => setEdit({ id, title: e.target.value })} />
-              <button type="submit" className="game-log-star" disabled={saving || !edit.title.trim()} aria-label="Сохранить заголовок"><Check size={14} /></button>
-              <button type="button" className="game-log-star" disabled={saving} aria-label="Отменить правку"
+              <button type="submit" className="ui-button ui-icon reveal" disabled={saving || !edit.title.trim()} aria-label="Сохранить заголовок"><Check size={14} /></button>
+              <button type="button" className="ui-button ui-icon reveal" disabled={saving} aria-label="Отменить правку"
                 onClick={() => { setEdit(undefined); setError(false); }}><X size={14} /></button>
-            </form> : event || note ? <div className="game-log-title"><small className="muted">{event ? "Речь" : "Подсказка"} · </small>{title}</div> :
+            </form> : event || note ? <div className="game-log-title"><small className="sr-only">{event ? "Речь" : "Запись"} · </small>{title}</div> :
               <button type="button" className="game-log-title" onClick={() => onJump(id)} title="Показать в чате">{title}</button>}
-            {event && !edit && <button type="button" className="game-log-star" onClick={() => setEdit({ id, title })}
-              aria-label={`Изменить событие «${title}»`}><Pencil size={13} /></button>}
-            {event && !edit && <button type="button" className="game-log-star" onClick={() => void update(event, true)}
-              aria-label={`Удалить событие «${title}»`}><Trash2 size={13} /></button>}
+            {event && !edit && <span className="game-log-tools reveal">
+              <IconButton label={`Изменить событие «${title}»`} onClick={() => setEdit({ id, title })}><Pencil size={13} /></IconButton>
+              <IconButton label={`Удалить событие «${title}»`} onClick={() => void update(event, true)}><Trash2 size={13} /></IconButton>
+            </span>}
+            <IconButton className={important ? "game-log-star" : "reveal"} onClick={() => event ? void update(event) : onToggleImportant(id)}
+              label={important ? "Снять пометку важного" : "Пометить важным"}>
+              <Star size={16} fill={important ? "currentColor" : "none"} />
+            </IconButton>
           </div>
         ))}
       </div>

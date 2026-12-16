@@ -5,7 +5,7 @@ import type { SoundLayer } from "./sound-layer.js";
 
 const key = "master-ai.music.quietOnSpeech";
 
-export function QuietControls({ player, layer }: {
+export function useQuietControls({ player, layer }: {
   player: RefObject<MusicPlayer | undefined>; layer: RefObject<SoundLayer | undefined>;
 }) {
   const [manual, setManual] = useState(false);
@@ -55,16 +55,8 @@ export function QuietControls({ player, layer }: {
     return () => clearInterval(timer);
   }, [quiet, player, layer]);
 
-  return <>
-    <button className="btn-ghost" aria-pressed={manual} aria-keyshortcuts="Alt+M" title="Тише · Alt+M"
-      onClick={() => setManual(!manual)}>Тише</button>
-    <label className="audio-quiet">
-      <input type="checkbox" checked={enabled} onChange={(e) => {
-        setEnabled(e.target.checked);
-        localStorage.setItem(key, String(e.target.checked));
-      }} />
-      Тише, когда говорят
-    </label>
-    {quiet && <span className="muted" role="status">Тише · {manual && automatic ? "вручную и из-за речи" : manual ? "вручную" : "из-за речи"}</span>}
-  </>;
+  return { manual, automatic, quiet, enabled, toggle: () => setManual(!manual), setAutomatic(value: boolean) {
+    setEnabled(value);
+    localStorage.setItem(key, String(value));
+  } };
 }
