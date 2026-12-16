@@ -29,12 +29,15 @@ function Check({ items, label, selection }: { items: RuleHeading[]; label: strin
     onChange={(e) => selection.toggle(items, e.target.checked)} />;
 }
 
-export function RuleList({ items, selection }: { items: (RuleHeading | RuleHit)[]; selection?: Selection }) {
+// inChapter — список внутри раскрытой главы, её название уже стоит выше.
+export function RuleList({ items, selection, inChapter = false }: {
+  items: (RuleHeading | RuleHit)[]; selection?: Selection; inChapter?: boolean;
+}) {
   const [opened, setOpened] = useState("");
   return <ul className="rules-list">
     {items.map((item) => {
       const expanded = item.id === opened;
-      const title = item.path.join(" → ");
+      const title = item.path.slice(inChapter && item.path.length > 1 ? 1 : 0).join(" → ");
       const Icon = expanded ? ChevronDown : ChevronRight;
       return <li key={item.id}>
         <div className="rule-row">
@@ -85,7 +88,7 @@ export function Chapters({ items, selection }: { items: RuleHeading[]; selection
     {chapters.map(([title, rules]) => rules.length === 1 && rules[0].path.length === 1
       ? <RuleList key={title} items={rules} selection={selection} />
       : <Group key={title} title={title} items={rules} selection={selection}>
-        <RuleList items={rules} selection={selection} />
+        <RuleList items={rules} selection={selection} inChapter />
       </Group>)}
   </div>;
 }

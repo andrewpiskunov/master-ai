@@ -44,7 +44,7 @@ describe("Правила в игре", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Загружаем");
     await userEvent.click(await screen.findByRole("button", { name: /Комплект системы/ }));
     await userEvent.click(screen.getByRole("button", { name: /Бой/ }));
-    const button = await screen.findByRole("button", { name: /Бой → Защита стр. 94/ });
+    const button = await screen.findByRole("button", { name: /^Защита стр. 94/ });
     expect(screen.getByText("Авторы правил")).toBeInTheDocument();
     await userEvent.click(button);
     expect(await screen.findByRole("alert")).toHaveTextContent("Откройте раздел ещё раз");
