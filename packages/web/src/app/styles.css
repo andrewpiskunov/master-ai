@@ -103,8 +103,6 @@ main {
 
 .page-title { font-size: 1.7rem; line-height: 1.2; margin: 0 0 6px; color: var(--text-strong); letter-spacing: -0.01em; }
 
-.page-back { margin: 0 0 12px; font-size: 0.9rem; }
-
 h2 { font-size: 1.15rem; margin: 1.6em 0 0.6em; color: var(--text-strong); }
 h3 { font-size: 1rem; margin: 0 0 0.6em; color: var(--text-strong); }
 h4 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; margin: 0.9em 0 0.4em; color: var(--muted); }
@@ -167,9 +165,6 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
   .sidebar.collapsed .ws-bookmarks-head { justify-content: center; }
   .sidebar.collapsed .ws-bookmark { justify-content: center; padding: 6px; }
 }
-
-/* Кнопка-закладка на странице документа */
-.doc-bookmark.active { color: var(--accent); border-color: var(--accent); }
 
 .ws-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
 .ws-foot :is(.ws-new, .ws-manage) {
@@ -354,7 +349,6 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
   color: var(--text);
 }
 .doc-card:hover { text-decoration: none; border-color: var(--border-soft); background: var(--surface-2); }
-.doc-card-icon { flex: none; color: var(--accent-hover); display: flex; }
 .doc-card-body { display: flex; flex-direction: column; min-width: 0; }
 .doc-card-title { color: var(--text-strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-card-type { color: var(--muted); font-size: 0.78rem; }
@@ -489,13 +483,6 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
   border-radius: var(--radius);
   padding: 18px;
 }
-.card-list { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 8px; }
-.card-list li a {
-  display: block; padding: 13px 16px;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); color: var(--text); font-weight: 500;
-}
-.card-list li a:hover { text-decoration: none; color: var(--text-strong); background: var(--surface-2); border-color: var(--accent); }
 
 /* ---------- Формы ---------- */
 input, select, textarea, button { font: inherit; color: inherit; }
@@ -511,17 +498,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 label { display: block; margin: 14px 0 5px; color: var(--muted); font-size: 0.85rem; }
 
-/* Кнопка-пометка в стиле тега (Только мастер) */
-.tag-toggle {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 5px 10px; font-size: 0.82rem; font-weight: 500;
-  border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-}
-.tag-toggle:hover { filter: none; border-color: var(--accent); color: var(--text); }
-.tag-toggle.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
-.session-date-input { padding: 5px 10px; font-size: 0.82rem; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text); color-scheme: dark; }
-.session-date-input:hover { border-color: var(--accent); }
-
 button {
   padding: 10px 16px;
   border: 1px solid transparent;
@@ -536,16 +512,11 @@ button:hover { filter: brightness(1.07); }
 button:active { transform: translateY(1px); }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 
-.btn { display: inline-block; padding: 10px 16px; border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
-.btn:hover { text-decoration: none; filter: brightness(1.07); color: var(--accent-fg); }
 .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
 .btn-ghost:hover { border-color: var(--accent); color: var(--text-strong); }
 /* Квадратная иконочная кнопка в шапке документа. */
 .icon-btn { display: inline-flex; align-items: center; padding: 9px 11px; color: var(--muted); }
 .icon-btn:hover { filter: none; }
-/* Иконочная кнопка удаления документа в шапке. */
-.doc-delete { display: inline-flex; align-items: center; padding: 9px 11px; color: var(--muted); }
-.doc-delete:hover { border-color: var(--danger); color: var(--danger); filter: none; }
 
 /* Меню смены типа документа. */
 .type-menu { position: relative; display: inline-flex; }
@@ -566,10 +537,6 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 form { margin: 0; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 form button { align-self: flex-start; }
-
-.doc-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0; }
-.doc-create select { width: auto; flex: 1 1 220px; }
-.doc-create button { flex: none; }
 
 /* ---------- Поиск ---------- */
 .search-box { margin: 18px 0; position: relative; }
@@ -706,104 +673,9 @@ form button { align-self: flex-start; }
 .md tbody tr:nth-child(even) { background: rgba(148, 163, 184, 0.035); }
 .md td:first-child { color: var(--text-strong); font-weight: 500; }
 
-/* ---------- Страница документа ---------- */
-.doc-head {
-  flex: none; display: flex; align-items: stretch; gap: 0; margin-bottom: 8px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-}
-/* Вертикальный «корешок» с подписью типа */
-.doc-rail {
-  flex: none; display: flex; align-items: center; justify-content: center;
-  writing-mode: vertical-rl; transform: rotate(180deg);
-  padding: 10px 0; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
-  border-radius: 11px 0 0 11px;
-}
-.doc-head-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
-.doc-head-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.doc-back {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; padding: 0; color: var(--muted);
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
-}
-.doc-back:hover { color: var(--text-strong); border-color: var(--accent); filter: none; }
-.doc-back:active { transform: none; }
-.doc-title-input {
-  flex: 1 1 auto; min-width: 0;
-  font-size: 1.5rem; font-weight: 700; color: var(--text-strong);
-  background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
-  padding: 2px 6px; margin: 0 -6px;
-}
-.doc-title-input:hover { border-color: var(--border-soft); }
-/* Компактные действия справа */
-.doc-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .save-status { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
 .save-status.save-saved { color: #4ade80; }
 .save-status svg { flex: none; }
-.doc-actions .icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; padding: 0;
-  background: transparent; border: 1px solid transparent; border-radius: 8px; color: var(--muted);
-}
-.doc-actions .icon-btn:hover { filter: none; background: var(--surface-2); border-color: var(--border); color: var(--text-strong); }
-.doc-actions .doc-bookmark.active { color: var(--accent); }
-.doc-actions .doc-delete:hover { border-color: var(--danger); color: var(--danger); }
-/* Ряд тегов под заголовком */
-.doc-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.doc-tags .select { flex: none; }
-/* Теги документа — справа в ряду тегов */
-.doc-tags-right { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.doc-tag {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 4px 4px 10px; font-size: 0.78rem; font-weight: 600; border-radius: 999px;
-  color: #f0c97a; background: rgba(217, 160, 60, 0.16); border: 1px solid rgba(217, 160, 60, 0.35);
-}
-.doc-tag-x {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 16px; height: 16px; padding: 0; font-size: 0.95rem; line-height: 1;
-  background: transparent; border: none; color: inherit; opacity: 0.7; border-radius: 50%;
-}
-.doc-tag-x:hover { filter: none; opacity: 1; background: rgba(217, 160, 60, 0.25); }
-.doc-tag-add {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; padding: 0;
-  background: transparent; border: 1px dashed var(--border); border-radius: 50%; color: var(--muted);
-}
-.doc-tag-add:hover { filter: none; border-color: var(--accent); color: var(--text-strong); border-style: solid; }
-.doc-tag-input {
-  width: 110px; padding: 4px 10px; font-size: 0.8rem;
-  background: var(--surface-2); border: 1px solid var(--accent); border-radius: 999px; color: var(--text);
-}
-.doc-view { max-width: none; }
-.doc-grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; align-items: start; }
-.doc-main { min-width: 0; display: flex; flex-direction: column; min-height: calc(100vh - var(--header-h) - 28px); }
-/* Помощник — панель справа на всю высоту. */
-.doc-side { display: flex; flex-direction: column; height: calc(100vh - var(--header-h) - 28px); }
-
-/* Страница документа не прокручивается целиком — скроллится только текст и чат. */
-@media (min-width: 981px) {
-  .workspace-main:has(.doc-view) { height: calc(100vh - var(--header-h)); overflow: hidden; padding-top: 24px; padding-bottom: 24px; }
-  .doc-view { height: 100%; overflow: hidden; }
-  /* Строка grid = высота контейнера (не по контенту), иначе длинные документы разрастают колонки. */
-  .doc-grid { height: 100%; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
-  .doc-main { height: 100%; min-height: 0; }
-  .doc-side { height: 100%; }
-  .ProseMirror { min-height: 0; overflow-y: auto; }
-}
-/* Единая карточка: вкладки + содержимое без визуального разрыва. */
-.side-panel {
-  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 8px;
-}
-
-/* Переключатель правой панели: Помощник / Играть. */
-.panel-tabs { display: flex; gap: 4px; padding: 2px; background: var(--surface-2); border-radius: 9px; flex: none; }
-.panel-tabs button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; font-size: 0.84rem; background: none; border: none; border-radius: 7px; color: var(--muted); font-weight: 600; }
-.panel-tabs button:hover { filter: none; color: var(--text); }
-.panel-tabs button.active { background: var(--accent); color: var(--accent-fg); }
-.panel-tabs-hint { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 7px 10px; font-size: 0.78rem; color: var(--muted); background: var(--surface-2); border-radius: 8px; }
-.panel-tabs-hint span { flex: 1 1 auto; }
-.panel-tabs-hint-x { flex: none; padding: 0 4px; background: none; border: none; color: var(--muted); font-size: 1rem; line-height: 1; }
-.panel-tabs-hint-x:hover { filter: none; color: var(--text-strong); }
 
 /* Панель «Играть». */
 .doc-play { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -826,18 +698,7 @@ form button { align-self: flex-start; }
 .mentioned-item-type { flex: none; color: var(--muted); font-size: 0.76rem; }
 .mentioned-empty { margin: 16px; text-align: center; }
 
-@media (max-width: 980px) {
-  .doc-grid { grid-template-columns: 1fr; }
-  .doc-side { position: static; height: auto; display: block; }
-  .side-panel { min-height: 520px; }
-}
-
 /* ---------- Редактор ---------- */
-.editor { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
-/* Растягиваем только область самого редактора (первый div), не карточку подсказок/футер. */
-.editor > div:first-child { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
-.editor-tips, .editor-footer { flex: none; }
-.ProseMirror { flex: 1 1 auto; min-height: 320px; padding: 26px 30px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.65; font-size: 1.02rem; }
 /* Плавающая панель форматирования над выделением */
 .bubble-menu {
   position: fixed; z-index: 75; transform: translate(-50%, -100%); max-width: 94vw; flex-wrap: wrap;
@@ -859,18 +720,12 @@ form button { align-self: flex-start; }
 .ProseMirror .pm-empty::before {
   content: attr(data-placeholder); position: absolute; left: 0; top: 0; pointer-events: none; color: var(--muted);
 }
-.ProseMirror:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
-.ProseMirror p { margin: 0 0 0.7em; }
-.ProseMirror h2 { font-size: 1.32rem; color: var(--text-strong); margin: 1.1em 0 0.5em; padding-bottom: 6px; }
-.ProseMirror h3 { font-size: 1.1rem; color: var(--text-strong); margin: 0.9em 0 0.4em; }
-.ProseMirror h2::after { content: ""; display: block; width: 44px; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--doc-accent, var(--accent)); }
 .ProseMirror ul, .ProseMirror ol { margin: 0 0 0.7em; padding-left: 1.4em; }
 .ProseMirror li { margin: 0.2em 0; }
 .ProseMirror li > p { margin: 0; }
 .ProseMirror strong { color: var(--text-strong); }
 .ProseMirror a, .play-content a:not(.play-link), .play-viewer-body a, .print-body a { color: var(--accent-hover); text-decoration: underline; }
 .ProseMirror blockquote { margin: 0 0 0.7em; padding-left: 14px; border-left: 3px solid var(--accent); color: var(--muted); }
-.ProseMirror:focus { outline: none; }
 .suggestion, [data-suggestion] { background: var(--accent-soft); border-bottom: 1px dashed var(--accent); border-radius: 3px; }
 
 /* Подсветка упоминаний других сущностей цветом их типа */
@@ -891,12 +746,6 @@ a.mention:hover { filter: brightness(1.12); }
 .mention.mention-lore { background: #042f2e; color: #99f6e4; }
 .mention.mention-reference { background: #172554; color: #bfdbfe; }
 .mention.mention-note { background: #1e293b; color: #cbd5e1; }
-.editor-hint { color: var(--muted); font-size: 0.8rem; margin: 8px 0 0; }
-.editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.editor-footer .editor-hint { flex: 1 1 auto; }
-.autocomplete-toggle { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 9px; font-size: 0.78rem; font-weight: 600; background: transparent; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
-.autocomplete-toggle:hover { filter: none; color: var(--text); }
-.autocomplete-toggle.on { background: var(--accent-soft); border-color: rgba(59,130,246,0.32); color: var(--accent-hover); }
 /* Кнопка «заполнить раздел с ИИ» у заголовков — видна при наведении на строку */
 .fill-section-btn { margin-left: 10px; padding: 1px 7px; font-size: 0.8rem; line-height: 1.4; vertical-align: middle; background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; cursor: pointer; opacity: 0; transition: opacity 0.12s; }
 .ProseMirror h2:hover .fill-section-btn, .fill-section-btn:hover, .fill-section-btn:focus { opacity: 1; }
@@ -905,14 +754,7 @@ a.mention:hover { filter: brightness(1.12); }
 /* Подсветка раздела, который сейчас заполняет ИИ */
 .ProseMirror h2.pm-filling { position: relative; animation: fillpulse 1.2s ease-in-out infinite; }
 @keyframes fillpulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-.editor-help { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px; background: none; border: none; color: var(--muted); border-radius: 6px; }
-.editor-help:hover { filter: none; color: var(--text-strong); }
-/* Одноразовая карточка-подсказка о возможностях редактора */
-.editor-tips { margin-top: 8px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
-.editor-tips-row { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: var(--text); }
-.editor-tips-row span { color: var(--muted); }
 .editor-tips kbd { flex: none; min-width: 30px; text-align: center; padding: 2px 7px; font-family: inherit; font-size: 0.78rem; font-weight: 700; color: var(--text-strong); background: var(--surface-3); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; }
-.editor-tips-ok { align-self: flex-start; margin-top: 2px; padding: 5px 14px; font-size: 0.82rem; font-weight: 600; background: var(--accent-soft); border: 1px solid rgba(59,130,246,0.32); border-radius: 8px; color: var(--accent-hover); }
 /* Призрачный текст-подсказка ИИ */
 .ghost-text { color: var(--muted); opacity: 0.55; pointer-events: none; white-space: pre-wrap; }
 
@@ -951,8 +793,6 @@ a.mention:hover { filter: brightness(1.12); }
   background: transparent; border: none; overflow-y: auto;
 }
 .doc-assistant .doc-chat .chat-empty { margin: auto; text-align: center; }
-.doc-assistant .chat-form { display: flex; }
-.doc-assistant .chat-form textarea { font-size: 0.85rem; min-height: 50px; }
 .chat-send { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; font-size: 0.85rem; }
 .chat-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .chat-quick-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 0.78rem; font-weight: 500; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
@@ -974,9 +814,6 @@ a.mention:hover { filter: brightness(1.12); }
 .cmd-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-item-hint { flex: none; font-size: 0.75rem; color: var(--muted); }
 
-@media (max-width: 980px) {
-  .doc-assistant .doc-chat { flex: none; height: 360px; }
-}
 /* Карточка «применить текст ИИ к документу» */
 .apply-card { margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
 .apply-preview {
@@ -1103,7 +940,6 @@ a.mention:hover { filter: brightness(1.12); }
 .modal-image-target select { width: 100%; min-width: 0; font-size: 0.82rem; }
 .modal-image-target .muted { font-size: 0.8rem; }
 .modal-image-target .modal-actions { flex-wrap: wrap; }
-.doc-assistant > .image-attachments { padding-top: 6px; }
 
 .document-images { min-height: 0; overflow-y: auto; padding-top: 12px; }
 .entity-image-heading { display: flex; align-items: baseline; justify-content: space-between; }
@@ -1126,8 +962,6 @@ a.mention:hover { filter: brightness(1.12); }
 .image-generation > button, .image-generation-actions button { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; }
 .image-generation-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .image-generation-actions > span { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--muted); }
-.doc-side .panel-tabs { flex-wrap: wrap; }
-.doc-side .panel-tabs button { flex-basis: calc(50% - 4px); }
 @media (max-width: 480px) {
   .image-paste-hint { font-size: 0.66rem; }
   .message-images img { width: 105px; height: 80px; }

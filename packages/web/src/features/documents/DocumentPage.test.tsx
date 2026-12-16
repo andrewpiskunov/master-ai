@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { Link, MemoryRouter, Routes, Route } from "react-router-dom";
+import { Link, MemoryRouter, Outlet, Routes, Route } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DocumentPage } from "./DocumentPage.js";
 import { api } from "../../api/client.js";
@@ -27,6 +27,11 @@ function renderAt(id: string) {
       </MemoryRouter>
     </ToastProvider>,
   );
+}
+
+async function cardAction(name: string) {
+  await userEvent.click(await screen.findByRole("button", { name: "Действия с карточкой" }));
+  await userEvent.click(screen.getByRole("menuitem", { name }));
 }
 
 describe("DocumentPage", () => {
@@ -62,7 +67,7 @@ it("opens an entity image panel with a gallery independent of document fields", 
   vi.mocked(api.documentImages).mockResolvedValue([{ id: "img1", name: "portrait.png", mimeType: "image/png" }]);
   vi.mocked(api.imageGenerationStatus).mockResolvedValue({ running: false, error: null });
   renderAt("d1");
-  await userEvent.click(await screen.findByRole("button", { name: "Изображения" }));
+  await userEvent.click(await screen.findByRole("tab", { name: "Изображения" }));
   expect(await screen.findByAltText("portrait.png")).toHaveAttribute("src", "/api/images/img1/thumbnail?size=256");
   expect(api.updateDocument).not.toHaveBeenCalled();
 });
@@ -101,7 +106,7 @@ it("refreshes an already open gallery after an assistant action without replacin
   await userEvent.type(await screen.findByRole("textbox", { name: "Сообщение помощнику" }), "Создай башню");
   await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
   await waitFor(() => expect(finish).toBeTypeOf("function"));
-  await userEvent.click(screen.getByRole("button", { name: "Изображения" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Изображения" }));
   expect(await screen.findByText("Добавьте портрет, карту или референс.")).toBeInTheDocument();
   const prompt = screen.getByRole("textbox", { name: "Описание иллюстрации" });
   await userEvent.clear(prompt);
@@ -130,7 +135,7 @@ it("opens the resolved header avatar in the app and preserves an edited title on
   await userEvent.click(await screen.findByRole("button", { name: "Открыть аватар Башня" }));
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(screen.getByRole("button", { name: "Изменить аватар" }));
+  await cardAction("Изменить аватар");
   const title = screen.getByLabelText("Заголовок");
   await userEvent.clear(title);
   await userEvent.type(title, "Новый заголовок");
@@ -170,10 +175,10 @@ it("keeps a new avatar when an earlier tag save response arrives late", async ()
   vi.mocked(api.updateDocument).mockResolvedValue(locationDoc).mockImplementationOnce(() => new Promise((resolve) => { finishTag = resolve; }));
   vi.mocked(api.setDocumentAvatar).mockResolvedValue({ ...locationDoc, avatar: tower, fields: { ...locationDoc.fields, avatarImageId: tower.id } });
   renderAt("d1");
-  await userEvent.click(await screen.findByRole("button", { name: "Добавить тег" }));
+  await cardAction("Добавить тег");
   await userEvent.type(screen.getByPlaceholderText("Тег…"), "новый{Enter}");
   await waitFor(() => expect(api.updateDocument).toHaveBeenCalled());
-  await userEvent.click(screen.getByRole("button", { name: "Изменить аватар" }));
+  await cardAction("Изменить аватар");
   await userEvent.click(await screen.findByRole("button", { name: "Сделать аватаром tower.png" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Открыть аватар Башня" }).querySelector("img")).toHaveAttribute("src", "/api/images/img2/thumbnail?size=128"));
   await act(async () => { finishTag({ ...locationDoc, avatar: portrait, fields: { ...locationDoc.fields, tags: ["сохранено", "новый"] } }); });
@@ -192,9 +197,9 @@ it("keeps the selected avatar when an earlier type change response arrives late"
   vi.mocked(api.updateDocument).mockImplementation(() => new Promise((resolve) => { finishType = resolve; }));
   vi.mocked(api.setDocumentAvatar).mockResolvedValue({ ...locationDoc, avatar: tower, fields: { ...locationDoc.fields, avatarImageId: tower.id } });
   renderAt("d1");
-  await userEvent.click(await screen.findByRole("button", { name: "Изменить тип" }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "Предмет" }));
-  await userEvent.click(screen.getByRole("button", { name: "Изменить аватар" }));
+  await cardAction("Изменить тип");
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Предмет" }));
+  await cardAction("Изменить аватар");
   await userEvent.click(await screen.findByRole("button", { name: "Сделать аватаром tower.png" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Открыть аватар Башня" }).querySelector("img")).toHaveAttribute("src", "/api/images/img2/thumbnail?size=128"));
   await act(async () => { finishType({ ...locationDoc, type: "item", avatar: portrait }); });
@@ -212,7 +217,7 @@ it("keeps the next entity visible when the previous avatar refresh finishes late
   vi.mocked(api.imageGenerationStatus).mockResolvedValue({ running: false, error: null });
   vi.mocked(api.detachDocumentImage).mockResolvedValue([]);
   render(<ToastProvider><MemoryRouter initialEntries={["/documents/d1"]}><Link to="/documents/d2">Следующий</Link><Routes><Route path="/documents/:documentId" element={<DocumentPage />} /></Routes></MemoryRouter></ToastProvider>);
-  await userEvent.click(await screen.findByRole("button", { name: "Изменить аватар" }));
+  await cardAction("Изменить аватар");
   await userEvent.click(await screen.findByRole("button", { name: "Открепить portrait.png" }));
   await userEvent.click(screen.getByRole("link", { name: "Следующий" }));
   await screen.findByDisplayValue("Замок");
@@ -235,7 +240,7 @@ it("discards an old avatar refresh even after returning to the same entity route
   vi.mocked(api.imageGenerationStatus).mockResolvedValue({ running: false, error: null });
   vi.mocked(api.detachDocumentImage).mockResolvedValue([]);
   render(<ToastProvider><MemoryRouter initialEntries={["/documents/d1"]}><Link to="/documents/d2">Следующий</Link><Link to="/documents/d1">Предыдущий</Link><Routes><Route path="/documents/:documentId" element={<DocumentPage />} /></Routes></MemoryRouter></ToastProvider>);
-  await userEvent.click(await screen.findByRole("button", { name: "Изменить аватар" }));
+  await cardAction("Изменить аватар");
   await userEvent.click(await screen.findByRole("button", { name: "Открепить portrait.png" }));
   await userEvent.click(screen.getByRole("link", { name: "Следующий" }));
   await screen.findByDisplayValue("Замок");
@@ -244,4 +249,30 @@ it("discards an old avatar refresh even after returning to the same entity route
   await act(async () => { finish(locationDoc); });
   expect(screen.getByLabelText("Заголовок")).toHaveValue("Башня новая");
   expect(screen.getByRole("button", { name: "Открыть аватар Башня новая" }).querySelector("img")).toHaveAttribute("src", "/api/images/img2/thumbnail?size=128");
+});
+
+it("не теряет правку при быстром переключении карточки до автосохранения", async () => {
+  const next = { ...locationDoc, id: "d2", title: "Пристань" };
+  vi.mocked(api.getDocument).mockResolvedValueOnce(locationDoc).mockResolvedValue(next);
+  vi.mocked(api.updateDocument).mockResolvedValue({ ...locationDoc, title: "Маяк" });
+  render(<ToastProvider>
+    <MemoryRouter initialEntries={["/campaigns/c1/documents/d1"]}>
+      <Routes>
+        <Route element={<Outlet context={{ documents: [locationDoc, next] }} />}>
+          <Route path="/campaigns/:campaignId/documents/:documentId" element={<DocumentPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>
+  </ToastProvider>);
+  const choose = () => {
+    fireEvent.click(screen.getByLabelText("Карточка"));
+    fireEvent.click(screen.getByRole("option", { name: /Пристань/ }));
+  };
+  fireEvent.change(await screen.findByLabelText("Заголовок"), { target: { value: "Маяк" } });
+  choose();
+  expect(screen.getByText(/Дождитесь сохранения/)).toBeVisible();
+  expect(screen.getByLabelText("Заголовок")).toHaveValue("Маяк");
+  await screen.findByText("Сохранено");
+  choose();
+  expect(await screen.findByDisplayValue("Пристань")).toBeVisible();
 });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AudioTrack } from "@master-ai/shared";
+import { Button, ErrorMessage } from "../../ui/Controls.js";
 import { audioApi } from "../../api/audio.js";
 import { audioError } from "./track-info.js";
 
@@ -33,20 +34,19 @@ export function YouTubeLinks({ onAdd }: { onAdd: (track: AudioTrack) => void }) 
     setErrors([...new Set(messages)]);
     setText(failed.join("\n"));
     setStatus(`Добавлено — ${added}. Уже в фонотеке — ${duplicates}.` +
-      (missing ? " Название получить не удалось. Нажмите карандаш у трека «YouTube» и впишите его сами." : ""));
+      (missing ? " Название получить не удалось. Откройте «Изменить» в меню трека «YouTube» и впишите его сами." : ""));
     setBusy(false);
   }
 
-  return <details className="audio-links">
-    <summary>Добавить ссылку YouTube</summary>
+  return <div className="ui-stack">
     <label>Ссылки на видео, по одной в строке
-      <textarea rows={3} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
+      <textarea rows={3} placeholder="https://youtu.be/…" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
     </label>
-    <div className="audio-tools">
-      <button disabled={busy || !text.trim()} onClick={add}>Добавить</button>
-      <span className="muted">Нужен интернет. Возможна реклама.</span>
-      {status && <span role="status">{status}</span>}
-      {errors.map((error) => <span key={error} role="alert">{error}</span>)}
+    <div className="ui-between">
+      <small>Нужен интернет. Возможна реклама.</small>
+      <Button variant="primary" disabled={busy || !text.trim()} onClick={add}>Добавить</Button>
     </div>
-  </details>;
+    {status && <span role="status">{status}</span>}
+    {errors.map((error) => <ErrorMessage key={error}>{error}</ErrorMessage>)}
+  </div>;
 }

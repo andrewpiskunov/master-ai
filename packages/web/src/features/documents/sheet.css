@@ -1,33 +1,25 @@
-.character-sheet {
-  flex: none;
-  margin-bottom: 12px;
-  max-height: 46vh;
-  overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+.character-sheet .ui-row { min-height: 44px; padding-block: 5px; gap: var(--s2); }
+.character-sheet .ui-row > span, .character-sheet .track-name { flex: 1; color: var(--text); }
+.character-sheet .track-control { flex: 1; font-size: var(--body); }
+.character-sheet .track-line { font-weight: 600; }
+.character-sheet .track-name { font-weight: 400; }
+.character-sheet :is(.sheet-text, .sheet-longtext) { flex-direction: column; align-items: stretch; gap: var(--s1); padding-block: var(--s3); }
+.character-sheet .select { max-width: 60%; }
+.character-sheet .sheet-toggle { align-self: flex-start; color: var(--muted); font-size: var(--small); padding-inline: 0; }
+.character-sheet input[type=number] {
+  width: 5em; padding: 2px 6px; text-align: right; appearance: textfield; font-variant-numeric: tabular-nums;
+  background: transparent; border-color: transparent; color: var(--text-strong); font-weight: 600;
 }
-.character-sheet summary {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface);
-  color: var(--text-strong);
-  padding: 10px 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.character-sheet summary span { margin-left: 12px; font-size: .78rem; font-weight: 400; }
-.character-sheet fieldset { margin: 0 12px 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
-.character-sheet legend { padding: 0 6px; color: var(--accent-hover); font-size: .85rem; font-weight: 600; }
-.sheet-fields, .sheet-summary dl { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
-.sheet-fields label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: 4px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.sheet-fields .sheet-check { flex-direction: row; align-items: center; }
-.sheet-check input { width: auto; }
-.sheet-fields :is(input:not([type=checkbox]), select, textarea) { width: 100%; padding: 5px 8px; min-width: 0; color: var(--text-strong); }
-.sheet-fields textarea { resize: vertical; }
-.sheet-number { width: 5.375rem; }
-.sheet-text, .sheet-select { flex: 1 1 12rem; }
+.character-sheet input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.character-sheet .track-line[data-empty]:not(:focus-within) :is(.track-divider, .track-input:last-child) { display: none; }
+.character-sheet .track-line .track-input { width: 3em; padding-inline: 0; }
+.character-sheet .track-line .track-input:not(:focus) { field-sizing: content; width: auto; min-width: 1.25em; }
+.character-sheet .track-input:not(:focus)::placeholder { color: var(--muted); }
+.character-sheet .track-divider + .track-input { text-align: left; }
+.character-sheet .sheet-abilities input { font-weight: 400; color: var(--muted); }
+.character-sheet input[type=number]:is(:focus, :hover) { background: var(--surface-2); border-color: var(--border); }
+.character-sheet .sheet-modifier { width: 32px; text-align: right; color: var(--link); font-variant-numeric: tabular-nums; }
+.sheet-summary dl { display: flex; flex-wrap: wrap; gap: 10px; }
 .sheet-wide { flex-basis: 100%; }
 .sheet-summary { margin: 8px 0 16px; font-size: .9rem; overflow-wrap: anywhere; }
 .sheet-summary dl { align-items: start; margin: 8px 0; }

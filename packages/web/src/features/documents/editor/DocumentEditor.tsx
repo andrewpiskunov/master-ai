@@ -2,8 +2,10 @@ import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import { generateJSON } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Sparkles, Underline as UnderlineIcon, AlignLeft, AlignCenter, AlignRight, Link2, HelpCircle } from "lucide-react";
+import { Underline as UnderlineIcon, AlignLeft, AlignCenter, AlignRight, Link2, HelpCircle } from "lucide-react";
 import { getDocumentType } from "@master-ai/shared";
+import { Switch } from "../../../ui/Controls.js";
+import { Popover } from "../../../ui/Popover.js";
 import { streamComplete } from "../../../api/stream.js";
 import { baseExtensions } from "./extensions.js";
 import { MentionHighlight, mentionKey, type MentionItem } from "./MentionHighlight.js";
@@ -26,6 +28,7 @@ interface DocumentEditorProps {
 }
 
 export interface DocumentEditorHandle {
+  focus: () => void;
   applyText: (text: string) => void;
   insertReference: (title: string) => void;
   // Заменяет содержимое раздела (по заголовку 2-го уровня) на новый markdown.
@@ -136,10 +139,6 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, DocumentEditorPro
   const [autocomplete, setAutocomplete] = useState(() => {
     try { return localStorage.getItem("ai-autocomplete") !== "off"; } catch { return true; }
   });
-  // Подсказка о возможностях редактора: авто-раскрыта при первом заходе, потом по «?».
-  const [tipsShown, setTipsShown] = useState(() => {
-    try { return localStorage.getItem("master-ai:editor-tips-seen") !== "1"; } catch { return true; }
-  });
   const ghostTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ghostToken = useRef(0);
   const autocompleteRef = useRef(autocomplete);
@@ -244,12 +243,14 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, DocumentEditorPro
       FillSection.configure({ onFill: (heading: string) => fillSectionRef.current?.(heading) }),
     ],
     content: (content as object) ?? "",
+    editorProps: { attributes: { "aria-label": "Текст карточки", role: "textbox", "aria-multiline": "true" } },
     onUpdate: ({ editor }) => { onChange(editor.getJSON()); detectMenu(editor); detectBubble(editor); scheduleGhost(editor); },
     onSelectionUpdate: ({ editor }) => { detectMenu(editor); detectBubble(editor); },
     onBlur: () => setTimeout(() => setBubble(null), 150),
   });
 
   useImperativeHandle(ref, () => ({
+    focus() { editor?.commands.focus(); },
     applyText(text: string) {
       if (!editor) return;
       editor.commands.setContent(textToHtml(text), true);
@@ -331,32 +332,22 @@ export const DocumentEditor = forwardRef<DocumentEditorHandle, DocumentEditorPro
   return (
     <div className="editor">
       <EditorContent editor={editor} />
-      {tipsShown && (
-        <div className="editor-tips">
-          <div className="editor-tips-row"><kbd>/</kbd><span>команды — заголовки, списки, вставки</span></div>
-          <div className="editor-tips-row"><kbd>@</kbd><span>вставить или связать сущность кампании</span></div>
-          <div className="editor-tips-row"><kbd>Tab</kbd><span>принять подсказку ИИ (автодополнение)</span></div>
-          <button type="button" className="editor-tips-ok" onClick={() => { setTipsShown(false); try { localStorage.setItem("master-ai:editor-tips-seen", "1"); } catch { /* приватный режим */ } }}>Понятно</button>
-        </div>
-      )}
-      <div className="editor-footer">
-        <p className="editor-hint">Введите «@», чтобы вставить или связать сущность · «/» — команды · Tab — принять подсказку ИИ</p>
-        <button type="button" className="editor-help" title="Подсказки редактора" aria-label="Подсказки редактора" onClick={() => setTipsShown(true)}>
-          <HelpCircle size={15} strokeWidth={1.9} />
-        </button>
-        <button
-          type="button"
-          className={`autocomplete-toggle${autocomplete ? " on" : ""}`}
-          title="ИИ-автодополнение текста"
-          onClick={() => {
-            const next = !autocomplete;
-            setAutocomplete(next);
-            try { localStorage.setItem("ai-autocomplete", next ? "on" : "off"); } catch { /* ignore */ }
-            if (!next && editor) editor.view.dispatch(editor.state.tr.setMeta(ghostKey, ""));
-          }}
-        >
-          <Sparkles size={13} /> Автодополнение: {autocomplete ? "вкл" : "выкл"}
-        </button>
+      <div className="editor-help">
+        <Popover label="Подсказки редактора" trigger={<HelpCircle size={16} />}>
+          <div className="ui-stack editor-tips">
+            <div className="ui-line"><kbd>/</kbd>Заголовки, списки и вставки</div>
+            <div className="ui-line"><kbd>@</kbd>Вставить или связать карточку</div>
+            <div className="ui-line"><kbd>Tab</kbd>Принять подсказку ИИ</div>
+            <div className="ui-between">
+              Автодополнение с ИИ
+              <Switch label="Автодополнение с ИИ" checked={autocomplete} onChange={(next) => {
+                setAutocomplete(next);
+                try { localStorage.setItem("ai-autocomplete", next ? "on" : "off"); } catch { /* приватный режим */ }
+                if (!next && editor) editor.view.dispatch(editor.state.tr.setMeta(ghostKey, ""));
+              }} />
+            </div>
+          </div>
+        </Popover>
       </div>
       {bubble && editor && (
         <div className={`bubble-menu${bubble.below ? " below" : ""}`} style={{ top: bubble.top, left: bubble.left }} onMouseDown={(e) => e.preventDefault()}>

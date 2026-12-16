@@ -51,6 +51,22 @@ function renderAssistant(over: {
 describe("DocumentAssistant карточки (smoke)", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it("скрывает запись игрового журнала и сохраняет реплики и предложения правок", async () => {
+    const log = fence + 'log\n{"title":"У причала появилась пустая лодка","important":true}\n' + fence;
+    renderAssistant({ messages: [
+      { role: "user", content: 'Показываю {"title":"Заметка мастера"}' },
+      { role: "assistant", content: ["У причала тихо.", log, "Поднимается туман.", fence + "doc", "Описание", fence].join("\n") },
+      { role: "assistant", content: "Лодка качнулась.\n" + fence + 'log\n{"title":"Обрыв' },
+    ] });
+    expect(await screen.findByText("У причала тихо.")).toBeVisible();
+    expect(screen.getByText("Поднимается туман.")).toBeVisible();
+    expect(screen.getByText("Лодка качнулась.")).toBeVisible();
+    expect(screen.getByText(/Заметка мастера/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/пустая лодка|Обрыв|important/);
+    expect(screen.getByRole("button", { name: /Применить к документу/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Добавить изображение" })).toHaveAccessibleDescription(/Ctrl\+V/);
+  });
+
   it("показывает diff-правку документа и применяет её", async () => {
     const onApply = vi.fn();
     renderAssistant({ messages: [{ role: "assistant", content: `Правка.\n${fence}doc\n## Цель\nНовая цель\n${fence}` }], onApply });

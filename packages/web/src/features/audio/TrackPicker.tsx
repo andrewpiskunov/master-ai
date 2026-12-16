@@ -3,9 +3,14 @@ import {
   AUDIO_SCENES, pickAudio, type AudioLink, type AudioScene, type AudioSuggestion, type AudioTrack, type Document,
 } from "@master-ai/shared";
 import { changeLink } from "./useAudioLibrary.js";
+import { Button, Disclosure, EmptyState, ErrorMessage, SearchField } from "../../ui/Controls.js";
+import { Popover } from "../../ui/Popover.js";
+import { Select } from "../../ui/Select.js";
+import { TrackRow } from "../../ui/TrackRow.js";
+import { duration, trackArtist, TrackList } from "./TrackList.js";
 import { Modal } from "../../ui/Modal.js";
 import { audioError, tagsText } from "./track-info.js";
-import { AudioSearch, SearchHeading, useAudioSearch } from "./AudioSearch.js";
+import { AudioSearch, useAudioSearch } from "./AudioSearch.js";
 
 export function TrackPicker({ tracks, links, documents, campaignId, history, onPlay, onClose, suggestion, current, playerView }: {
   tracks: AudioTrack[];
@@ -23,7 +28,6 @@ export function TrackPicker({ tracks, links, documents, campaignId, history, onP
   const [themes, setThemes] = useState(false);
   const [scene, setScene] = useState<AudioScene | "">("");
   const [manual, setManual] = useState(!suggestion);
-  const [editing, setEditing] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [limit, setLimit] = useState(40);
@@ -50,6 +54,12 @@ export function TrackPicker({ tracks, links, documents, campaignId, history, onP
       .map((track) => ({ track, reason: "" }));
     return search.items.map((track) => ({ track, reason: search.reasons.get(track.id) }));
   }, [manual, suggestion, tracks, text, blocked, themes, titles, search.items, search.reasons]);
+  const picks = !manual && !playerView && suggestion ? options.length : 0;
+  const ordered = options.map(({ track }) => track);
+  if (picks) {
+    const ids = new Set(ordered.map((track) => track.id));
+    ordered.push(...music.filter((track) => !ids.has(track.id)));
+  }
   const excluded = tracks.filter((t) => t.kind === "music" && blocked.has(t.id));
 
   async function toggle(trackId: string, relation: AudioLink["relation"], documentId: string | null = null) {
@@ -66,65 +76,60 @@ export function TrackPicker({ tracks, links, documents, campaignId, history, onP
     }
   }
 
-  return <Modal title={manual ? "Выбрать трек" : "Подбор под сцену"} onClose={onClose} className="audio-modal">
-    {!manual && suggestion ? <>
-      {!playerView && <>
-        <strong>{AUDIO_SCENES[suggestion.scene.scene]} · Энергия {suggestion.scene.energy}/5</strong>
-        <p>{suggestion.scene.reason}</p>
-      </>}
-      <button className="btn-ghost" onClick={() => setManual(true)}>Выбрать вручную</button>
-    </> : !playerView && <div className="audio-tools">
-      <button className="btn-ghost" aria-pressed={themes}
-        onClick={() => { setThemes(!themes); setText(""); setEditing(undefined); }}>Темы</button>
-      {themes ? <input autoFocus type="search" aria-label="Поиск по карточке"
-        placeholder="Имя персонажа, место или сцена" value={text} onChange={(e) => setText(e.target.value)} />
-        : <AudioSearch search={search} autoFocus />}
-      {!themes && <select aria-label="Сцена" value={scene} onChange={(e) => setScene(e.target.value as AudioScene | "")}>
-        <option value="">Все сцены</option>
-        {Object.entries(AUDIO_SCENES).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-      </select>}
-    </div>}
-    {error && <p role="alert">{error}</p>}
-    {!playerView && manual && <small className="muted">В разделе «Связи» закрепите трек за кампанией или назначьте его темой карточки.</small>}
-    {!playerView && manual && !!excluded.length && <details>
-      <summary>Исключены из подбора ({excluded.length})</summary>
-      {excluded.map((track) => <button key={track.id} className="btn-ghost" disabled={busy}
-        onClick={() => toggle(track.id, "excluded")}>Вернуть в подбор · {track.title}</button>)}
-    </details>}
-    {!options.length && <p className="muted">Нет подходящих треков. Измените фильтры или добавьте музыку в фонотеку.</p>}
-    <div className="audio-options">
-      {options.slice(0, limit).map(({ track, reason }, index) => {
-        const { id, title } = track;
-        const assigned = links.filter((l) => l.trackId === id && (!l.documentId || cards.some((d) => d.id === l.documentId)));
-        const pinned = assigned.some((l) => !l.documentId && l.relation === "pinned");
-        return <div key={id} className="audio-choice">
-          <SearchHeading search={search} id={id} />
-          <div className="audio-row">
-            <button disabled={blocked.has(id)} className="audio-name btn-ghost" onClick={() => onPlay(track)}>
-              {current?.id === id && "▶ "}{playerView ? `Запись ${index + 1}` : <>
-                {title}{track.artist && " — " + track.artist}{track.source === "youtube" && " · YouTube"}
-                <small className="muted">{reason || (manual && tagsText(track))}</small>
-              </>}
-              {titles.has(id) && <small>Тема · {titles.get(id)?.join(", ")}</small>}
-            </button>
-            {!playerView && <button className="btn-ghost" aria-expanded={editing === id} onClick={() => setEditing(editing === id ? undefined : id)}>
-              {pinned ? "Закреплён" : "Связи"} {assigned.length || ""}
-            </button>}
-          </div>
-          {!playerView && editing === id && <div className="audio-tools">
-            <button disabled={busy} className="btn-ghost" onClick={() => toggle(id, "pinned")}>{pinned ? "Открепить" : "Закрепить за кампанией"}</button>
-            <button disabled={busy} className="btn-ghost" onClick={() => toggle(id, "excluded")}>Исключить</button>
-            <select disabled={busy} aria-label="Закрепить за карточкой" value="" onChange={(e) => toggle(id, "pinned", e.target.value)}>
-              <option value="" disabled>Закрепить за карточкой…</option>
-              {cards.filter((d) => !assigned.some((l) => l.documentId === d.id)).map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-            {assigned.filter((l) => l.documentId).map((l) => <button disabled={busy} key={l.id} className="btn-ghost"
-              onClick={() => toggle(id, "pinned", l.documentId)}>Открепить · {documents.find((d) => d.id === l.documentId)?.title}</button>)}
-          </div>}
-        </div>;
-      })}
-      {options.length > limit && <button className="btn-ghost" onClick={() => setLimit(limit + 40)}>Показать ещё</button>}
+  return <Modal title={manual ? "Выбрать трек" : "Подбор под сцену"} onClose={onClose} className="audio-modal track-picker">
+    <div className="ui-stack picker-body">
+      {!manual && suggestion ? <div className="ui-stack">
+        {!playerView && <div className="ui-col">
+          {!picks && <h2>{AUDIO_SCENES[suggestion.scene.scene]}</h2>}
+          <small>Энергия {suggestion.scene.energy}/5 · {suggestion.scene.reason}</small>
+        </div>}
+        <Button onClick={() => setManual(true)}>Выбрать вручную</Button>
+      </div> : !playerView && <div className="ui-stack">
+        {themes ? <SearchField autoFocus label="Поиск по карточке" placeholder="Имя персонажа, место или сцена"
+          value={text} onChange={setText} /> : <AudioSearch search={search} autoFocus />}
+        <div className="ui-between">
+          <Button aria-pressed={themes} onClick={() => { setThemes(!themes); setText(""); }}>Темы</Button>
+          {!themes && <Select ariaLabel="Сцена" value={scene} onChange={(v) => setScene(v as AudioScene | "")}
+            options={[{ value: "", label: "Все сцены" }, ...Object.entries(AUDIO_SCENES).map(([value, label]) => ({ value, label }))]} />}
+        </div>
+      </div>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      <TrackList tracks={ordered.slice(0, limit)}
+        top={picks && suggestion ? { title: "Подходит к сцене «" + AUDIO_SCENES[suggestion.scene.scene] + "»", count: picks } : undefined}
+        search={manual && !themes && !playerView ? search : undefined}
+        empty={<EmptyState>Нет подходящих треков. Измените фильтры или добавьте музыку в фонотеку.</EmptyState>}
+        more={ordered.length > limit ? () => setLimit(limit + 40) : undefined}>
+        {(track, index) => {
+          const { id } = track;
+          const title = playerView ? `Запись ${index + 1}` : track.title;
+          const assigned = links.filter((l) => l.trackId === id && (!l.documentId || cards.some((d) => d.id === l.documentId)));
+          const pinned = assigned.some((l) => !l.documentId && l.relation === "pinned");
+          const reason = titles.has(id) ? "Тема · " + titles.get(id)?.join(", ") : pinned ? "Закреплён за кампанией" : "";
+          const play = () => onPlay(track);
+          return <TrackRow key={id} title={title} artist={playerView ? null : trackArtist(track)}
+            duration={playerView ? undefined : duration(track)} current={current?.id === id}
+            onPlay={play} onChoose={play} reason={playerView ? undefined :
+              [reason, options[index]?.reason || (manual && !reason && tagsText(track))].filter(Boolean).join(" · ")}
+            actions={!playerView && <Popover label={"Связи · " + title}>
+              <div className="ui-stack">
+                <h3>Связи · {title}</h3>
+                <Button disabled={busy} onClick={() => void toggle(id, "pinned")}>{pinned ? "Открепить от кампании" : "Закрепить за кампанией"}</Button>
+                <Select disabled={busy} ariaLabel="Закрепить за карточкой" placeholder="Закрепить за карточкой…" value=""
+                  onChange={(value) => void toggle(id, "pinned", value)}
+                  options={cards.filter((d) => !assigned.some((l) => l.documentId === d.id)).map((d) => ({ value: d.id, label: d.title }))} />
+                {assigned.filter((l) => l.documentId).map((l) => <Button disabled={busy} key={l.id}
+                  onClick={() => void toggle(id, "pinned", l.documentId)}>Открепить · {documents.find((d) => d.id === l.documentId)?.title}</Button>)}
+                <Button disabled={busy} variant="link" className="ui-danger" onClick={() => void toggle(id, "excluded")}>Исключить из подбора</Button>
+                {error && <ErrorMessage>{error}</ErrorMessage>}
+              </div>
+            </Popover>} />;
+        }}
+      </TrackList>
+      {!playerView && manual && !!excluded.length && <Disclosure title={`Исключены из подбора (${excluded.length})`}>
+        <div className="ui-stack">{excluded.map((track) => <Button key={track.id} disabled={busy}
+          onClick={() => void toggle(track.id, "excluded")}>Вернуть в подбор · {track.title}</Button>)}</div>
+      </Disclosure>}
     </div>
-    <div className="modal-actions"><button onClick={onClose}>Закрыть</button></div>
+    <div className="modal-actions"><Button onClick={onClose}>Закрыть</Button></div>
   </Modal>;
 }

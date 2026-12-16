@@ -15,13 +15,14 @@
 .player-tools .ui-link, .audio-decision { font-size: var(--small); }
 .player-tools > section > .ui-link { align-self: flex-start; }
 .player-tools [role=alert] { color: var(--error); }
-.player-tools button[aria-pressed=true] { color: var(--success); background: #14332e; }
+.player-tools .ui-button[aria-pressed=true] { color: var(--success); background: #14332e; }
 .audio-sounds, .audio-session-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .audio-sounds:empty, .audio-decision:empty { display: none; }
 .audio-sounds .ui-button { min-height: 24px; padding: 2px 8px; background: var(--surface-3); color: var(--text); gap: 4px; }
 .audio-sound-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.audio-sound-result.ui-button { justify-content: flex-start; }
-.audio-sound-result small { flex: none; }
+.sound-list { max-height: 34dvh; overflow: auto; }
+.sound-list .ui-row.tune { grid-template-columns: 32px minmax(0, 1fr) 40px; gap: var(--s2); padding: var(--s2); }
+.sound-list .tune time { grid-area: 1 / 3; text-align: right; }
 .audio-session-buttons strong { width: 100%; }
 .audio-session-buttons button { font-size: var(--small); }
 .audio-player .audio-video { grid-area: 2 / 1 / 3 / -1; }

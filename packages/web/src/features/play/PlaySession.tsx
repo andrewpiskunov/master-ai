@@ -716,7 +716,7 @@ export function PlaySession() {
                     {!playerView && combat.combatants.some((c) => c.documentId === viewerDoc.id) &&
                       <button type="button" className="btn-ghost" onClick={() => setTab("combat")}>Вернуться в бой</button>}
                     {!playerView && <SheetSummary doc={viewerDoc} system={system} />}
-                    {!playerView && <CardMusic card={viewerDoc} />}
+                    {!playerView && tab === "docs" && (!narrow || mobile === "materials") && <CardMusic card={viewerDoc} />}
                     <div className="md" dangerouslySetInnerHTML={{ __html: viewerHtml }} />
                   </>
                 ) : viewerProposed ? (

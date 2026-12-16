@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { searchAudio, type AudioSearchHit, type AudioTrack } from "@master-ai/shared";
+import { SearchField } from "../../ui/Controls.js";
 import { audioApi } from "../../api/audio.js";
 
 type Options = { campaignId?: string; active?: boolean; hint?: string; aliases?: Map<string, string> };
@@ -51,8 +52,8 @@ export function useAudioSearch(tracks: AudioTrack[], { campaignId, active = true
     if (order.size) items.sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size));
     for (const row of rows.slice(exact)) reasons.set(row.track.id, row.reason);
     for (const hit of hits ?? []) reasons.set(hit.id, hit.reason);
-    const heading = !query ? "По описанию карточки" : exact ? "Самые похожие" : "Точного совпадения нет, самые похожие";
-    return { items, reasons, heading, headingId: items[exact]?.id };
+    const suggestedCount = !query ? rows.filter((row) => row.score > 0 || row.exact).length : 0;
+    return { items, reasons, suggestedCount, headingId: items[exact]?.id };
   }, [tracks, query, local, hits]);
 
   let status = "";
@@ -62,22 +63,20 @@ export function useAudioSearch(tracks: AudioTrack[], { campaignId, active = true
   return { ...result, text, setText, refine, status };
 }
 
-type Search = ReturnType<typeof useAudioSearch>;
+export type Search = ReturnType<typeof useAudioSearch>;
 
-export function AudioSearch({ search, label = "Поиск трека", autoFocus }: { search: Search; label?: string; autoFocus?: boolean }) {
+export function AudioSearch({ search, label = "Поиск трека", autoFocus, library, onChange }: {
+  search: Search; label?: string; autoFocus?: boolean; library?: boolean; onChange?: () => void;
+}) {
   const statusId = useId();
-  return <>
-    <input type="search" autoFocus={autoFocus} aria-label={label} maxLength={500}
-      placeholder="Название или описание сцены, например „пьяный бой в таверне“"
+  return <div className="ui-col audio-search">
+    <SearchField label={label} autoFocus={autoFocus} maxLength={500}
+      placeholder={library ? "Название или описание сцены, например „пьяный бой в таверне“" : "Название или описание сцены"}
       aria-describedby={search.status ? statusId : undefined}
-      value={search.text} onChange={(e) => search.setText(e.target.value)}
+      value={search.text} onChange={(value) => { search.setText(value); onChange?.(); }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void search.refine(); }
       }} />
-    {search.status && <small id={statusId} role="status" className="muted">{search.status}</small>}
-  </>;
-}
-
-export function SearchHeading({ search, id }: { search: Search; id: string }) {
-  return search.headingId === id ? <strong className="audio-search-heading">{search.heading}</strong> : null;
+    {search.status && <small id={statusId} role="status">{search.status}</small>}
+  </div>;
 }

@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { docToMarkdown, type AudioLink, type AudioTrack, type Document } from "@master-ai/shared";
 import { changeLink, useAudioLibrary } from "./useAudioLibrary.js";
+import { Button, EmptyState, ErrorMessage, Loading } from "../../ui/Controls.js";
+import { PreviewRow, TrackList, usePreview } from "./TrackList.js";
 import { Modal } from "../../ui/Modal.js";
 import { audioError, kindNames } from "./track-info.js";
-import { AudioSearch, SearchHeading, useAudioSearch } from "./AudioSearch.js";
+import { AudioSearch, useAudioSearch } from "./AudioSearch.js";
 import "./audio.css";
 
 type SessionList = { tracks: AudioTrack[]; links: AudioLink[]; sessionId: string };
@@ -35,7 +37,7 @@ export function SessionSounds({ session, documents, content }: {
   session: Pick<Document, "id" | "campaignId">; documents: Pick<Document, "id" | "title" | "type">[]; content: unknown;
 }) {
   const { campaignId, id: sessionId } = session;
-  const { visible: available, links, error: loadError } = useAudioLibrary(campaignId);
+  const { visible: available, links, ready, error: loadError } = useAudioLibrary(campaignId);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -57,6 +59,7 @@ export function SessionSounds({ session, documents, content }: {
   const ordered = useMemo(() => [...available].sort((a, b) => Number(themes.has(b.id)) - Number(themes.has(a.id))), [available, themes]);
   const search = useAudioSearch(ordered, { campaignId, active: open, aliases: themes });
   const options = search.items;
+  const preview = usePreview();
 
   async function toggle(trackId: string) {
     setBusy(true);
@@ -71,28 +74,41 @@ export function SessionSounds({ session, documents, content }: {
     }
   }
 
-  return <section className="audio-session audio-tools" aria-label="Звук встречи">
-    <strong>Звук встречи</strong>
-    {chosen.map((t) => <span key={t.id} className="muted">{t.title}</span>)}
-    <button type="button" className="btn-ghost" onClick={() => { search.setText(""); setOpen(true); }}>Выбрать звуки</button>
-    {!open && (error || loadError) && <span role="alert">{error || loadError}</span>}
-    {open && <Modal title="Звук встречи" className="audio-modal" onClose={() => setOpen(false)}>
-      <AudioSearch search={search} label="Поиск звука" autoFocus />
-      {(error || loadError) && <p role="alert">{error || loadError}</p>}
-      <div className="audio-options">
-        {!options.length && <p className="muted">Измените запрос или добавьте записи в фонотеку.</p>}
-        {options.slice(0, limit).map((track) => <div key={track.id}>
-          <SearchHeading search={search} id={track.id} />
-          <label className="audio-row">
-          <input type="checkbox" disabled={busy} checked={chosen.some((t) => t.id === track.id)} onChange={() => toggle(track.id)} />
-          <span>{track.title} <small className="muted">{kindNames[track.kind]}
-            {themes.has(track.id) && ` · Тема из плана «${themes.get(track.id)}»`}</small>
-            <small className="audio-match">{search.reasons.get(track.id)}</small></span>
-          </label>
-        </div>)}
-        {options.length > limit && <button className="btn-ghost" onClick={() => setLimit(limit + 40)}>Показать ещё</button>}
+  const alert = (error || loadError) && <ErrorMessage>{error || loadError}</ErrorMessage>;
+  const close = () => { preview.close(); setOpen(false); };
+  return <section className="ui-stack" aria-label="Звук встречи">
+    <div className="ui-between">
+      <h2>Звук встречи</h2>
+      <Button disabled={!ready} onClick={() => { preview.close(); search.setText(""); setLimit(40); setOpen(true); }}>Выбрать звуки</Button>
+    </div>
+    {!ready && !loadError && <Loading>Загружаем звуки…</Loading>}
+    {!!chosen.length && <div className="ui-panel" role="list">
+      {chosen.map((t) => <PreviewRow key={t.id} track={t} preview={preview}>
+        <Button variant="link" disabled={busy} aria-label={"Убрать " + t.title} onClick={() => void toggle(t.id)}>Убрать</Button>
+      </PreviewRow>)}
+    </div>}
+    {!open && <>{alert}{preview.bar}</>}
+    {open && <Modal title="Звук встречи" className="audio-modal track-picker" onClose={close}>
+      <div className="ui-stack picker-body">
+        <AudioSearch search={search} label="Поиск звука" autoFocus />
+        {alert}
+        <TrackList tracks={options.slice(0, limit)} search={search}
+          top={{ title: "Подходит к плану встречи", count: search.text.trim() ? 0 : ordered.filter((t) => themes.has(t.id)).length }}
+          empty={<EmptyState>Измените запрос или добавьте записи в фонотеку.</EmptyState>}
+          more={options.length > limit ? () => setLimit(limit + 40) : undefined}>
+          {(track) => {
+            const selected = chosen.some((t) => t.id === track.id);
+            const theme = themes.get(track.id);
+            const reason = [theme && `Тема из плана «${theme}»`, search.reasons.get(track.id)].filter(Boolean).join(" · ");
+            return <PreviewRow key={track.id} track={track} preview={preview} reason={reason}>
+              <Button variant="link" disabled={busy} aria-pressed={selected} aria-label={"Выбрать " + track.title}
+                onClick={() => void toggle(track.id)}>{selected ? "Убрать" : "Выбрать"}</Button>
+            </PreviewRow>;
+          }}
+        </TrackList>
       </div>
-      <div className="modal-actions"><button onClick={() => setOpen(false)}>Закрыть</button></div>
+      {preview.bar}
+      <div className="modal-actions"><Button variant="primary" onClick={close}>Готово</Button></div>
     </Modal>}
   </section>;
 }

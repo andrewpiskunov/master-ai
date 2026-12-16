@@ -34,6 +34,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
+function trackAction(title: string, name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Действия · " + title }));
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+}
+
+function select(label: string, name: string) {
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  fireEvent.click(within(screen.getByRole("listbox", { name: label })).getByRole("option", { name }));
+}
+
 it("при добавлении файлов двумя способами загружает не более двух, ошибка не останавливает очередь", async () => {
   const finishes: (() => void)[] = [];
   const upload = vi.spyOn(audioApi, "upload").mockImplementation((file, _, progress) => new Promise((resolve, reject) => {
@@ -41,10 +51,10 @@ it("при добавлении файлов двумя способами за�
     finishes.push(() => file.name === "1" ? reject(Error("Неверный файл")) : resolve(list[0]));
   }));
   const onUpload = vi.fn();
-  render(<UploadTracks onUpload={onUpload} />);
+  render(<UploadTracks open onClose={vi.fn()} onUpload={onUpload} />);
   const files = ["1", "2", "3"].map((name) => new File(["test"], name));
   fireEvent.change(screen.getByLabelText("Звуковые файлы"), { target: { files: files.slice(0, 2) } });
-  fireEvent.drop(screen.getByText("Добавить треки"), { dataTransfer: { files: files.slice(2) } });
+  fireEvent.drop(document.body, { dataTransfer: { files: files.slice(2) } });
   expect(await screen.findAllByText("42%")).toHaveLength(2);
   expect(upload).toHaveBeenCalledTimes(2);
   await act(async () => { finishes[0](); });
@@ -60,22 +70,24 @@ it("ищет по всей фонотеке, удаляет только пос�
   render(<MusicPage />);
   expect(await screen.findAllByRole("listitem")).toHaveLength(40);
   fireEvent.change(screen.getByLabelText("Поиск трека"), { target: { value: "499" } });
-  fireEvent.click(screen.getByLabelText("Удалить Трек 499"));
+  trackAction("Трек 499", "Удалить");
   expect(remove).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole("dialog")).getByText("Отмена"));
   expect(remove).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByLabelText("Удалить Трек 499"));
+  trackAction("Трек 499", "Удалить");
   fireEvent.click(within(screen.getByRole("dialog")).getByText("Удалить"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(remove).toHaveBeenCalledOnce();
-  expect(screen.queryByLabelText("Удалить Трек 499")).toBeNull();
-  expect(screen.getByText("Точного совпадения нет, самые похожие")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Действия · Трек 499")).toBeNull();
+  expect(screen.getByText("Точных совпадений нет.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Самые похожие" })).toBeVisible();
 });
 
 it("отправляет добавление и снятие массовых меток, не меняет остальное", async () => {
   const batch = vi.spyOn(audioApi, "batch").mockResolvedValue([]);
   render(<MusicPage />);
-  fireEvent.click(await screen.findByText("Выбрать все (2)"));
+  fireEvent.click(await screen.findByText("Выбрать несколько"));
+  fireEvent.click(screen.getByText("Выбрать все (2)"));
   fireEvent.click(screen.getByText("Разметить"));
   const modal = within(screen.getByRole("dialog"));
   fireEvent.click(modal.getByText("Таверна"));
@@ -95,13 +107,16 @@ it("предлагает метки для выбранного трека и о
   const tags = vi.spyOn(audioApi, "tags").mockResolvedValue([suggested]);
   const patch = vi.spyOn(audioApi, "patch").mockResolvedValue({ ...suggested, tagsConfirmed: true });
   render(<MusicPage />);
-  fireEvent.click(await screen.findByLabelText("Выбрать Трек 1"));
+  fireEvent.click(await screen.findByText("Выбрать несколько"));
+  fireEvent.click(screen.getByRole("switch", { name: "Выбрать Трек 1" }));
   fireEvent.click(screen.getByText("Предложить метки"));
   expect(await screen.findByText(/Ответов ИИ/)).toBeInTheDocument();
   expect(tags).toHaveBeenCalledWith([track.id], undefined);
-  const confirm = screen.getByLabelText("Подтвердить метки трека Трек 1");
-  fireEvent.click(confirm);
-  await waitFor(() => expect(confirm).not.toBeInTheDocument());
+  fireEvent.click(screen.getByText("Проверить метки · 2"));
+  expect(screen.getByRole("button", { name: /Музыка · Ужасы/ })).toBeVisible();
+  fireEvent.click(screen.getByText("Подтвердить и дальше"));
+  expect(await screen.findByText("Проверить метки · 1")).toBeVisible();
+  expect(screen.getByText("Трек 2", { selector: ".tune-name strong" })).toBeVisible();
   expect(patch).toHaveBeenCalledWith(track.id, { tagsConfirmed: true });
 });
 
@@ -112,7 +127,7 @@ it("в игре фильтрует без ИИ, запоминает громк�
   const view = render(<AudioPlayer campaignId="c" sessionId="s" />);
   await waitFor(() => expect(screen.getByLabelText("Воспроизвести")).toBeEnabled());
   fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
-  fireEvent.change(screen.getByLabelText("Сцена"), { target: { value: "combat" } });
+  select("Сцена", "Бой");
   expect(screen.queryByText("Трек 1")).toBeNull();
   fireEvent.click(screen.getByText("Трек 2"));
   expect(suggest).not.toHaveBeenCalled();
@@ -141,6 +156,30 @@ it("после конца трека включает следующий с то
   expect(screen.getByLabelText("Пауза")).toBeInTheDocument();
 });
 
+it("группирует без запроса, сохраняет порядок поиска и даёт сменить пустой вид", async () => {
+  vi.mocked(audioApi.list).mockResolvedValue([
+    { ...track(4), kind: "effect" }, { ...track(3), kind: "ambient" }, list[1], list[0],
+  ]);
+  render(<MusicPage />);
+  const kinds = within(await screen.findByRole("group", { name: "Вид трека" }));
+  const names = () => screen.getAllByRole("listitem").map((item) => within(item).getByText(/^Трек /).textContent);
+  expect(names()).toEqual(["Трек 2", "Трек 1", "Трек 3", "Трек 4"]);
+  fireEvent.change(screen.getByLabelText("Поиск трека"), { target: { value: "Трек 4" } });
+  expect(names()[0]).toBe("Трек 4");
+  fireEvent.change(screen.getByLabelText("Поиск трека"), { target: { value: "" } });
+  fireEvent.click(kinds.getByText("Эффекты"));
+  expect(names()).toEqual(["Трек 4"]);
+  fireEvent.click(screen.getByText("Фильтры"));
+  expect(within(screen.getByRole("dialog")).queryByLabelText("Вид трека")).toBeNull();
+  select("Сцена", "Таверна");
+  fireEvent.click(screen.getByText("Показать треки"));
+  expect(screen.queryByRole("listitem")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Музыка" }));
+  expect(names()).toEqual(["Трек 1"]);
+  fireEvent.click(screen.getByLabelText("Убрать фильтр · Таверна"));
+  expect(names()).toEqual(["Трек 2", "Трек 1"]);
+});
+
 it("выбирает вид при загрузке, фильтрует, показывает авторство, скрывает комплект и возвращает его", async () => {
   const song: AudioTrack = {
     ...track(7), source: "bundle", kind: "ambient", attribution: "Ветер · CC-BY-4.0", sourceUrl: "https://example.org/song",
@@ -150,15 +189,20 @@ it("выбирает вид при загрузке, фильтрует, пок�
   vi.spyOn(audioApi, "restore").mockResolvedValue([song, ...list]);
   const upload = vi.spyOn(audioApi, "upload").mockResolvedValue({ ...track(8), kind: "effect" });
   render(<MusicPage />);
+  await screen.findByText("Трек 7");
+  trackAction("Трек 7", "Источник и лицензия");
   expect(await screen.findByText(/Ветер · CC-BY-4.0/)).toBeInTheDocument();
   expect(screen.getByText("Источник")).toHaveAttribute("href", song.sourceUrl);
-  fireEvent.change(screen.getByLabelText("Вид загружаемых файлов"), { target: { value: "effect" } });
+  fireEvent.click(screen.getByLabelText("Закрыть"));
+  fireEvent.click(screen.getByText("Добавить"));
+  fireEvent.click(within(screen.getByRole("group", { name: "Вид загружаемых файлов" })).getByText("Эффект"));
   fireEvent.change(screen.getByLabelText("Звуковые файлы"), { target: { files: [new File([""], "a.wav")] } });
   await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.any(File), { kind: "effect", energy: null, loudness: null }, expect.any(Function)));
-  fireEvent.change(screen.getByLabelText("Вид трека"), { target: { value: "ambient" } });
+  fireEvent.click(screen.getByText("Готово", { selector: "button" }));
+  fireEvent.click(screen.getByRole("button", { name: "Фоны" }));
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
-  fireEvent.click(screen.getByLabelText("Удалить Трек 7"));
-  fireEvent.click(within(screen.getByRole("dialog")).getByText("Удалить"));
+  trackAction("Трек 7", "Скрыть");
+  fireEvent.click(within(screen.getByRole("dialog")).getByText("Скрыть"));
   const restore = await screen.findByText("Вернуть треки комплекта (1)");
   expect(screen.queryByText("Трек 7")).toBeNull();
   fireEvent.click(restore);
@@ -170,12 +214,16 @@ it("добавляет ссылки построчно, сообщает о по
   const add = vi.spyOn(audioApi, "youtube").mockResolvedValueOnce({ track: song, created: true, needsTitle: true })
     .mockResolvedValue({ track: song, created: false });
   render(<MusicPage />);
-  fireEvent.click(await screen.findByText("Добавить ссылку YouTube"));
-  fireEvent.change(screen.getByLabelText(/Ссылки на видео/), { target: { value: " https://youtu.be/abcdefghijk\n\nhttps://youtu.be/abcdefghijk?t=42 " } });
+  await screen.findByText("Трек 1");
   fireEvent.click(screen.getByText("Добавить"));
-  expect(await screen.findByText(/Уже в фонотеке — 1.*карандаш/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("YouTube"));
+  fireEvent.change(screen.getByLabelText(/Ссылки на видео/), { target: { value: " https://youtu.be/abcdefghijk\n\nhttps://youtu.be/abcdefghijk?t=42 " } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByText("Добавить"));
+  expect(await screen.findByText(/Уже в фонотеке — 1.*Изменить/)).toBeInTheDocument();
   expect(add.mock.calls.flat()).toEqual(["https://youtu.be/abcdefghijk", "https://youtu.be/abcdefghijk?t=42"]);
-  await act(async () => { fireEvent.click(screen.getByLabelText("Изменить Трек 4")); });
+  fireEvent.click(screen.getByText("Готово"));
+  trackAction("Трек 4", "Изменить");
+  await screen.findByText("Где звучит");
   expect(screen.getByLabelText("Вид")).toBeDisabled();
 });
 
@@ -381,7 +429,8 @@ it("при прослушивании в фонотеке оставляет о�
   await waitFor(() => expect(players).toHaveLength(2));
   expect(players[0].destroy).toHaveBeenCalledOnce();
   expect(container.querySelectorAll("iframe")).toHaveLength(1);
-  await act(async () => { press("Изменить Трек 1"); });
+  trackAction("Трек 1", "Изменить");
+  await screen.findByText("Где звучит");
   expect(players[1].destroy).toHaveBeenCalledOnce();
   expect(container.querySelector("iframe")).toBeNull();
 });
@@ -579,7 +628,8 @@ it("ищет темы по карточке и скрывает пояснени
   rerender(<AudioPlayer {...props} />);
   fireEvent.click(playerTools().getByText("Подобрать под сцену"));
   await tick(0);
-  expect(screen.getByText("Секрет сцены")).toBeVisible();
+  expect(screen.getByText("Энергия 3/5 · Секрет сцены")).toBeVisible();
+  expect(screen.getByText("Тема · Барон · Секрет трека")).toBeVisible();
   fireEvent.click(screen.getByText("Выбрать вручную"));
   fireEvent.click(screen.getByText("Темы"));
   fireEvent.change(screen.getByLabelText("Поиск по карточке"), { target: { value: "бар" } });
@@ -598,14 +648,16 @@ it("показывает в подготовке темы из плана, за�
   const content = { content: [{ type: "paragraph", content: [{ type: "text", text: "Приходит барон" }] }] };
   render(<SessionSounds session={{ id: "s", campaignId: "c" }} content={content}
     documents={[{ id: "d", title: "Барон", type: "npc" }]} />);
+  await waitFor(() => expect(screen.getByText("Выбрать звуки")).toBeEnabled());
   fireEvent.click(screen.getByText("Выбрать звуки"));
-  const box = await screen.findByRole("checkbox", { name: /Тема из плана «Барон»/ });
-  expect(box).not.toBeChecked();
+  expect(await screen.findByText(/Тема из плана «Барон»/)).toBeVisible();
+  const box = screen.getByRole("button", { name: "Выбрать Трек 1", pressed: false });
+  expect(box.closest('[role="listitem"]')).toHaveTextContent("Тема из плана «Барон»");
   fireEvent.click(box);
-  await waitFor(() => expect(box).toBeChecked());
+  await waitFor(() => expect(box).toHaveAttribute("aria-pressed", "true"));
   expect(link).toHaveBeenCalledWith("c", song.id, "pinned", "s");
   fireEvent.click(box);
-  await waitFor(() => expect(box).not.toBeChecked());
+  await waitFor(() => expect(box).toHaveAttribute("aria-pressed", "false"));
   expect(unlink).toHaveBeenCalledWith("c", "new");
 });
 
@@ -656,6 +708,28 @@ it("переходит в бой сразу после ручного выбор
   expect(playerTools().getByLabelText("Повторять трек")).toBeChecked();
 });
 
+it("открывает связи поверх выбора трека и возвращает фокус по одному уровню за Esc", async () => {
+  const { rerender } = await game(list);
+  rerender(<AudioPlayer campaignId="c" sessionId="s" documents={[{ id: "d", title: "Барон" }]} />);
+  fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
+  expect(screen.queryByRole("dialog", { name: "Управление музыкой" })).toBeNull();
+  const picker = screen.getByRole("dialog", { name: "Выбрать трек" });
+  const links = within(picker).getByLabelText("Связи · Трек 1");
+  fireEvent.click(links);
+  const card = screen.getByLabelText("Закрепить за карточкой");
+  fireEvent.click(card);
+  expect(screen.getByRole("option", { name: "Барон" })).toBeVisible();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(card).toHaveFocus();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(links).toHaveFocus();
+  expect(picker).toBeVisible();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByLabelText("Управление музыкой")).toHaveFocus();
+});
+
 it("при обновлении времени не читает список фонотеки повторно", async () => {
   const items = Array.from({ length: 500 }, (_, i) => track(i + 1));
   const title = vi.fn(() => "Первая запись");
@@ -679,6 +753,62 @@ it("при обновлении времени не читает список ф
   expect(title).not.toHaveBeenCalled();
 });
 
+it("пропуск не подтверждает метки, при ошибке остаётся тот же трек и исправление можно повторить", async () => {
+  const patch = vi.spyOn(audioApi, "patch").mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({ ...list[1], tagsConfirmed: true });
+  render(<MusicPage />);
+  fireEvent.click(await screen.findByText("Проверить метки · 2"));
+  expect(screen.getByLabelText("Прослушивание")).toHaveAttribute("src", audioApi.file(list[0].id));
+  fireEvent.click(screen.getByText("Пропустить"));
+  expect(patch).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Прослушивание")).toHaveAttribute("src", audioApi.file(list[1].id));
+  fireEvent.click(screen.getByText("Подтвердить и дальше"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Проверьте сервер");
+  expect(screen.getByText("Проверить метки · 1")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Музыка · Бой/ }));
+  const modal = within(screen.getByRole("dialog"));
+  fireEvent.click(modal.getByText("Таверна"));
+  fireEvent.click(modal.getByRole("button", { name: "4" }));
+  fireEvent.click(modal.getByText("Сохранить"));
+  expect(await screen.findByText("Пропущено треков · 1")).toBeVisible();
+  expect(patch).toHaveBeenLastCalledWith(list[1].id, expect.objectContaining({
+    tags: expect.objectContaining({ scenes: ["combat", "tavern"], energy: 4 }), tagsConfirmed: true,
+  }));
+  expect(screen.queryByLabelText("Прослушивание")).toBeNull();
+  fireEvent.click(screen.getByText("К трекам"));
+  fireEvent.click(screen.getByText("Проверить метки · 1"));
+  expect(screen.getByLabelText("Прослушивание")).toHaveAttribute("src", audioApi.file(list[0].id));
+});
+
+it("применяет фильтры только после подтверждения, снимает чип и перематывает прослушивание", async () => {
+  render(<MusicPage />);
+  fireEvent.click(await screen.findByLabelText("Слушать Трек 1"));
+  const file = screen.getByLabelText("Прослушивание") as HTMLAudioElement;
+  Object.defineProperty(file, "duration", { value: 10 });
+  fireEvent.loadedMetadata(file);
+  fireEvent.change(screen.getByLabelText("Перемотка"), { target: { value: "7" } });
+  expect(file.currentTime).toBe(7);
+  fireEvent.click(screen.getByLabelText("Слушать Трек 2"));
+  expect(screen.getByLabelText("Перемотка")).toBeDisabled();
+  expect(screen.getByLabelText("Перемотка")).toHaveValue("0");
+  fireEvent.error(screen.getByLabelText("Прослушивание"));
+  expect(screen.getByText(/Не удалось воспроизвести трек/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Закрыть ошибку прослушивания"));
+  expect(screen.queryByText(/Не удалось воспроизвести трек/)).toBeNull();
+  expect(screen.getByLabelText("Слушать Трек 1")).toBeEnabled();
+  expect(screen.getByLabelText("Слушать Трек 2")).toBeEnabled();
+  fireEvent.click(screen.getByText("Фильтры"));
+  select("Сцена", "Бой");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(screen.getByText("Фильтры"));
+  select("Сцена", "Бой");
+  fireEvent.click(screen.getByText("Показать треки"));
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(screen.getByLabelText("Убрать фильтр · Бой"));
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});
+
 it("сокращает название фона до скобки и сохраняет полное название на кнопке", async () => {
   const title = "Гул таверны (разговоры и звон посуды)";
   await game([track(1), { ...track(3), kind: "ambient", title }, { ...track(4), kind: "ambient", title: "(Ветер)" }]);
@@ -691,4 +821,6 @@ it("сокращает название фона до скобки и сохра
   fireEvent.click(tools.getByText("Все звуки"));
   expect(tools.getByRole("button", { name: title })).toHaveAttribute("aria-pressed", "true");
   expect(tools.getByTitle(title).textContent).toBe("Гул таверны");
+  expect(tools.getAllByRole("listitem")).toHaveLength(2);
+  expect(tools.getByLabelText("Остановить " + title)).toBeEnabled();
 });

@@ -1,7 +1,4 @@
 .play-mode.ui-page { max-width: none; margin: 0; padding: 0; gap: 0; }
-.play-mode .modal-actions > button:not([class]) {
-  background: var(--surface-2); border-color: var(--border); color: var(--text); min-height: var(--control);
-}
 .play-head {
   flex: none; display: grid; grid-template-columns: 1fr auto 1fr; grid-template-rows: calc(var(--header-h) - 1px);
   align-items: center; column-gap: var(--s4); padding-inline: var(--s6); background: var(--bg-2); border-bottom: 1px solid var(--border);
@@ -39,6 +36,7 @@
 .play-scene-cards a { max-width: 100%; display: inline-flex; align-items: center; gap: 8px; background: var(--surface-2); color: var(--text); text-decoration: none; padding: 4px 8px; min-height: 32px; border-radius: var(--radius-sm); }
 .play-scene-cards .actor-location { color: var(--location); }
 .play-section .md p:first-child { margin: 0; }
+.play-viewer-body .card-music { margin-bottom: var(--s4); }
 .play-viewer-nav:not(:has(.play-viewer-title)) { display: none; }
 .play-viewer-nav, .play-pins, .play-pin, .play-pin-open { display: flex; align-items: center; gap: 6px; }
 .play-viewer-nav { padding: 12px; }
