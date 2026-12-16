@@ -1,15 +1,14 @@
 import { useMemo, useState } from "react";
-import { Plus, X, Dices, ChevronRight, Swords, Sparkles } from "lucide-react";
+import { Plus, X, ChevronRight, Swords, Sparkles } from "lucide-react";
 import {
   addCombatant, advanceTurn, atLimit, changeCombatant, combatRules, currentTurn, initialValue, parseCombat, sheetSections,
   type ActiveSystem, type Combatant, type CombatCard, type CombatState, type Document,
 } from "@master-ai/shared";
 import { TrackControl } from "../documents/TrackControl.js";
 import { cardChanges, saveCombatCards } from "./combat-cards.js";
-import { rollDice, type DiceResult } from "./dice.js";
+import { DiceRoller } from "./DiceRoller.js";
+import { cardNames } from "./SceneCombat.js";
 import "./combat.css";
-
-const QUICK_DICE = ["d20", "d100", "d12", "d10", "d8", "d6", "d4"];
 
 function compareCards(list: Combatant[], cards: CombatCard[], system?: ActiveSystem) {
   const groups = new Map<string, { card: CombatCard; group: Combatant[] }>();
@@ -102,7 +101,7 @@ function WriteCards({ comparison, cards, campaignId, sessionId, system, onSaved,
 }
 
 export function CombatTracker({
-  combat, system, onChange, candidates = [], onAiFill, onBeginEnd, aiBusy = false, campaignId, sessionId, onSaved,
+  combat, system, onChange, candidates = [], onAiFill, onBeginEnd, aiBusy = false, campaignId, sessionId, onSaved, openSheet,
 }: {
   combat: unknown;
   system?: ActiveSystem;
@@ -110,6 +109,7 @@ export function CombatTracker({
   candidates?: CombatCard[];
   onAiFill?: () => void;
   onBeginEnd?: () => void;
+  openSheet?: (id: string) => void;
   aiBusy?: boolean;
   campaignId?: string;
   sessionId?: string;
@@ -121,13 +121,12 @@ export function CombatTracker({
   const [init, setInit] = useState("");
   const [side, setSide] = useState("Противники");
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [formula, setFormula] = useState("d20");
-  const [roll, setRoll] = useState<DiceResult | null>(null);
   const state = useMemo(() => {
     const parsed = parseCombat(combat, system);
     return parsed.combatants.length ? parsed : parseCombat(null, system);
   }, [combat, system]);
   const list = state.combatants;
+  const nameOf = useMemo(() => cardNames(candidates), [candidates]);
   const mismatch = state.systemId !== (system?.id ?? null);
   const tracks = mismatch ? state.trackDefinitions : combatRules(system).tracks;
   const { turnOrder } = state;
@@ -186,6 +185,8 @@ export function CombatTracker({
       {!ending && <ul className="combat-list">
         {list.map((c, i) => {
           const open = expanded.includes(c.id);
+          const card = candidates.find((d) => d.id === c.documentId);
+          const displayName = card && card.title === c.name ? nameOf(card) : c.name;
           const active = order === "sides" ? c.side === current?.side : order === "initiative" && c === current;
           const [first] = tracks;
           const down = first?.direction === "down" && !!c.tracks[first.id] && atLimit(first, c.tracks[first.id]);
@@ -194,20 +195,22 @@ export function CombatTracker({
             {showSide && <strong className="combat-side">{active ? "Ход · " : ""}{c.side}</strong>}
             <div className={`combat-row${active ? " active" : ""}${down ? " down" : ""}`} aria-current={active ? "step" : undefined}>
               {order === "initiative" && <input className="combat-init" value={c.init} inputMode="numeric"
-                onChange={(e) => patch(c.id, { init: Math.trunc(Number(e.target.value)) || 0 })} aria-label={`Инициатива · ${c.name}`} />}
+                onChange={(e) => patch(c.id, { init: Math.trunc(Number(e.target.value)) || 0 })} aria-label={`Инициатива · ${displayName}`} />}
               <div className="combat-main">
                 <div className="combat-identity">
                   <button className="combat-name" type="button" aria-expanded={open} onClick={() =>
                     setExpanded(open ? expanded.filter((id) => id !== c.id) : [...expanded, c.id])}>
-                    <ChevronRight size={14} /><span>{c.name}</span>
+                    <ChevronRight size={14} /><span>{displayName}</span>
                   </button>
+                  {card && openSheet && <button className="btn-ghost combat-sheet" type="button" aria-label={"Лист · " + displayName}
+                    onClick={() => openSheet(card.id)}>Лист</button>}
                   {order === "free" && <label className="combat-acted">
                     <input type="checkbox" checked={c.acted} onChange={(e) => patch(c.id, { acted: e.target.checked })} />Сходил
                   </label>}
                   {!open && c.conditions && <span className="combat-status" title={c.conditions}>{c.conditions}</span>}
                 </div>
                 {open && order === "sides" && <input key={c.side} list="combat-sides" defaultValue={c.side}
-                  aria-label={`Сторона · ${c.name}`} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                  aria-label={`Сторона · ${displayName}`} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                   onBlur={(e) => {
                     const value = e.currentTarget.value.trim();
                     if (value && value !== c.side) patch(c.id, { side: value });
@@ -221,10 +224,10 @@ export function CombatTracker({
                   return <TrackControl key={track.id} track={track} {...value} combat editableMax={track.max === null}
                     onChange={(v) => patch(c.id, { tracks: { ...c.tracks, [track.id]: { value: v.value ?? 0, max: v.max } } })} />;
                 })}
-                {open && <input className="combat-cond" placeholder="Состояния…" aria-label={`Состояния · ${c.name}`}
+                {open && <input className="combat-cond" placeholder="Состояния…" aria-label={`Состояния · ${displayName}`}
                   value={c.conditions} onChange={(e) => patch(c.id, { conditions: e.target.value })} />}
               </div>
-              <button type="button" className="combat-x" onClick={() => patch(c.id, null)} aria-label={`Убрать · ${c.name}`}><X size={14} /></button>
+              <button type="button" className="combat-x" onClick={() => patch(c.id, null)} aria-label={`Убрать · ${displayName}`}><X size={14} /></button>
             </div>
           </li>;
         })}
@@ -251,7 +254,7 @@ export function CombatTracker({
               title="Добавить из существующих персонажей кампании"
             >
               <option value="">+ Из кампании…</option>
-              {candidates.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+              {candidates.map((c) => <option key={c.id} value={c.id}>{nameOf(c)}</option>)}
             </select>
           )}
           {onAiFill && (
@@ -262,24 +265,7 @@ export function CombatTracker({
         </div>
       </div>}
 
-      <div className="combat-dice">
-        <div className="combat-section-head">Кубы</div>
-        <div className="combat-dice-quick">
-          {QUICK_DICE.map((d) => (
-            <button key={d} type="button" className={formula === d ? "active" : ""} onClick={() => { setFormula(d); setRoll(rollDice(d)); }}>{d}</button>
-          ))}
-        </div>
-        <form className="combat-dice-form" onSubmit={(e) => { e.preventDefault(); setRoll(rollDice(formula)); }}>
-          <input value={formula} onChange={(e) => setFormula(e.target.value)} placeholder="2d6+3" aria-label="Формула броска" />
-          <button type="submit"><Dices size={15} /> Бросить</button>
-        </form>
-        {roll && (
-          <div className="combat-roll">
-            <strong>{roll.total}</strong>
-            <span className="combat-roll-detail">{roll.formula}: [{roll.rolls.join(", ")}]{roll.modifier ? (roll.modifier > 0 ? ` +${roll.modifier}` : ` ${roll.modifier}`) : ""}</span>
-          </div>
-        )}
-      </div>
+      <DiceRoller />
     </div>
   );
 }

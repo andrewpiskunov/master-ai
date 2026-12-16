@@ -96,7 +96,11 @@ export function PlaySession() {
   const [docs, setDocs] = useState<Document[]>([]);
   const [campaign, setCampaign] = useState<Campaign | null>();
   const { system, error: systemError, loading: systemLoading } = useDefinition(campaign?.systemId);
-  const characters = docs.filter((d) => d.type === "pc" || d.type === "npc");
+  const combat = useMemo(() => {
+    const state = parseCombat(doc?.fields.combat, system);
+    return state.combatants.length ? state : parseCombat(null, system);
+  }, [doc?.fields.combat, system]);
+  const characters = useMemo(() => docs.filter((d) => d.type === "pc" || d.type === "npc"), [docs]);
   const [tab, setTab] = useState<"scenario" | "docs" | "combat" | "images" | "rules">("scenario");
   const [rulesOpened, setRulesOpened] = useState(false);
   const [imageTargetId, setImageTargetId] = useState<string | undefined>();
@@ -112,6 +116,7 @@ export function PlaySession() {
   const playerScreen = usePlayerScreen(documentId ?? "");
   useImageDeletion(() => { void refreshImages(); });
   const contentRef = useRef<HTMLDivElement>(null);
+  const viewerBody = useRef<HTMLDivElement>(null);
   // История просмотрщика связанных документов.
   const [view, setView] = useState<{ stack: string[]; idx: number }>({ stack: [], idx: -1 });
   // Предлагаемые ассистентом к созданию сущности (документа ещё нет в базе) — по синтетическому id.
@@ -295,6 +300,12 @@ export function PlaySession() {
       stack.push(id);
       return { stack, idx: stack.length - 1 };
     });
+  }
+
+  function openSheet(id: string) {
+    if (viewerBody.current) viewerBody.current.scrollTop = 0;
+    openDoc(id);
+    setTab("docs");
   }
 
   function followMention(event: ReactMouseEvent<HTMLElement>) {
@@ -482,7 +493,7 @@ export function PlaySession() {
           <div className="live-header" ref={setVoiceHeader} />
           <span className="play-badge">● PLAY MODE</span>
           <button type="button" className={`btn-ghost play-player-screen${playerScreen.image && !playerScreen.error ? " has-image" : ""}`} onClick={playerScreen.open} title="Открыть отдельное окно для экрана игроков"><Monitor size={15} /> Экран игроков</button>
-          <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => { if (tab === "combat") setTab("scenario"); setPlayerView((v) => !v); }} title="Показ игрокам: скрыть секции «только мастер»">
+          <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => { if (tab === "combat" || tab === "docs") setTab("scenario"); setPlayerView((v) => !v); }} title="Показ игрокам: скрыть секции «только мастер»">
             {playerView ? <Eye size={15} /> : <EyeOff size={15} />} {playerView ? "Показ игрокам" : "Всё видно"}
           </button>
           <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy || !!conflict} title={(voiceEnd ? "Дослушаем текущую фразу и закроем микрофоны. " : "") + "ИИ подведёт итоги и создаст следующую сессию"}>
@@ -511,6 +522,13 @@ export function PlaySession() {
       <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} playerView={playerView} />
       <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
         finishRef={setVoiceEnd} ending={nextBusy}
+        system={system} combat={combat} openCard={openSheet}
+        onCombat={campaign && !systemLoading && !systemError ? (next) => {
+          setTab("combat");
+          if (next === combat || conflictRef.current) return;
+          rosterRequest.current?.abort();
+          void patchFields({ combat: next });
+        } : undefined}
         systemId={campaign?.systemId} header={voiceHeader} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
 
       {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
@@ -618,9 +636,11 @@ export function PlaySession() {
                   ))}
                 </div>
               )}
-              <div className="play-viewer-body" onClick={followMention}>
+              <div className="play-viewer-body" ref={viewerBody} onClick={followMention}>
                 {viewerDoc ? (
                   <>
+                    {!playerView && combat.combatants.some((c) => c.documentId === viewerDoc.id) &&
+                      <button type="button" className="btn-ghost" onClick={() => setTab("combat")}>Вернуться в бой</button>}
                     {!playerView && <SheetSummary doc={viewerDoc} system={system} />}
                     <div className="md" dangerouslySetInnerHTML={{ __html: viewerHtml }} />
                   </>
@@ -643,6 +663,7 @@ export function PlaySession() {
                 : <CombatTracker
                   key={doc.id}
                   system={system}
+                  openSheet={playerView ? undefined : openSheet}
                   campaignId={campaignId}
                   sessionId={doc.id}
                   combat={doc.fields?.combat}

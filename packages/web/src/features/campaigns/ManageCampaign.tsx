@@ -30,7 +30,7 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 // Готовые варианты моделей CLI. Короткие имена Claude Code всегда ведут на свежую версию.
-const CLI_MODELS: Record<string, ModelOption[]> = {
+export const CLI_MODELS: Record<string, ModelOption[]> = {
   "Claude Code": [
     { id: "haiku", note: "самая быстрая" }, { id: "sonnet", note: "баланс скорости и качества" },
     { id: "opus", note: "сильнее, но медленнее" }, { id: "fable" },
@@ -40,7 +40,7 @@ const CLI_MODELS: Record<string, ModelOption[]> = {
     { id: "gpt-6.1-terra", note: "экономная" }, { id: "gpt-6.3-astra", note: "самая сильная, медленнее" },
   ],
 };
-const DEFAULT_API_MODEL = "gpt-4o-mini";
+export const DEFAULT_API_MODEL = "gpt-4o-mini";
 
 // «same» — быстрые задачи выполняет та же модель, что и остальные.
 type FastProvider = "same" | LlmProviderKind;

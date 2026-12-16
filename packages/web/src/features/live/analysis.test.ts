@@ -4,6 +4,69 @@ import { Analysis } from "./analysis.js";
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+it("срочный вопрос ждёт паузы, ограничен 8 секундами и сдвигает очередной анализ", async () => {
+  const analyze = vi.fn().mockResolvedValue({ status: "done", pending: 0 });
+  const loop = new Analysis(20, analyze, vi.fn(), vi.fn());
+  loop.received();
+  await vi.advanceTimersByTimeAsync(1000);
+  loop.speech("gm", true);
+  loop.received(Date.now(), true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(analyze).toHaveBeenCalledOnce();
+  loop.speech("gm", false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(analyze).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+  loop.received(Date.now(), true);
+  loop.received(Date.now(), true);
+  await vi.advanceTimersByTimeAsync(7999);
+  expect(analyze).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(analyze).toHaveBeenCalledTimes(3);
+  loop.received();
+  await vi.advanceTimersByTimeAsync(19999);
+  expect(analyze).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(analyze.mock.calls.map(([force]) => force)).toEqual([false, true, true, false]);
+});
+
+it("срочный вопрос повторяется после занятости и не обходит паузу после сбоя", async () => {
+  const analyze = vi.fn().mockResolvedValueOnce({ status: "busy", pending: 1, retryAfterMs: 1200 })
+    .mockResolvedValueOnce({ status: "failed", pending: 1, message: "Сбой" })
+    .mockResolvedValue({ status: "done", pending: 0 });
+  const loop = new Analysis(300, analyze, vi.fn(), vi.fn());
+  loop.received(Date.now(), true);
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(analyze.mock.calls.map(([force]) => force)).toEqual([true, true]);
+  loop.received(Date.now(), true);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(analyze).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(analyze).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+});
+
+it("по предыдущей отменяет ожидание, завершение снимает и ручной, и срочный запрос", async () => {
+  const analyze = vi.fn().mockResolvedValue({ status: "done", pending: 0 });
+  const waiting = vi.fn();
+  const loop = new Analysis(20, analyze, vi.fn(), vi.fn(), waiting);
+  loop.speech("gm", true);
+  loop.ask();
+  await loop.ask(true);
+  expect(waiting.mock.calls).toEqual([[true], [false]]);
+  loop.speech("gm", false);
+  loop.received();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(analyze).toHaveBeenCalledOnce();
+  loop.speech("gm", true);
+  loop.ask();
+  loop.hold();
+  loop.speech("gm", false);
+  loop.received(Date.now(), true);
+  loop.ask();
+  await vi.runAllTimersAsync();
+  expect(analyze).toHaveBeenCalledOnce();
+});
+
 it("перед завершением дожидается начатого анализа и разбирает хвост по частям без обычного интервала", async () => {
   let release!: () => void;
   const analyze = vi.fn().mockReturnValueOnce(new Promise((resolve) => {

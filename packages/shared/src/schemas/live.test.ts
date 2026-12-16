@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { UtteranceSchema } from "./live.js";
+import { LiveHintSchema, UtteranceSchema } from "./live.js";
+
+it("подсказка допускает старый ответ без героя и проверяет идентификатор личного входа", () => {
+  const hint = { id: "h", moment: "check", title: "Мост", createdAt: "2026-01-01T00:00:00Z" };
+  expect(LiveHintSchema.parse(hint).characterId).toBeUndefined();
+  expect(LiveHintSchema.parse({ ...hint, characterId: "pc" }).characterId).toBe("pc");
+  expect(LiveHintSchema.safeParse({ ...hint, characterId: "" }).success).toBe(false);
+});
 
 it("читает прежние реплики и проверяет уровень личного входа", () => {
   const old = {

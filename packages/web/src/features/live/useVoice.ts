@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { LiveEvent, LiveHint, LiveSettings, Utterance } from "@master-ai/shared";
+import type { ActiveSystem, LiveEvent, LiveHint, LiveSettings, Utterance } from "@master-ai/shared";
+import { speechCue, type SpeechCue } from "../play/speech-cue.js";
 import { liveApi } from "../../api/live.js";
 import { speechApi } from "../../api/speech.js";
 import { ApiError } from "../../api/client.js";
@@ -48,11 +49,16 @@ function acquire(sessionId: string) {
   });
 }
 
-export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
+export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: ActiveSystem) {
   const speech = useSpeechSettings();
   const [lines, setLines] = useState<Utterance[]>([]);
   const firstId = useRef<string>();
   const [hints, setHints] = useState<LiveHint[]>([]);
+  const [waiting, setWaiting] = useState(false);
+  const [recent, setRecent] = useState<{ line: Utterance; cue: SpeechCue; expires: number }>();
+  const [combatStart, setCombatStart] = useState<string[]>();
+  const definition = useRef(system?.definition);
+  definition.current = system?.definition;
   const [settings, setSettings] = useState<LiveSettings>();
   const [loadError, setLoadError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -65,7 +71,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
   const [lost, setLost] = useState(0);
   const [lastLost, setLastLost] = useState<{ source: InputId; at: number }>();
   const [analysis, setAnalysis] = useState({ busy: false, error: "" });
-  const [lastAnswer, setLastAnswer] = useState<{ at: number; delay?: number }>();
+  const [lastAnswer, setLastAnswer] = useState<{ at: number; delay?: number; hintId?: string }>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -90,9 +96,11 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
         setLines((prev) => prev.map((line) => changes.get(line.id) ?? line));
       }
       if (result.status !== "done") return;
+      if (!final && result.moment === "combat_start") setCombatStart(result.scene.documents);
+      if (result.moment === "combat_end" || result.moment === "scene_change") setCombatStart(undefined);
       const at = Date.now();
       const last = Math.max(...result.utterances.filter((u) => !u.missed).map((u) => Date.parse(u.endedAt)));
-      setLastAnswer({ at, delay: Number.isFinite(last) ? Math.max(0, Math.round((at - last) / 1000)) : undefined });
+      setLastAnswer({ at, hintId: result.hints[0]?.id, delay: Number.isFinite(last) ? Math.max(0, Math.round((at - last) / 1000)) : undefined });
       if (options.current?.hints && result.hints.length) setHints((prev) => {
         const ids = new Set(result.hints.map((h) => h.id));
         return [...result.hints, ...prev.filter((h) => !ids.has(h.id))].slice(0, 30);
@@ -101,6 +109,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
       if (options.current?.music && result.sceneChecked) musicScene.send(result.scene, result.moment);
     },
     (busy, error) => setAnalysis({ busy, error }),
+    setWaiting,
   ));
 
   useEffect(() => {
@@ -125,6 +134,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
     current?.queues.forEach((q) => q.stop());
     current?.unlock?.();
     loop.stop();
+    setRecent(undefined);
     musicScene.speech(false);
     setInputs({});
     setPhase(next);
@@ -184,6 +194,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
 
   const clearedElsewhere = useCallback(() => {
     stop();
+    setCombatStart(undefined);
     setLines([]);
     setHints([]);
     setLastAnswer(undefined);
@@ -216,10 +227,13 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
           .sort((a, b) => a.startedAt.localeCompare(b.startedAt)).slice(-200));
         if (utterance.relevant === null && !utterance.missed) {
           current.pending = Math.max(0, current.pending - replacedIds.length) + 1;
-          loop.received(Date.parse(utterance.endedAt));
+          const cue = !current.final && options.current?.hints ? speechCue(utterance.text, definition.current) : undefined;
+          setRecent(cue ? { line: utterance, cue, expires: Date.now() + 60_000 } : undefined);
+          loop.received(Date.parse(utterance.endedAt), !!cue?.urgent);
         }
       },
       (status, count, reason, lostAt) => {
+        if (capture.current === current) loop.recognition(source, status !== "idle");
         if (current.final) current.final.skipped += count;
         if (capture.current === current) current.progress?.();
         if (status === "retry") setRetryReason(reason instanceof ApiError ? reason.message : "Нет связи с приложением.");
@@ -299,6 +313,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
     setClearing(true);
     try {
       epoch.current = (await liveApi.clear(sessionId, scene)).epoch;
+      setCombatStart(undefined);
       setLines([]);
       setHints([]);
       setLastAnswer(undefined);
@@ -314,7 +329,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
       setSettings(next);
       loop.interval(next.intervalSec);
       options.current = next;
-      if (!next.hints) setHints([]);
+      if (!next.hints) { setHints([]); setRecent(undefined); }
     } catch {
       setError("Не удалось сохранить настройки. Повторите попытку.");
     } finally {
@@ -322,8 +337,9 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents) {
     }
   }
 
-  const force = useCallback(() => loop.run(true), [loop]);
+  const force = useCallback((previous = false) => loop.ask(previous), [loop]);
   return {
+    waiting, combatStart, combatReady: () => setCombatStart(undefined), recent: recent && lines.includes(recent.line) ? recent : undefined,
     phase, levels, start, stop, finish, error, loadError, retry: () => setRevision((n) => n + 1),
     lines, setLines, hints, hide: (id: string) => setHints((prev) => prev.filter((h) => h.id !== id)),
     analysis, lastAnswer, lost, lastLost, force, settings, save, saving, speech, ready, clear, inputs,

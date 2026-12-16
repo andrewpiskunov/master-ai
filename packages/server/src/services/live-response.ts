@@ -22,6 +22,7 @@ const answer = z.object({
 const classification = z.object({ n: number, relevant: z.boolean(), speaker: short(120).nullable().catch(null) });
 const event = z.object({ n: number, title: short(200), important: z.boolean().catch(false) });
 const hint = z.object({
+  n: number.optional().catch(undefined),
   title: short(160), check: short(300).optional(), checkId: z.string().nullable().catch(null),
   outcomes: items, rule: number.nullable().catch(null),
 });
@@ -57,10 +58,10 @@ export function sameEvent(left: string, right: string): boolean {
   return common * 2 / (a.size + b.size) >= 0.7;
 }
 
-type Context = { included: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string }[]; force?: boolean };
+type Context = { included: Utterance[]; history?: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string }[]; force?: boolean };
 
 export function parseLiveResponse(
-  text: string, { included, rules, checks, named, force }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
+  text: string, { included, history, rules, checks, named, force }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
 ) {
   const wrapped = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
   const raw = wrapped.slice(wrapped.indexOf("{"), wrapped.lastIndexOf("}") + 1);
@@ -101,14 +102,18 @@ export function parseLiveResponse(
   if (settings.hints && hintMoment) for (const item of data.hints) {
     const parsed = hint.safeParse(item);
     if (!parsed.success) continue;
-    const { title, rule } = parsed.data;
+    const { title, rule, n } = parsed.data;
+    const line = force && !included.length ? history?.at(-1) : changes.get(n ?? (included.length === 1 ? 1 : 0));
+    if (line && !line.relevant) continue;
     const source = rule && rules[rule - 1];
     const selected = checks.find((c) => c.id === parsed.data.checkId);
     const check = parsed.data.check ?? selected?.name;
     const results = outcomes(parsed.data.outcomes, selected ? [selected] : checks);
-    if (results.length < 2 || !check) continue;
+    // У справочного ответа со ссылкой на правило может не быть развилки.
+    if (!check || (results.length < 2 && !(source && !parsed.data.outcomes.length))) continue;
     hints.push({
       id: randomUUID(), moment: hintMoment, title, check, checkId: selected?.id ?? null, outcomes: results, createdAt,
+      ...(line?.characterId && { characterId: line.characterId }),
       rule: source ? { id: source.id, title: [source.bookTitle, source.path.join(" → ")].filter(Boolean).join(": "), page: source.page } : null,
     });
     if (hints.length === 2) break;

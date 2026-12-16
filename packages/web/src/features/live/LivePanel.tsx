@@ -1,18 +1,22 @@
 import { memo, useState, type Dispatch, type SetStateAction } from "react";
 import { BookOpen, Pencil, Trash2 } from "lucide-react";
-import type { Document, LiveHint, Utterance } from "@master-ai/shared";
+import type { ActiveSystem, Document, LiveHint, Utterance } from "@master-ai/shared";
+import { HintCheck } from "../play/HintCheck.js";
 import { liveApi } from "../../api/live.js";
 import { systemsApi } from "../../api/systems.js";
 import { roles } from "./capture/devices.js";
 
 export type AddNote = (text: string, logTitle?: string) => Promise<boolean>;
 
-function HintCard({ hint, systemId, addNote, hide }: {
+function HintCard({ hint, systemId, system, actor, addNote, hide }: {
+  system?: ActiveSystem; actor?: Document;
   hint: LiveHint; systemId?: string | null; addNote?: AddNote; hide: () => void;
 }) {
   const [rule, setRule] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [fact, setFact] = useState<string>();
+  const [recorded, setRecorded] = useState("");
 
   async function viewRule() {
     if (!hint.rule || !systemId) return;
@@ -26,10 +30,12 @@ function HintCard({ hint, systemId, addNote, hide }: {
   }
 
   async function save(journal: boolean) {
-    if (!addNote) return;
-    const text = journal ? hint.title : [hint.title, hint.check, ...hint.outcomes.map((o) => `**${o.name}** — ${o.text}`)].filter(Boolean).join("\n\n");
+    if (!addNote || busy) return;
+    const text = journal ? (fact ?? hint.title).trim() : [hint.title, hint.check, ...hint.outcomes.map((o) => `**${o.name}** — ${o.text}`)].filter(Boolean).join("\n\n");
+    if (journal && (!text || text.length > 160 || recorded)) return;
     setBusy(true);
-    const ok = await addNote(text, journal ? hint.title : undefined);
+    const ok = await addNote(text, journal ? text : undefined);
+    if (journal && ok) { setRecorded(text); setFact(undefined); }
     setMessage(ok ? (journal ? "Добавлено в журнал" : "Добавлено в чат") : "Не удалось записать. Повторите попытку, когда чат свободен.");
     setBusy(false);
   }
@@ -38,15 +44,27 @@ function HintCard({ hint, systemId, addNote, hide }: {
     <article className="live-hint live-stack">
       <strong>{hint.title}</strong>
       {hint.check && <div className="live-check">{hint.check}</div>}
-      {hint.outcomes.map((outcome, i) => <div key={i}><b>{outcome.name}</b> — {outcome.text}</div>)}
-      {hint.rule === null && <small className="muted">Раздел правил не найден</small>}
       {hint.rule && <button type="button" className="btn-ghost" onClick={viewRule} aria-expanded={!!rule} disabled={busy || !systemId}>
         <BookOpen size={14} /> {hint.rule.title}{hint.rule.page != null && ` · с. ${hint.rule.page}`}
       </button>}
       {rule && <div className="live-rule">{rule}</div>}
+      <HintCheck hint={hint} system={system} actor={actor} disabled={busy || !!recorded || !addNote}
+        choose={(text) => { setMessage(""); setFact(text); }} />
+      {fact !== undefined && <form className="live-stack" onSubmit={(e) => { e.preventDefault(); void save(true); }}
+        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) setFact(undefined); } }}>
+        <input aria-label="Факт для журнала" autoFocus value={fact} disabled={busy} onChange={(e) => setFact(e.target.value)} />
+        {fact.trim().length > 160 && <small role="alert">Сократите запись до 160 знаков. Сейчас {fact.trim().length}.</small>}
+        <div className="live-row">
+          <button type="submit" disabled={busy || !fact.trim() || fact.trim().length > 160}>В журнал</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => setFact(undefined)}>Отмена</button>
+        </div>
+      </form>}
+      {recorded && <strong>{recorded}</strong>}
+      {hint.rule === null && <small className="muted">Раздел правил не найден</small>}
       <div className="live-row">
         <button type="button" className="btn-ghost" disabled={busy || !addNote} onClick={() => void save(false)}>В чат</button>
-        <button type="button" className="btn-ghost" disabled={busy || !addNote} onClick={() => void save(true)}>В журнал</button>
+        {fact === undefined && !recorded && hint.outcomes.length < 2 &&
+          <button type="button" className="btn-ghost" disabled={busy || !addNote} onClick={() => void save(true)}>В журнал</button>}
         <button type="button" className="btn-ghost" onClick={hide}>Скрыть</button>
       </div>
       {message && <small role="status">{message}</small>}
@@ -54,11 +72,13 @@ function HintCard({ hint, systemId, addNote, hide }: {
   );
 }
 
-export function Hints({ hints, systemId, addNote, hide }: {
+export function Hints({ hints, systemId, system, documents, addNote, hide }: {
+  system?: ActiveSystem; documents?: Document[];
   hints: LiveHint[]; systemId?: string | null; addNote?: AddNote; hide: (id: string) => void;
 }) {
   return hints.length
-    ? hints.map((hint) => <HintCard key={hint.id} hint={hint} systemId={systemId} addNote={addNote} hide={() => hide(hint.id)} />)
+    ? hints.map((hint) => <HintCard key={hint.id} hint={hint} systemId={systemId} system={system}
+        actor={documents?.find((d) => d.id === hint.characterId)} addNote={addNote} hide={() => hide(hint.id)} />)
     : <p className="muted">Подсказки появятся в ключевые моменты игры.</p>;
 }
 

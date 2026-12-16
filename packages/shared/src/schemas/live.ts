@@ -111,6 +111,8 @@ export const LiveHintSchema = z.object({
   check: z.string().max(300).default(""),
   // Проверка из описания системы, к которой относятся исходы. null — модель её не назвала.
   checkId: z.string().nullable().optional(),
+  // Карточку берём из реплики с личного входа, а не из ответа модели.
+  characterId: UtteranceSchema.shape.characterId,
   outcomes: z.array(z.object({ name: z.string().min(1).max(80), text: z.string().min(1).max(600) })).max(4).default([]),
   // Раздел правил, на который опирается подсказка. Название и страницу берём из базы, а не из ответа ИИ.
   rule: z.object({ id: z.string(), title: z.string(), page: z.number().int().nullable() }).nullable().default(null),

@@ -4,6 +4,12 @@ import type { InputId } from "./capture/devices.js";
 // Новые реплики во время запроса остаются на следующий цикл. Пауза нужна на всех входах.
 export class Analysis {
   private speaking = new Set<InputId>();
+  private recognizing = new Set<InputId>();
+  private waiting = false;
+  private urgent = false;
+  private lastUrgent = -Infinity;
+  // Остаток обычного интервала срочный вопрос не ждёт, а паузу после сбоя и занятости соблюдает.
+  private urgentAt = 0;
   private fresh = false;
   private freshUntil = 0;
   private lastStart = -Infinity;
@@ -20,6 +26,7 @@ export class Analysis {
     private analyze: (force: boolean, signal: AbortSignal) => Promise<LiveAnalysis>,
     private onResult: (result: LiveAnalysis) => void,
     private status: (busy: boolean, error: string) => void,
+    private onWait?: (waiting: boolean) => void,
   ) {}
 
   interval(seconds: number) {
@@ -35,15 +42,59 @@ export class Analysis {
     this.schedule();
   }
 
-  received(endedAt = Date.now()) {
+  recognition(source: InputId, active: boolean) {
+    if (active) this.recognizing.add(source);
+    else this.recognizing.delete(source);
+    if (this.waiting && !this.recognizing.size && !this.isSpeaking && !this.request) this.finishWait();
+    else if (this.waiting) this.schedule();
+  }
+
+  ask(previous = false) {
+    if (this.finishing) return;
+    if (!previous && (this.isSpeaking || this.recognizing.size)) {
+      this.waiting = true;
+      this.onWait?.(true);
+      this.schedule();
+    } else if (!this.request) {
+      this.cancelWait();
+      return this.run(true);
+    }
+  }
+
+  private cancelWait() {
+    if (this.waiting) this.onWait?.(false);
+    this.waiting = false;
+  }
+
+  private finishWait() {
+    this.cancelWait();
+    if (this.fresh) void this.run(true);
+    else this.status(false, "Фразу не удалось распознать. Повторите её или запросите подсказку ещё раз.");
+  }
+
+  received(endedAt = Date.now(), urgent = false) {
     this.fresh = true;
+    this.urgent ||= urgent;
     this.freshUntil = Math.max(this.freshUntil, endedAt + 180_000);
     this.schedule();
   }
 
   private schedule() {
     clearTimeout(this.timer);
-    if (this.finishing || !this.fresh || this.request || this.speaking.size) return;
+    if (this.finishing || this.request || this.speaking.size) return;
+    if (this.waiting) {
+      // Захват сообщает о паузе перед постановкой фрагмента в очередь распознавания.
+      if (!this.recognizing.size) this.timer = setTimeout(() => this.finishWait(), 0);
+      return;
+    }
+    if (!this.fresh) return;
+    if (this.urgent) {
+      this.timer = setTimeout(() => {
+        this.lastUrgent = Date.now();
+        void this.run(true);
+      }, Math.max(0, this.lastUrgent + 8000 - Date.now(), this.urgentAt - Date.now()));
+      return;
+    }
     const next = Math.max(this.lastStart + Math.max(20, this.intervalSec) * 1000, this.retryAt);
     this.timer = setTimeout(() => void this.run(false), Math.max(0, next - Date.now()));
   }
@@ -56,6 +107,7 @@ export class Analysis {
 
   hold() {
     this.finishing = true;
+    this.cancelWait();
     clearTimeout(this.timer);
   }
 
@@ -80,6 +132,8 @@ export class Analysis {
     clearTimeout(this.timer);
     const controller = this.request = new AbortController();
     const hadSpeech = this.fresh;
+    const wasUrgent = this.urgent;
+    this.urgent = false;
     this.fresh = false;
     const start = Date.now();
     this.status(true, "");
@@ -96,8 +150,9 @@ export class Analysis {
       this.onResult(result);
       this.retryAt = Date.now() + (result.retryAfterMs ?? 0);
       if (result.status === "busy") {
-        this.retryAt = Date.now() + (result.retryAfterMs || 2000);
+        this.urgentAt = this.retryAt = Date.now() + (result.retryAfterMs || 2000);
         this.fresh ||= hadSpeech;
+        this.urgent ||= wasUrgent && hadSpeech;
         error = "Анализ ещё идёт. Дождитесь ответа.";
       }
       if (result.pending > 0) {
@@ -121,7 +176,7 @@ export class Analysis {
         if (failed) {
           this.lastStart = start;
           if (hadSpeech || this.fresh) {
-            this.retryAt = Math.max(this.retryAt, Date.now() + this.backoff);
+            this.urgentAt = this.retryAt = Math.max(this.retryAt, Date.now() + this.backoff);
             this.backoff = Math.min(120_000, this.backoff * 2);
             this.fresh = this.finishing || this.retryAt < this.freshUntil;
           }
@@ -142,8 +197,11 @@ export class Analysis {
     this.request?.abort();
     this.request = undefined;
     this.speaking.clear();
+    this.recognizing.clear();
+    this.cancelWait();
+    this.urgent = false;
     this.fresh = false;
-    this.freshUntil = this.retryAt = 0;
+    this.freshUntil = this.retryAt = this.urgentAt = 0;
     this.backoff = 30_000;
     this.status(false, "");
   }
