@@ -12,7 +12,7 @@ const { useCampaignMock } = vi.hoisted(() => ({ useCampaignMock: vi.fn() }));
 vi.mock("./shared.js", () => ({ useCampaign: useCampaignMock }));
 vi.mock("../../api/systems.js");
 vi.mock("../../api/client.js", () => ({
-  api: { llmUsage: vi.fn(), llmConfig: vi.fn(), updateCampaign: vi.fn() },
+  api: { llmUsage: vi.fn(), llmConfig: vi.fn(), llmModels: vi.fn(), updateCampaign: vi.fn() },
 }));
 
 const campaign: Campaign = {
@@ -29,6 +29,7 @@ beforeEach(() => {
     byFeature: [], byModel: [],
   });
   vi.mocked(api.llmConfig).mockResolvedValue({ cli: { name: "Codex", command: "codex", supportsModel: true, supportsFastMode: true } });
+  vi.mocked(api.llmModels).mockResolvedValue({ models: [] });
   vi.mocked(api.updateCampaign).mockResolvedValue(campaign);
 });
 
@@ -123,8 +124,24 @@ describe("ManageCampaign: ключ API", () => {
     expect(screen.getByLabelText("API-ключ")).toHaveValue("");
     expect(screen.getByPlaceholderText(/Ключ сохранён/)).toBeInTheDocument();
     expect(screen.queryByText(/Пока ключ не заполнен/)).not.toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText("Модель"), "ger");
+    await userEvent.type(screen.getByLabelText("Модель, своё название"), "ger");
     await waitFor(() => expect(api.updateCampaign).toHaveBeenCalledWith("c1", { llmSettings: { model: "bigger" } }), { timeout: 2000 });
+  });
+
+  it("предлагает модели, доступные по сохранённому ключу, а при отказе сервиса даёт вписать свою", async () => {
+    useCampaignMock.mockReturnValue({ campaignId: "c1", campaign: withKey, reloadCampaign: vi.fn() });
+    vi.mocked(api.llmModels).mockResolvedValueOnce({ models: ["big", "small"] });
+    const { unmount } = renderPage();
+    await screen.findByRole("option", { name: "small" });
+    expect(screen.getByLabelText("Модель")).toHaveValue("big");
+    expect(screen.queryByLabelText("Модель, своё название")).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Модель"), "small");
+    await waitFor(() => expect(api.updateCampaign).toHaveBeenCalledWith("c1", { llmSettings: { model: "small" } }), { timeout: 2000 });
+    unmount();
+    vi.mocked(api.llmModels).mockRejectedValueOnce(new Error("Сервис не отдал список моделей."));
+    renderPage();
+    expect(await screen.findByText("Сервис не отдал список моделей.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Модель, своё название")).toHaveValue("big");
   });
 
   it("удаляет ключ только по кнопке и одним запросом", async () => {
@@ -152,7 +169,13 @@ describe("ManageCampaign: быстрая модель", () => {
     renderPage();
     await userEvent.click(await group().findByRole("button", { name: "Codex (CLI)" }));
     expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { fast: { provider: "cli" } } });
-    await userEvent.type(screen.getByLabelText("Быстрая модель"), "mini model");
+    const models = screen.getByLabelText("Быстрая модель");
+    await userEvent.selectOptions(models, "gpt-6-luna");
+    await waitFor(() => expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { fast: { provider: "cli", model: "gpt-6-luna" } } }), { timeout: 2000 });
+    await userEvent.selectOptions(models, "Другая модель…");
+    const input = screen.getByLabelText("Быстрая модель, своё название");
+    await userEvent.clear(input);
+    await userEvent.type(input, "mini model");
     await waitFor(() => expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { fast: { provider: "cli", model: "minimodel" } } }), { timeout: 2000 });
     await userEvent.click(group().getByRole("button", { name: "Как у кампании" }));
     expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: {} });

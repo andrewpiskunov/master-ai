@@ -52,6 +52,7 @@ type DocumentPatch = Partial<Pick<Document, "type" | "title" | "status" | "conte
 
 export const api = {
   llmConfig: () => request<LlmRuntimeConfig>("/api/llm/config"),
+  llmModels: (campaignId: string) => request<{ models: string[] }>(`/api/campaigns/${campaignId}/llm-models`),
   listDocumentTypes: () => request<DocumentTypeDef[]>("/api/document-types"),
   listCampaigns: () => request<Campaign[]>("/api/campaigns"),
   createCampaign: (input: NewCampaign) =>

@@ -6,6 +6,7 @@ import { api } from "../../api/client.js";
 import { fmtDuration, fmtTokens, plural } from "../../lib/format.js";
 import { useToast } from "../../ui/toast.js";
 import { Modal } from "../../ui/Modal.js";
+import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
 import { useCampaign } from "./shared.js";
 import { SystemSelect } from "../systems/SystemSelect.js";
@@ -24,7 +25,18 @@ const FEATURE_LABELS: Record<string, string> = {
   quick: "Быстрые задачи (продолжение текста, названия)",
 };
 
-const FAST_MODEL_EXAMPLES: Record<string, string> = { "Claude Code": "Например, haiku", Codex: "Например, gpt-6-luna" };
+// Готовые варианты быстрой модели. Короткие имена Claude Code всегда ведут на свежую версию.
+const CLI_MODELS: Record<string, ModelOption[]> = {
+  "Claude Code": [
+    { id: "haiku", note: "самая быстрая" }, { id: "sonnet", note: "баланс скорости и качества" },
+    { id: "opus", note: "сильнее, но медленнее" }, { id: "fable" },
+  ],
+  Codex: [
+    { id: "gpt-6-luna", note: "быстрая и недорогая" }, { id: "gpt-6.2-sol", note: "быстрая, на каждый день" },
+    { id: "gpt-6.1-terra", note: "экономная" }, { id: "gpt-6.3-astra", note: "самая сильная, медленнее" },
+  ],
+};
+const DEFAULT_API_MODEL = "gpt-4o-mini";
 
 // «same» — быстрые задачи выполняет та же модель, что и остальные.
 type FastProvider = "same" | LlmProviderKind;
@@ -72,6 +84,9 @@ export function ManageCampaign() {
   const [fastModel, setFastModel] = useState("");
   const [fastMode, setFastMode] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [apiModels, setApiModels] = useState<ModelOption[]>([]);
+  const [modelsError, setModelsError] = useState("");
+  const [keyRevision, setKeyRevision] = useState(0);
   const [usage, setUsage] = useState<LlmUsageStats | null>(null);
   const [importing, setImporting] = useState(false);
   const [transcriptCampaign, setTranscriptCampaign] = useState<string | null>(null);
@@ -138,6 +153,7 @@ export function ManageCampaign() {
     try {
       await api.updateCampaign(campaignId, { llmSettings: next });
       setSaveState("saved");
+      if (apiKey !== undefined) setKeyRevision((n) => n + 1);
       reloadCampaign();
     } catch {
       savedLlmRef.current = previous;
@@ -145,6 +161,20 @@ export function ManageCampaign() {
       showToast("Не удалось сохранить");
     }
   }, [campaignId, reloadCampaign, showToast]);
+
+  // Список моделей API берём у самого сервиса, когда ключ и адрес уже сохранены.
+  const usesApi = llmProvider === "openai" || fastProvider === "openai";
+  const keySaved = !!campaign?.llmSettings.hasApiKey;
+  const savedBaseUrl = campaign?.llmSettings.baseUrl;
+  useEffect(() => {
+    setApiModels([]);
+    setModelsError("");
+    if (!campaignId || !usesApi || !keySaved) return;
+    let active = true;
+    api.llmModels(campaignId).then(({ models }) => { if (active) setApiModels(models.map((id) => ({ id }))); })
+      .catch((e) => { if (active) setModelsError(e instanceof Error ? e.message : "Не удалось получить список моделей."); });
+    return () => { active = false; };
+  }, [campaignId, usesApi, keySaved, savedBaseUrl, keyRevision]);
 
   // Автосохранение полей нейросети (ключ, модели, base URL) — с задержкой, как остальные поля.
   useEffect(() => {
@@ -247,7 +277,9 @@ export function ManageCampaign() {
   }
 
   const cliLabel = cliProvider ? `${cliProvider.name} (CLI)` : "Локальный CLI";
-  const keySaved = !!campaign?.llmSettings.hasApiKey;
+  const modelsNote = (modelsError || !keySaved) && <p className="muted manage-hint">
+    {modelsError || "Укажите API-ключ, и в списке появятся доступные вам модели."}
+  </p>;
   // Подключение к API одно на кампанию: им пользуются и основная, и быстрая модель.
   const apiConnection = (
     <>
@@ -355,13 +387,9 @@ export function ManageCampaign() {
           </p>
         ) : (
           <>
-            <label htmlFor="mc-llm-model">Модель</label>
-            <input
-              id="mc-llm-model"
-              placeholder="gpt-4o-mini (по умолчанию)"
-              value={llmModel}
-              onChange={(e) => setLlmModel(e.target.value)}
-            />
+            <ModelSelect id="mc-llm-model" label="Модель" emptyLabel={`По умолчанию (${DEFAULT_API_MODEL})`}
+              value={llmModel} models={apiModels} onChange={setLlmModel} />
+            {modelsNote}
             {apiConnection}
           </>
         )}
@@ -379,14 +407,11 @@ export function ManageCampaign() {
           <p className="muted manage-hint">Приложение не умеет выбирать модель для команды «{cliProvider.command}», поэтому используется её обычная модель.</p>
         ) : fastProvider !== "same" && (
           <>
-            <label htmlFor="mc-llm-fast-model">Быстрая модель</label>
-            <input
-              id="mc-llm-fast-model"
-              placeholder={(fastProvider === "cli" && cliProvider && FAST_MODEL_EXAMPLES[cliProvider.name]) || "Название модели"}
-              value={fastModel}
-              onChange={(e) => setFastModel(e.target.value.replace(/^-+|\s/g, ""))}
-            />
-            {!fastModel && <p className="muted manage-hint">Пока модель не указана, используется {fastProvider === "cli" ? "обычная модель CLI с короткими рассуждениями" : llmModel.trim() || "gpt-4o-mini"}.</p>}
+            <ModelSelect id="mc-llm-fast-model" label="Быстрая модель" value={fastModel}
+              emptyLabel={fastProvider === "cli" ? "Обычная модель CLI с короткими рассуждениями" : `Как основная (${llmModel.trim() || DEFAULT_API_MODEL})`}
+              models={fastProvider === "cli" ? CLI_MODELS[cliProvider?.name ?? ""] ?? [] : apiModels}
+              onChange={(model) => setFastModel(model.replace(/^-+|\s/g, ""))} />
+            {fastProvider === "openai" && llmProvider !== "openai" && modelsNote}
           </>
         )}
         {fastProvider === "cli" && cliProvider?.supportsFastMode && (

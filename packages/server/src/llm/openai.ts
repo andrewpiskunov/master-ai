@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { CompleteInput } from "@master-ai/shared";
 import { type CompleteOptions, type LLMProvider, LlmError, estimateTokens } from "./provider.js";
 
@@ -10,6 +11,21 @@ export interface OpenAIConfig {
 
 const DEFAULT_MODEL = "gpt-4o-mini";
 const DEFAULT_BASE = "https://api.openai.com/v1";
+
+const modelList = z.object({ data: z.array(z.object({ id: z.string().min(1).max(200), created: z.number().optional().catch(undefined) })) });
+// В общем списке сервиса есть и то, что не умеет вести переписку.
+const notChat = /embed|whisper|tts|transcri|dall-e|image|moderation|realtime|audio|rerank|speech|sora/i;
+
+// Модели, доступные по ключу кампании, новые первыми.
+export async function listModels({ apiKey, baseUrl }: OpenAIConfig): Promise<string[]> {
+  const base = (baseUrl?.trim() || DEFAULT_BASE).replace(/\/+$/, "");
+  const res = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) throw new LlmError(`OpenAI API: ${res.status}`);
+  const { data } = modelList.parse(await res.json());
+  const chat = data.filter(({ id }) => !notChat.test(id))
+    .sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id));
+  return [...new Set(chat.map(({ id }) => id))].slice(0, 500);
+}
 
 // Провайдер OpenAI chat.completions со стримингом (SSE).
 export class OpenAIProvider implements LLMProvider {

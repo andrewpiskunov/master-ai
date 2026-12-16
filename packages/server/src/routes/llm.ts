@@ -1,11 +1,26 @@
 import type { FastifyInstance } from "fastify";
 import { Readable } from "node:stream";
 import { CompleteInputSchema, type LlmRuntimeConfig } from "@master-ai/shared";
+import { listModels } from "../llm/openai.js";
 import type { RouteDependencies } from "./dependencies.js";
 
 export function registerLlmRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "cliProvider" | "llmFor" | "trackUsage" | "usageSvc" | "campaignsSvc">): void {
   const { cliProvider, llmFor, trackUsage, usageSvc, campaignsSvc } = deps;
   app.get("/api/llm/config", (): LlmRuntimeConfig => ({ cli: cliProvider }));
+
+  // Модели, доступные по сохранённому ключу: из них мастер выбирает в настройках кампании.
+  app.get("/api/campaigns/:id/llm-models", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const config = campaignsSvc.llmConfig(id);
+    if (!config) return reply.code(404).send({ error: "Кампания не найдена." });
+    const { apiKey, baseUrl } = config.llmSettings;
+    if (!apiKey?.trim()) return { models: [] };
+    try {
+      return { models: await listModels({ apiKey: apiKey.trim(), baseUrl }) };
+    } catch {
+      return reply.code(502).send({ error: "Сервис не отдал список моделей. Проверьте ключ и Base URL или впишите название сами." });
+    }
+  });
 
   app.post("/api/llm/complete", { bodyLimit: 64 * 1024 * 1024 }, (req, reply) => {
     const parsed = CompleteInputSchema.safeParse(req.body);

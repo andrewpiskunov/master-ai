@@ -227,6 +227,8 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .manage-section-head { display: flex; align-items: center; justify-content: space-between; }
 .manage-section-head h2 { margin: 0 0 12px; }
 .manage-hint { font-size: 0.84rem; margin: 0 0 8px; }
+.model-select { margin-bottom: 8px; }
+.model-select input { margin-top: 6px; }
 .manage-subhead { margin: 20px 0 4px; font-size: 0.95rem; }
 .manage-fast-mode { margin: 10px 0 4px; }
 .manage-key-remove { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 10px; }

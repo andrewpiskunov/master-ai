@@ -38,7 +38,8 @@ it("оставляет ключ при смене модели, удаляет �
     .mockResolvedValueOnce(Response.json({ ok: false, message: "Проверьте ключ.", ms: 4 }));
   vi.stubGlobal("fetch", fetch);
   render(<SpeechSettingsForm />);
-  await userEvent.type(await screen.findByLabelText("Модель"), "2");
+  expect(await screen.findByLabelText("Модель")).toHaveDisplayValue("Другая модель…");
+  await userEvent.type(screen.getByLabelText("Модель, своё название"), "2");
   const save = screen.getByRole("button", { name: "Сохранить" });
   await userEvent.click(save);
   expect(JSON.parse(fetch.mock.calls[1][1].body)).not.toHaveProperty("apiKey");

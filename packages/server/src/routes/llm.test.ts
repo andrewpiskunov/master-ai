@@ -42,3 +42,34 @@ describe("GET /api/llm/config", () => {
     }
   });
 });
+
+describe("GET /api/campaigns/:id/llm-models", () => {
+  it("отдаёт модели для переписки по сохранённому ключу, новые первыми, и не раскрывает ключ при сбое", async () => {
+    const { db, sqlite } = createDb(":memory:");
+    const app = buildApp({ db, llm: new FakeProvider([]) });
+    const fetch = vi.spyOn(globalThis, "fetch");
+    try {
+      const { id } = (await app.inject({ method: "POST", url: "/api/campaigns", payload: { name: "Порт" } })).json();
+      const models = () => app.inject(`/api/campaigns/${id}/llm-models`);
+      expect((await app.inject("/api/campaigns/нет/llm-models")).statusCode).toBe(404);
+      expect((await models()).json()).toEqual({ models: [] });
+      expect(fetch).not.toHaveBeenCalled();
+      const apiKey = "private-test-value";
+      await app.inject({ method: "PATCH", url: `/api/campaigns/${id}`, payload: { llmSettings: { apiKey, baseUrl: "https://llm.example/v1/" } } });
+      const data = [{ id: "старая", created: 1 }, { id: "text-embedding-3", created: 9 }, { id: "новая", created: 5 }, { id: "без-даты" }, { id: "whisper-1" }];
+      fetch.mockResolvedValueOnce(Response.json({ data }));
+      expect((await models()).json()).toEqual({ models: ["новая", "старая", "без-даты"] });
+      expect(fetch).toHaveBeenLastCalledWith("https://llm.example/v1/models", expect.objectContaining({ headers: { authorization: "Bearer " + apiKey } }));
+      for (const answer of [Response.json({ error: apiKey }, { status: 401 }), Response.json({ models: [] })]) {
+        fetch.mockResolvedValueOnce(answer);
+        const failed = await models();
+        expect(failed.statusCode).toBe(502);
+        expect(failed.body).not.toContain(apiKey);
+      }
+    } finally {
+      fetch.mockRestore();
+      await app.close();
+      sqlite.close();
+    }
+  });
+});

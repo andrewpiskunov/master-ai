@@ -4,8 +4,18 @@ import {
 } from "@master-ai/shared";
 import { ApiError } from "../../api/client.js";
 import { speechApi } from "../../api/speech.js";
+import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
 import "./speech.css";
 
+// whisper.cpp берёт модель из файла при запуске, другие локальные серверы — из этого поля.
+const localModels: ModelOption[] = [
+  { id: "large-v3-turbo", note: "быстрая и точная" }, { id: "large-v3", note: "точнее, медленнее" },
+  { id: "medium" }, { id: "small", note: "для слабого компьютера" },
+];
+const cloudModels: ModelOption[] = [
+  { id: "whisper-1", note: "OpenAI" }, { id: "gpt-4o-transcribe", note: "OpenAI" }, { id: "gpt-4o-mini-transcribe", note: "OpenAI" },
+  { id: "whisper-large-v3-turbo", note: "Groq" }, { id: "whisper-large-v3", note: "Groq" },
+];
 const defaults = SpeechSettingsSchema.parse({ baseUrl: "http://127.0.0.1:8080", model: "large-v3-turbo" });
 
 export function SpeechSettingsForm() {
@@ -84,9 +94,8 @@ export function SpeechSettingsForm() {
           <input required maxLength={200} value={settings.path} onChange={(e) => setSettings({ ...settings, path: e.target.value })} />
         </label>
         <div className="speech-model">
-          <label>Модель
-            <input maxLength={200} value={settings.model} onChange={(e) => setSettings({ ...settings, model: e.target.value })} />
-          </label>
+          <ModelSelect id="speech-model" label="Модель" emptyLabel="Выбирает сервер" value={settings.model}
+            models={url && !isLocalSpeechServer(url) ? cloudModels : localModels} onChange={(model) => setSettings({ ...settings, model })} />
           <label>Язык
             <input maxLength={10} value={settings.language} onChange={(e) => setSettings({ ...settings, language: e.target.value })} />
           </label>
