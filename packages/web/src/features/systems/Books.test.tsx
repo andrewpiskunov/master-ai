@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { GameSystemSchema, type BookDetails } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
@@ -112,7 +112,7 @@ it("открывает созданную систему, ограничивае
   vi.mocked(systemsApi.create).mockResolvedValue(custom);
   vi.mocked(systemsApi.get).mockResolvedValue(custom);
   vi.mocked(systemsApi.delete).mockRejectedValue(new Error("Смените систему в кампании «Гроза»."));
-  render(<MemoryRouter><SystemsPage /></MemoryRouter>);
+  render(<RouterProvider router={createMemoryRouter([{ path: "/", element: <SystemsPage /> }])} />);
   await userEvent.click(screen.getByText("Создать систему"));
   await userEvent.type(screen.getByLabelText("Название системы"), "Остров");
   await userEvent.click(screen.getByText("Создать"));
@@ -121,8 +121,13 @@ it("открывает созданную систему, ограничивае
   expect(input).toHaveAttribute("maxlength", "6000");
   await userEvent.type(input, "Маяк");
   expect(screen.getByText("4 / 6000")).toBeInTheDocument();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   await userEvent.click(screen.getByText("Отмена"));
-  await userEvent.click(screen.getByText("Удалить систему"));
+  expect(input).toHaveValue("Маяк");
+  await userEvent.click(screen.getByText("Отмена"));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  confirm.mockRestore();
+  await userEvent.click(await screen.findByText("Удалить систему"));
   await userEvent.click(screen.getByText("Удалить"));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Гроза"));
 });

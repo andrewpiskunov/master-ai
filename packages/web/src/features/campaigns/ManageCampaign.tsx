@@ -17,6 +17,7 @@ const FEATURE_LABELS: Record<string, string> = {
   game: "Игровой чат",
   music: "Музыка",
   live: "Живой анализ",
+  systems: "Описание систем",
   assistant: "Ассистент документов",
   world: "Сводка мира",
   consistency: "Проверка противоречий",

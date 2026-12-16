@@ -5,7 +5,8 @@ import { z } from "zod";
 // Выжимка правил уходит ИИ в каждом запросе, поэтому её размер ограничен.
 export const MAX_SYSTEM_CORE = 6_000;
 
-const Key = z.string().regex(/^[a-z][a-z0-9_]*$/, "Допустимы латинские буквы, цифры и подчёркивание").max(60);
+export const SystemKeySchema = z.string().regex(/^[a-z][a-z0-9_]*$/, "Допустимы латинские буквы, цифры и подчёркивание").max(60);
+const Key = SystemKeySchema;
 // «1d20», «2d6», «1d100».
 const Dice = z.string().regex(/^[1-9]\d?d[1-9]\d{0,2}$/, "Кубы записываются как 2d6").max(8);
 
@@ -70,9 +71,14 @@ export type SheetSection = z.infer<typeof SheetSectionSchema>;
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length;
 
-export const GameSystemSchema = z.object({
+export const LexiconEntrySchema = z.object({
+  term: z.string().trim().min(1).max(120),
+  words: z.array(z.string().trim().min(1).max(80)).min(1).max(40),
+});
+
+export const GameSystemFields = z.object({
   meta: z.object({
-    name: z.string().min(1).max(120),
+    name: z.string().trim().min(1).max(120),
     edition: z.string().max(120).default(""),
     language: z.string().min(2).max(10).default("ru"),
     license: z.string().max(200).default(""),
@@ -93,7 +99,10 @@ export const GameSystemSchema = z.object({
   }),
   // Образцы ответов ИИ в терминах системы.
   examples: z.array(z.object({ situation: z.string().min(1).max(600), answer: z.string().min(1).max(1_500) })).max(10).default([]),
-}).superRefine((system, ctx) => {
+  lexicon: z.array(LexiconEntrySchema).max(300).default([]),
+});
+
+export const GameSystemSchema = GameSystemFields.superRefine((system, ctx) => {
   const issue = (message: string, path: (string | number)[]) => ctx.addIssue({ code: z.ZodIssueCode.custom, message, path });
   if (!unique(system.checks.map((c) => c.id))) issue("Повторяются id проверок", ["checks"]);
   if (!unique(system.tracks.map((t) => t.id))) issue("Повторяются id шкал", ["tracks"]);
@@ -107,6 +116,11 @@ export const GameSystemSchema = z.object({
   });
 });
 export type GameSystem = z.infer<typeof GameSystemSchema>;
+export type SystemDraft = {
+  definition: GameSystem;
+  warnings: string[];
+  sources: Pick<SystemRule, "bookTitle" | "path" | "page">[];
+};
 
 // Запись в списке систем: без правил и полного описания.
 export const GameSystemSummarySchema = z.object({

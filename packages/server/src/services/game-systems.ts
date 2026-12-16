@@ -37,6 +37,25 @@ function indexText(text: string): string {
   return ruleTokens(text).map(({ stem }) => stem).join(" ");
 }
 
+function synonyms(lexicon: GameSystem["lexicon"], query: Set<string>) {
+  const matches = new Set<string>();
+  for (const { term, words } of lexicon) {
+    if (!words.some((word) => {
+      const phrase = ruleTokens(word);
+      return phrase.length && phrase.every(({ stem }) => query.has(stem));
+    })) continue;
+    for (const variant of term.split("/")) {
+      const phrase = indexText(variant);
+      if (phrase) matches.add(phrase);
+    }
+  }
+  return [...matches].slice(0, 64);
+}
+
+function readDefinition(raw: string): GameSystem {
+  return { lexicon: [], ...JSON.parse(raw) };
+}
+
 function snippet(body: string, terms: Set<string>): string {
   const hit = ruleTokens(body).find(({ stem }) => terms.has(stem));
   const start = Math.max(0, (hit?.index ?? 0) - 70);
@@ -129,12 +148,45 @@ export class GameSystemService {
     const row = this.db.select().from(gameSystems).where(eq(gameSystems.id, id)).get();
     if (!row) throw new SystemError(404, "Система не найдена. Обновите список.");
     if (row.key !== null) throw new SystemError(403, "Встроенную систему нельзя изменить или удалить.");
-    return JSON.parse(row.definition);
+    return readDefinition(row.definition);
   }
 
-  update(id: string, { name, edition, core }: { name: string; edition: string; core: string }): GameSystemDetails {
+  copy(sourceId: string): GameSystemDetails {
+    const source = this.ready(sourceId);
+    if (!source) throw new SystemError(404, "Система не найдена. Обновите список.");
+    const id = randomUUID();
+    source.meta.name = source.meta.name.slice(0, 112).trimEnd() + " — копия";
+    const now = new Date().toISOString();
+    this.db.transaction((tx) => {
+      tx.insert(gameSystems).values({ id, definition: JSON.stringify(source), createdAt: now, updatedAt: now }).run();
+      const books = tx.select().from(systemBooks).where(and(eq(systemBooks.systemId, sourceId), eq(systemBooks.status, "ready"))).all();
+      const bookIds = new Map<string, string>();
+      for (const book of books) {
+        const bookId = randomUUID();
+        bookIds.set(book.id, bookId);
+        tx.insert(systemBooks).values({ ...book, id: bookId, systemId: id }).run();
+      }
+      // Копируем готовый индекс вместе с разделами, включая правила комплекта без книги.
+      const rules = tx.all<{ id: string; bookId: string | null; rowid: number }>(sql`
+        SELECT r.id, r.book_id AS bookId, f.rowid FROM system_rules_fts f JOIN system_rules r ON r.id = f.rule_id
+        WHERE f.system_id = ${sourceId}`);
+      for (const rule of rules) {
+        if (rule.bookId && !bookIds.has(rule.bookId)) continue;
+        const bookId = rule.bookId ? bookIds.get(rule.bookId)! : null;
+        const ruleId = randomUUID();
+        tx.run(sql`INSERT INTO system_rules (id, system_id, book_id, position, path, page, text)
+          SELECT ${ruleId}, ${id}, ${bookId}, position, path, page, text FROM system_rules WHERE id = ${rule.id}`);
+        tx.run(sql`INSERT INTO system_rules_fts (rule_id, system_id, path, body)
+          SELECT ${ruleId}, ${id}, path, body FROM system_rules_fts WHERE rowid = ${rule.rowid}`);
+      }
+    });
+    return this.get(id)!;
+  }
+
+  update(id: string, change: GameSystem | { name: string; edition: string; core: string }): GameSystemDetails {
     const system = this.custom(id);
-    const definition = JSON.stringify({ ...system, meta: { ...system.meta, name, edition }, core });
+    const definition = JSON.stringify("meta" in change ? change
+      : { ...system, meta: { ...system.meta, name: change.name, edition: change.edition }, core: change.core });
     this.db.update(gameSystems).set({ definition, updatedAt: new Date().toISOString() }).where(eq(gameSystems.id, id)).run();
     return this.get(id)!;
   }
@@ -221,7 +273,7 @@ export class GameSystemService {
 
   ready(id: string): GameSystem | undefined {
     const row = this.db.select().from(gameSystems).where(and(eq(gameSystems.id, id), eq(gameSystems.status, "ready"))).get();
-    return row && JSON.parse(row.definition);
+    return row && readDefinition(row.definition);
   }
 
   ruleCount(id: string): number {
@@ -242,7 +294,7 @@ export class GameSystemService {
     const books = this.db.select({ book: systemBooks, ruleCount: count(systemRules.id) }).from(systemBooks)
       .leftJoin(systemRules, eq(systemBooks.id, systemRules.bookId)).where(eq(systemBooks.systemId, id))
       .groupBy(systemBooks.id).orderBy(systemBooks.createdAt).all().map(({ book, ruleCount }) => ({ ...book, ruleCount }));
-    return { id, builtin: row.key !== null, definition: JSON.parse(row.definition), toc: this.toc(id), books };
+    return { id, builtin: row.key !== null, definition: readDefinition(row.definition), toc: this.toc(id), books };
   }
 
   rule(systemId: string, ruleId: string): SystemRule | undefined {
@@ -254,13 +306,40 @@ export class GameSystemService {
   search(systemId: string, query: string, limit = 20): SystemRule[] {
     const terms = new Set(ruleTokens(query).map(({ stem }) => stem));
     if (!terms.size) return [];
-    const match = [...terms].slice(0, 64).map((term) => `"${term}"`).join(" OR ");
-    const rows = this.db.all(sql`SELECT r.id, r.system_id AS systemId, r.path, r.page, r.text, r.book_id AS bookId, b.title AS bookTitle
-      FROM system_rules_fts JOIN system_rules r ON r.id = system_rules_fts.rule_id
-      LEFT JOIN system_books b ON r.book_id = b.id
-      WHERE system_rules_fts MATCH ${match} AND r.system_id = ${systemId} AND (r.book_id IS NULL OR b.status = 'ready')
-      ORDER BY bm25(system_rules_fts, 0, 0, 8, 1), r.position LIMIT ${limit}`) as Parameters<typeof toRule>[0][];
-    return rows.map(toRule);
+    const extra = synonyms(this.ready(systemId)?.lexicon ?? [], terms);
+    const candidateLimit = extra.length ? Math.max(limit, 20) : limit;
+    const find = (phrases: string[], boost: boolean) => {
+      const match = phrases.map((term) => `"${term}"`).join(" OR ");
+      const priority = boost ? sql`(SELECT max(CASE
+        WHEN substr(' ' || system_rules_fts.path, -length(value) - 1) = ' ' || value THEN 2
+        WHEN instr(' ' || system_rules_fts.path || ' ', ' ' || value || ' ') THEN 1 ELSE 0 END)
+        FROM json_each(${JSON.stringify(phrases)})) DESC,` : sql.raw("");
+      const rows = this.db.all(sql`SELECT r.id, r.system_id AS systemId, r.path, r.page, r.text, r.book_id AS bookId, b.title AS bookTitle
+        FROM system_rules_fts JOIN system_rules r ON r.id = system_rules_fts.rule_id
+        LEFT JOIN system_books b ON r.book_id = b.id
+        WHERE system_rules_fts MATCH ${match} AND r.system_id = ${systemId} AND (r.book_id IS NULL OR b.status = 'ready')
+        ORDER BY ${priority} bm25(system_rules_fts, 0, 0, 8, 1), r.position LIMIT ${candidateLimit}`) as Parameters<typeof toRule>[0][];
+      return rows.map(toRule);
+    };
+    const direct = find([...terms].slice(0, 64), false);
+    if (!extra.length) return direct;
+    const expanded = find(extra, true);
+    // Сначала явно названный заголовок, затем термины в заголовках (сам раздел выше подразделов), дальше чередуем две выдачи bm25.
+    const named = direct.find((r) => {
+      const title = ruleTokens(r.path.at(-1)!);
+      return title.length && title.every(({ stem }) => terms.has(stem));
+    });
+    const ordered = new Map<string, SystemRule>();
+    if (named) ordered.set(named.id, named);
+    for (const rule of expanded) {
+      const path = " " + indexText(rule.path.join(" ")) + " ";
+      if (extra.some((term) => path.includes(" " + term + " "))) ordered.set(rule.id, rule);
+    }
+    for (let i = 0; i < Math.max(direct.length, expanded.length) && ordered.size < limit; i++) {
+      if (direct[i]) ordered.set(direct[i].id, direct[i]);
+      if (expanded[i]) ordered.set(expanded[i].id, expanded[i]);
+    }
+    return [...ordered.values()].slice(0, limit);
   }
 
   hits(systemId: string, query: string): RuleHit[] {

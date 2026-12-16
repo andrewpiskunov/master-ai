@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route } from "react-router-dom";
 import { HomePage } from "../features/campaigns/HomePage.js";
 import { DocumentPage } from "../features/documents/DocumentPage.js";
 import { PrintReader } from "../features/documents/PrintReader.js";
@@ -17,11 +17,11 @@ import { MusicPage } from "../features/audio/MusicPage.js";
 import { Layout } from "../ui/Layout.js";
 import { ToastProvider } from "../ui/toast.js";
 
+let router: ReturnType<typeof createBrowserRouter>;
+
 export function App() {
-  return (
-    <ToastProvider>
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Routes>
+  router ??= createBrowserRouter(createRoutesFromElements(
+        <>
           <Route element={<Layout />}>
             <Route path="/" element={<HomePage />} />
             <Route path="/systems" element={<SystemsPage />} />
@@ -40,8 +40,7 @@ export function App() {
           <Route path="/campaigns/:campaignId/sessions/:documentId/play" element={<PlaySession />} />
           <Route path="/player-screen/:channelId" element={<PlayerScreen />} />
           <Route path="/campaigns/:campaignId/export" element={<CampaignExport />} />
-        </Routes>
-      </BrowserRouter>
-    </ToastProvider>
-  );
+        </>,
+  ), { future: { v7_relativeSplatPath: true } });
+  return <ToastProvider><RouterProvider router={router} future={{ v7_startTransition: true }} /></ToastProvider>;
 }
