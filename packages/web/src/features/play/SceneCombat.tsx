@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   addCombatant, getDocumentType, initialValue, readSheet, type ActiveSystem, type CombatCard, type CombatState, type Document,
 } from "@master-ai/shared";
+import { Button, Switch } from "../../ui/Controls.js";
 import { pmText } from "../../lib/prosemirror-text.js";
 
 export function cardNames(cards: CombatCard[]) {
@@ -69,9 +70,9 @@ export function SceneCombat({ ids, documents, combat, system, add, cancel }: {
     <strong>Кто вступает в бой?</strong>
     {!rows.length && <span>В кампании нет героев, а в сцене никто не отмечен. Добавьте участников в трекере.</span>}
     {rows.map(({ card, name, existing, side, source, values }) => <div key={card.id} className="live-row">
-      <label><input type="checkbox" disabled={!!existing} checked={!!existing || !skipped.includes(card.id)}
-        onChange={(e) => setSkipped(e.target.checked ? skipped.filter((id) => id !== card.id) : [...skipped, card.id])} />
-        {name}</label>
+      <Switch label={name} disabled={!!existing} checked={!!existing || !skipped.includes(card.id)}
+        onChange={(checked) => setSkipped(checked ? skipped.filter((id) => id !== card.id) : [...skipped, card.id])} />
+      <span>{name}</span>
       <input list="combat-sides" aria-label={"Сторона · " + name} value={side} disabled={!!existing || skipped.includes(card.id)}
         maxLength={80} onChange={(e) => setSides({ ...sides, [card.id]: e.target.value })} />
       <small className="muted">{existing ? "Уже в бою" : source} · {values.join(", ") || "Шкалы не заданы"}</small>
@@ -79,9 +80,9 @@ export function SceneCombat({ ids, documents, combat, system, add, cancel }: {
     {mismatch && <span role="alert">Бой идёт по другой системе. Откройте трекер.</span>}
     <div className="live-row">
       {selected.length && !mismatch
-        ? <button type="button" onClick={confirm} disabled={selected.some(({ side }) => !side.trim())}>Добавить выбранных</button>
-        : <button type="button" onClick={() => add(combat)}>Открыть трекер</button>}
-      <button type="button" className="btn-ghost" onClick={cancel}>Отмена</button>
+        ? <Button onClick={confirm} disabled={selected.some(({ side }) => !side.trim())}>Добавить выбранных</Button>
+        : <Button onClick={() => add(combat)}>Открыть трекер</Button>}
+      <Button variant="link" onClick={cancel}>Отмена</Button>
     </div>
   </section>;
 }

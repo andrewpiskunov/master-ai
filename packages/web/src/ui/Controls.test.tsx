@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TrackRow } from "./TrackRow.js";
-import { Button, IconButton, SearchField, Segments, Switch, Tabs } from "./Controls.js";
+import { Button, IconButton, SearchField, Segments, Slider, Switch, Tabs } from "./Controls.js";
 import { Modal } from "./Modal.js";
 import { Menu, Popover } from "./Popover.js";
 import { Select } from "./Select.js";
@@ -143,4 +143,15 @@ it("строка трека разделяет прослушивание и в�
   await userEvent.tab();
   await userEvent.keyboard("{Enter}");
   expect(choose).toHaveBeenCalledOnce();
+});
+
+it("не позволяет перемотку до загрузки и передаёт позицию числом", () => {
+  const change = vi.fn();
+  const { rerender } = render(<Slider label="Позиция" value={0} max={0} onChange={change} />);
+  const position = screen.getByRole("slider", { name: "Позиция" });
+  expect(position).toBeDisabled();
+  rerender(<Slider label="Позиция" value={30} max={20} onChange={change} />);
+  expect(position).toHaveValue("20");
+  fireEvent.change(position, { target: { value: "12.5" } });
+  expect(change).toHaveBeenCalledWith(12.5);
 });

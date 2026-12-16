@@ -46,7 +46,7 @@ function openSession() {
 it("использует общий журнал для сбора участников без передачи расшифровки", async () => {
   openSession();
   await screen.findByText("Вошла стража");
-  await userEvent.click(screen.getByRole("button", { name: "Бой" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Бой" }));
   await userEvent.click(screen.getByRole("button", { name: "Из чата" }));
   await waitFor(() => expect(streamComplete).toHaveBeenCalledTimes(1));
   const prompt = vi.mocked(streamComplete).mock.calls[0][0].messages[0].content;
@@ -72,16 +72,21 @@ it("без голоса включает подбор, реагирует на �
   vi.mocked(api.updateDocument).mockImplementation(async (id, patch) => ({ ...await api.getDocument(id), ...patch }));
   await screen.findByText("Вошла стража");
   expect(suggest).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Управление музыкой" }));
   const control = screen.getByRole("switch", { name: "Подбирать самой" });
   fireEvent.click(control);
-  await screen.findByText("tavern");
+  await screen.findByText("tavern", { selector: ".audio-name" });
   expect(liveApi.settings).toHaveBeenCalledWith("s", { music: true, hints: true, journal: true, intervalSec: 20 });
-  fireEvent.click(screen.getByRole("button", { name: "Бой" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Бой" }));
   fireEvent.change(screen.getByLabelText("Имя участника"), { target: { value: "Страж" } });
   fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
   await screen.findByText("Бой начался → combat");
+  fireEvent.keyDown(window, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Завершить" }));
-  await screen.findByText("tavern");
+  expect(screen.getByText("Завершить бой?")).toBeVisible();
+  expect(document.querySelector(".audio-name")).toHaveTextContent("combat");
+  fireEvent.click(screen.getByRole("button", { name: "Завершить" }));
+  await screen.findByText("tavern", { selector: ".audio-name" });
   expect(suggest).toHaveBeenCalledOnce();
   vi.setSystemTime(Date.now() + 100_000);
   vi.mocked(api.getDocumentConversation).mockResolvedValue([{ id: "new", role: "assistant", content: "Выходим", createdAt: "x" }]);

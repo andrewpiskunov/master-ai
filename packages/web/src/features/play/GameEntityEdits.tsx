@@ -3,6 +3,7 @@ import type { Document } from "@master-ai/shared";
 import { api, ApiError } from "../../api/client.js";
 import { documentHref } from "../../lib/document-links.js";
 import { pmText } from "../../lib/prosemirror-text.js";
+import { Button } from "../../ui/Controls.js";
 import { Modal } from "../../ui/Modal.js";
 import { useToast } from "../../ui/toast.js";
 import { TypeTag } from "../campaigns/shared.js";
@@ -104,7 +105,10 @@ export function useGameEntityEdits({ campaignId, sessionId, onSaved }: {
     {active.edit.rename && active.edit.rename !== active.target.title && <p className="game-edit-rename">{active.target.title} <span>→</span> <strong>{active.edit.rename}</strong></p>}
     {active.error && <p className="game-edit-error" role="alert">{active.error}</p>}
     {active.edit.text ? <DiffPreview current={pmText(active.target.contentJson).trim()} proposed={pmText(markdownToDoc(active.edit.text)).trim()} /> : <p className="muted">Меняется только название. Содержимое карточки сохранится.</p>}
-    <div className="modal-actions"><button type="button" onClick={() => { void save(); }} disabled={saving}>{saving ? "Сохранение…" : "Сохранить изменения"}</button><button type="button" className="btn-ghost" onClick={cancel} disabled={saving}>Отмена</button></div>
+    <div className="modal-actions">
+      <Button variant="primary" onClick={() => { void save(); }} disabled={saving}>{saving ? "Сохранение…" : "Сохранить изменения"}</Button>
+      <Button variant="link" onClick={cancel} disabled={saving}>Отмена</Button>
+    </div>
   </Modal> : null;
   return { requestEdit, dialog };
 }

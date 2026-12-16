@@ -4,14 +4,14 @@ import type { AudioTrack } from "@master-ai/shared";
 import { Button, EmptyState, ErrorMessage, IconButton } from "../../ui/Controls.js";
 import { TrackRow } from "../../ui/TrackRow.js";
 import { audioApi } from "../../api/audio.js";
-import { PlaybackTime, type PlaybackClock } from "./PlaybackTime.js";
+import { PlaybackTime, usePlaybackClock } from "./PlaybackTime.js";
 import { YouTubePreview } from "./YouTubePreview.js";
 import { clockTime, kindNames } from "./track-info.js";
 import type { Search } from "./AudioSearch.js";
 import "./library.css";
 
-export function trackArtist(track: AudioTrack) {
-  return [track.artist, track.album, track.source === "youtube" && "YouTube", track.kind !== "music" && kindNames[track.kind]]
+export function trackArtist(track: AudioTrack, showKind = track.kind !== "music") {
+  return [track.artist, track.album, track.source === "youtube" && "YouTube", showKind && kindNames[track.kind]]
     .filter(Boolean).join(" · ");
 }
 
@@ -48,15 +48,16 @@ export function usePreview() {
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState("");
   const audio = useRef<HTMLAudioElement>(null);
-  const clock = useRef<PlaybackClock>(null);
+  const clock = usePlaybackClock();
   const close = useCallback(() => { setTrack(undefined); setError(""); }, []);
   const fail = useCallback((message: string) => { setTrack(undefined); setError(message); }, []);
 
   const start = useCallback((next: AudioTrack) => {
     setError("");
+    clock.update(0, 0);
     setTrack(next);
     setPaused(false);
-  }, []);
+  }, [clock]);
 
   function listen(next: AudioTrack) {
     if (track?.id !== next.id) start(next);
@@ -67,7 +68,7 @@ export function usePreview() {
 
   function updateTime() {
     const file = audio.current;
-    if (file) clock.current?.update(file.currentTime, file.duration);
+    if (file) clock.update(file.currentTime, file.duration);
   }
 
   const bar = error ? <div className="audio-preview">
@@ -93,7 +94,7 @@ export function usePreview() {
         <strong title={track.title}>{track.title}</strong>
         {track.source !== "youtube" && <>
           <div className="ui-line preview-time">
-            <PlaybackTime ref={clock} seek={(seconds) => { if (audio.current) audio.current.currentTime = seconds; }} />
+            <PlaybackTime clock={clock} seek={(seconds) => { if (audio.current) audio.current.currentTime = seconds; }} />
           </div>
           <div className="ui-line preview-volume">
             <Volume2 size={16} />

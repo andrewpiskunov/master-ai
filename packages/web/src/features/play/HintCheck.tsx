@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { readSheet, sheetSections, type ActiveSystem, type Document, type LiveHint, type SystemCheck } from "@master-ai/shared";
+import { Select } from "../../ui/Select.js";
 import { DiceRoller } from "./DiceRoller.js";
 
 function sheetValue(system: ActiveSystem, card: Document, check: SystemCheck, detail: string) {
@@ -45,11 +46,12 @@ function suggested(check: SystemCheck, total: number | undefined, target: string
 }
 
 type Props = {
+  children: ReactNode;
   hint: LiveHint; system?: ActiveSystem; actor?: Document;
   choose: (text: string) => void; disabled: boolean;
 };
 
-function CheckRoll({ hint, check, system, actor, choose, disabled }: Props & { check: SystemCheck; system: ActiveSystem }) {
+function CheckRoll({ hint, check, system, actor, choose, disabled, children, selector }: Props & { selector: ReactNode; check: SystemCheck; system: ActiveSystem }) {
   const field = actor && sheetValue(system, actor, check, hint.check);
   const modifier = field?.modifier ?? 0;
   const pool = check.kind === "pool";
@@ -58,29 +60,41 @@ function CheckRoll({ hint, check, system, actor, choose, disabled }: Props & { c
     : check.dice + (under || !modifier ? "" : modifier > 0 ? "+" + modifier : modifier);
   const dc = hint.check.match(/(?:^|[\s,(])(?:СЛ|КД|сложность)\s*[:=]?\s*(\d+)(?!\d)/iu)?.[1];
   const [target, setTarget] = useState(under ? String(field?.value ?? "") : pool ? "1" : dc ?? "");
+  const targetLabel = under ? "Не выше" : pool ? "Нужно успехов" : "Сложность";
   const [total, setTotal] = useState<number>();
   const outcome = suggested(check, total, target);
 
   return <>
-    {check.basis && (check.basis.length > 70
-      ? <details className="muted"><summary>От чего зависит бросок</summary>{check.basis}</details>
-      : <small className="muted">{check.basis}</small>)}
-    {field && <small>{actor?.title} · {field.label} {field.value}</small>}
+    <div className="ui-col">
+      <div className="ui-between">
+        <h2>{(check.kind === "modifier" && dc
+          ? hint.check.replace(/[,\s]+(?:СЛ|КД|сложность)\s*[:=]?\s*\d+\s*$/iu, "")
+          : hint.check) || hint.title}</h2>
+        {check.kind !== "bands" && <label className={target ? "live-number live-target" : "live-number"}>
+          {check.kind === "modifier" && target ? "СЛ" : targetLabel}
+          <input type="number" aria-label={targetLabel} step={1} value={target}
+            onChange={(e) => setTarget(e.target.value)} />
+        </label>}
+      </div>
+      {children}
+    </div>
+    <div className="live-row live-roll">
+      <DiceRoller initial={initial} onTotal={setTotal} successAt={pool ? check.successAt : undefined}
+        settings={<div className="ui-col">{selector}{check.basis && <small className="muted">{check.basis}</small>}</div>} />
+      {field && <small>{actor?.title} · {field.label} {field.value}</small>}
+    </div>
     {pool && <small>Успех с {check.successAt} на каждом кубе. Укажите число кубов в формуле.</small>}
-    {check.kind !== "bands" && <label className="live-number">
-      {under ? "Не выше" : pool ? "Нужно успехов" : "Сложность"}
-      <input type="number" step={1} value={target} onChange={(e) => setTarget(e.target.value)} />
-    </label>}
-    <DiceRoller initial={initial} onTotal={setTotal} successAt={pool ? check.successAt : undefined} />
+    <div className="ui-col live-outcomes">
     {check.outcomes.map((item) => {
       const result = hint.outcomes.find((o) => o.name.toLowerCase() === item.name.toLowerCase() || o.name === item.id);
       const text = result?.text || item.description;
       const band = range(check, item.id);
       return <button key={item.id} type="button" className="btn-ghost live-outcome" disabled={disabled}
-        aria-current={outcome === item.id ? "true" : undefined} onClick={() => choose(text || hint.title + " — " + item.name)}>
-        <span><b>{band && band + " · "}{item.name}</b>{text && " — " + text}</span>
+        data-result={item.id} aria-current={outcome === item.id ? "true" : undefined} onClick={() => choose(text || hint.title + " — " + item.name)}>
+        <span>{band && band + " · "}{item.name}</span>{text}
       </button>;
     })}
+    </div>
   </>;
 }
 
@@ -89,16 +103,16 @@ export function HintCheck(props: Props) {
   const checks = system?.definition.checks ?? [];
   const [id, setId] = useState(hint.checkId ?? "");
   const check = checks.find((c) => c.id === id);
+  const selector = checks.length > 0 && <Select ariaLabel="Проверка" tag value={check?.id ?? ""} onChange={setId}
+      options={[{ value: "", label: "Выберите проверку" }, ...checks.map((c) => ({ value: c.id, label: c.name }))]} />;
+  if (check && system) return <CheckRoll key={check.id} {...props} selector={selector} system={system} check={check} />;
   return <>
-    {checks.length > 0 && <label className="live-number">Проверка
-      <select value={check?.id ?? ""} onChange={(e) => setId(e.target.value)}>
-        <option value="">Выберите проверку</option>
-        {checks.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select>
-    </label>}
-    {check && system
-      ? <CheckRoll key={check.id} {...props} system={system} check={check} />
-      : hint.outcomes.map((o, i) => <button key={i} type="button" className="btn-ghost live-outcome"
-        disabled={disabled} onClick={() => choose(o.text)}><span><b>{o.name}</b> — {o.text}</span></button>)}
+    <div className="ui-col">
+      <h2>{hint.check || hint.title}</h2>
+      {props.children}
+    </div>
+    {selector}
+    {!!hint.outcomes.length && <div className="ui-col live-outcomes">{hint.outcomes.map((o, i) => <button key={i} type="button" className="btn-ghost live-outcome"
+        disabled={disabled} onClick={() => choose(o.text)}><span>{o.name}</span>{o.text}</button>)}</div>}
   </>;
 }

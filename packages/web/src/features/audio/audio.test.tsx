@@ -126,13 +126,13 @@ it("в игре фильтрует без ИИ, запоминает громк�
   const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   const view = render(<AudioPlayer campaignId="c" sessionId="s" />);
   await waitFor(() => expect(screen.getByLabelText("Воспроизвести")).toBeEnabled());
-  fireEvent.click(screen.getByText("Выбрать трек"));
+  fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
   select("Сцена", "Бой");
   expect(screen.queryByText("Трек 1")).toBeNull();
   fireEvent.click(screen.getByText("Трек 2"));
   expect(suggest).not.toHaveBeenCalled();
   expect(play).toHaveBeenCalledOnce();
-  fireEvent.change(screen.getByLabelText("Громкость"), { target: { value: "0.37" } });
+  fireEvent.change(playerTools().getByLabelText("Громкость"), { target: { value: "0.37" } });
   expect(localStorage.getItem("master-ai.music.volume")).toBe("0.37");
   view.rerender(<AudioPlayer campaignId="c" sessionId="s" documents={[]} />);
   expect(screen.getByLabelText("Пауза")).toBeInTheDocument();
@@ -272,6 +272,12 @@ async function game(items: AudioTrack[]) {
   return { ...view, play, playing };
 }
 
+function playerTools() {
+  const button = screen.getByRole("button", { name: "Управление музыкой" });
+  if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  return within(screen.getByRole("dialog", { name: "Управление музыкой" }));
+}
+
 const press = (label: string) => fireEvent.click(screen.getByLabelText(label));
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
@@ -306,15 +312,15 @@ it("затухает файл → YouTube → файл, синхронизиру
   act(() => { events.onReady(); events.onStateChange({ data: 1 }); });
   expect(yt.playVideo).toHaveBeenCalledOnce();
   await tick(500);
-  expect(screen.getByLabelText("Перемотка")).toHaveValue("10");
+  expect(playerTools().getByLabelText("Перемотка")).toHaveValue("10");
   fireEvent.change(screen.getByLabelText("Перемотка"), { target: { value: "20" } });
   expect(yt.seekTo).toHaveBeenCalledWith(20, true);
-  fireEvent.change(screen.getByLabelText("Громкость"), { target: { value: "0.68" } });
+  fireEvent.change(playerTools().getByLabelText("Громкость"), { target: { value: "0.68" } });
   expect(yt.setVolume).toHaveBeenLastCalledWith(68);
   press("Пауза");
   expect(yt.pauseVideo).toHaveBeenCalledOnce();
   press("Воспроизвести");
-  press("Повтор");
+  fireEvent.click(playerTools().getByLabelText("Повторять трек"));
   act(() => events.onStateChange({ data: 0 }));
   expect(yt.seekTo).toHaveBeenLastCalledWith(0, true);
   expect(yt.playVideo).toHaveBeenCalledTimes(3);
@@ -380,7 +386,7 @@ it("не монтирует отменённое видео и игнориру�
 it("после ошибок встраивания и 153 пропускает заблокированные треки ровно один раз", async () => {
   const players = stubPlayer();
   await game([video(1), video(2), { ...track(3), kind: "ambient" }]);
-  press("Повтор");
+  fireEvent.click(playerTools().getByLabelText("Повторять трек"));
   press("Воспроизвести");
   await tick(0);
   act(() => players[0].options.events.onError({ data: 101 }));
@@ -445,21 +451,21 @@ it("загружает API только по нажатию, при блокир
 
 it("выбор музыки исключает звуки, фон переживает переключение, закрытие и повторный рендер, но не выход", async () => {
   const { playing, rerender, unmount } = await game([track(1), { ...track(3), kind: "ambient" }, { ...track(4), kind: "effect" }]);
-  fireEvent.click(screen.getByText("Выбрать трек"));
+  fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
   expect(screen.queryByText("Трек 3")).toBeNull();
   expect(screen.queryByText("Трек 4")).toBeNull();
   fireEvent.click(screen.getByText("Трек 1"));
-  fireEvent.click(screen.getByText("Звуки"));
+  fireEvent.click(playerTools().getByText("Все звуки"));
   fireEvent.click(screen.getByText("Трек 3"));
   fireEvent.change(screen.getByLabelText("Громкость звуков"), { target: { value: "0.24" } });
-  fireEvent.click(screen.getByText("Закрыть"));
+  fireEvent.keyDown(window, { key: "Escape" });
   press("Следующий трек");
   rerender(<AudioPlayer campaignId="c" sessionId="s" documents={[]} />);
   await tick(3000);
   const ambient = [...playing].find((item) => item.loop)!;
   expect(ambient.volume).toBe(0.24);
   expect(localStorage.getItem("master-ai.sounds.volume")).toBe("0.24");
-  fireEvent.click(screen.getByText("Звуки (1)"));
+  expect(playerTools().getByRole("button", { name: "Трек 3" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByText("Выключить все звуки"));
   await tick(1000);
   expect(ambient.paused).toBe(true);
@@ -534,21 +540,21 @@ it("не включает недавно сыгранную тему после 
 it("приглушает оба слоя, ждёт тишины, учитывает паузу, громкость и ручную кнопку", async () => {
   const { playing } = await game([track(1), { ...track(3), kind: "ambient" }]);
   press("Воспроизвести");
-  fireEvent.click(screen.getByText("Звуки"));
+  fireEvent.click(playerTools().getByText("Все звуки"));
   fireEvent.click(screen.getByText("Трек 3"));
-  fireEvent.click(screen.getByText("Закрыть"));
+  fireEvent.keyDown(window, { key: "Escape" });
   await tick(1000);
   const [file, rain] = [...playing];
   act(() => musicScene.speech(true));
   await tick(300);
   expect(file.volume).toBe(0.5);
-  press("Тише, когда говорят");
+  fireEvent.click(playerTools().getByLabelText("Тише, когда говорят"));
   await tick(150);
   expect(rain.volume).toBeCloseTo(0.3125);
   await tick(150);
   expect([file.volume, rain.volume]).toEqual([0.125, 0.125]);
   expect(screen.getByRole("status")).toHaveTextContent("из-за речи");
-  fireEvent.change(screen.getByLabelText("Громкость"), { target: { value: "0.8" } });
+  fireEvent.change(playerTools().getByLabelText("Громкость"), { target: { value: "0.8" } });
   expect(file.volume).toBeCloseTo(0.2);
   act(() => musicScene.speech(false));
   await tick(1900);
@@ -583,7 +589,7 @@ it("сохраняет приглушение при переходе на YouTu
   localStorage.setItem("master-ai.music.quietOnSpeech", "true");
   const { playing } = await game([track(1), video(2)]);
   press("Воспроизвести");
-  press("Повтор");
+  fireEvent.click(playerTools().getByLabelText("Повторять трек"));
   act(() => musicScene.speech(true));
   await tick(300);
   press("Следующий трек");
@@ -593,12 +599,12 @@ it("сохраняет приглушение при переходе на YouTu
   const yt = players[0];
   act(() => yt.options.events.onReady());
   expect(yt.setVolume).toHaveBeenLastCalledWith(13);
-  fireEvent.change(screen.getByLabelText("Громкость"), { target: { value: "0.8" } });
+  fireEvent.change(playerTools().getByLabelText("Громкость"), { target: { value: "0.8" } });
   expect(yt.setVolume).toHaveBeenLastCalledWith(20);
   press("Следующий трек");
   await tick(3000);
   expect([...playing][0].volume).toBeCloseTo(0.2);
-  expect(screen.getByLabelText("Повтор")).toHaveAttribute("aria-pressed", "true");
+  expect(playerTools().getByLabelText("Повторять трек")).toBeChecked();
 });
 
 it("ищет темы по карточке и скрывает пояснения, связи и имена в показе игрокам", async () => {
@@ -612,15 +618,18 @@ it("ищет темы по карточке и скрывает пояснени
   const props = { campaignId: "c", sessionId: "s", documents: [{ id: "d", title: "Барон" }] };
   rerender(<AudioPlayer {...props} />);
   scene("tavern", ["d"]);
-  expect(screen.getByTitle(/Барон/)).toBeInTheDocument();
+  expect(container.querySelector(".audio-name")).toHaveAttribute("title", expect.stringContaining("Барон"));
+  expect(screen.getByText("Тема «Барон»")).toBeVisible();
   rerender(<AudioPlayer {...props} playerView />);
   expect(screen.queryByTitle(/Барон/)).toBeNull();
-  fireEvent.click(screen.getByText("Подобрать под сцену"));
-  await tick(0);
+  expect(screen.queryByRole("button", { name: "Управление музыкой" })).toBeNull();
   expect(container.textContent).not.toMatch(/Секрет|Барон|Связи/);
-  fireEvent.click(screen.getByText("Выбрать вручную"));
   expect(screen.queryByText("Темы")).toBeNull();
   rerender(<AudioPlayer {...props} />);
+  fireEvent.click(playerTools().getByText("Подобрать под сцену"));
+  await tick(0);
+  expect(screen.getByText("Энергия 3/5 · Секрет сцены")).toBeVisible();
+  expect(screen.getByText("Тема · Барон · Секрет трека")).toBeVisible();
   fireEvent.click(screen.getByText("Выбрать вручную"));
   fireEvent.click(screen.getByText("Темы"));
   fireEvent.change(screen.getByLabelText("Поиск по карточке"), { target: { value: "бар" } });
@@ -662,7 +671,7 @@ it("кнопки встречи запускают музыку, фон и эф�
   ]);
   const { play, playing, rerender } = await game(items);
   expect(play).not.toHaveBeenCalled();
-  const buttons = within(screen.getByRole("group", { name: "Звук встречи" })).getAllByRole("button");
+  const buttons = within(playerTools().getByRole("group", { name: "Звук встречи" })).getAllByRole("button");
   expect(buttons).toHaveLength(3);
   for (const button of buttons) fireEvent.click(button);
   await tick(1000);
@@ -673,7 +682,7 @@ it("кнопки встречи запускают музыку, фон и эф�
   expect(playing.size).toBe(2);
   expect(suggest).not.toHaveBeenCalled();
   rerender(<AudioPlayer campaignId="c" sessionId="other" />);
-  const other = within(screen.getByRole("group", { name: "Звук встречи" }));
+  const other = within(playerTools().getByRole("group", { name: "Звук встречи" }));
   expect(other.getAllByRole("button")).toHaveLength(1);
   expect(other.getByText(/Трек 4/)).toBeInTheDocument();
 });
@@ -683,7 +692,8 @@ it("переходит в бой сразу после ручного выбор
   vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: song.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
   const { playing } = await game([track(1), song, track(3)]);
   press("Воспроизвести");
-  press("Повтор");
+  fireEvent.click(playerTools().getByLabelText("Повторять трек"));
+  fireEvent.keyDown(window, { key: "Escape" });
   scene("combat", ["d"]);
   await tick(3000);
   expect(screen.getByText("Трек 2")).toBeInTheDocument();
@@ -695,7 +705,29 @@ it("переходит в бой сразу после ручного выбор
   file.currentTime = 10;
   fireEvent.ended(file);
   expect(file.currentTime).toBe(0);
-  expect(screen.getByLabelText("Повтор")).toHaveAttribute("aria-pressed", "true");
+  expect(playerTools().getByLabelText("Повторять трек")).toBeChecked();
+});
+
+it("открывает связи поверх выбора трека и возвращает фокус по одному уровню за Esc", async () => {
+  const { rerender } = await game(list);
+  rerender(<AudioPlayer campaignId="c" sessionId="s" documents={[{ id: "d", title: "Барон" }]} />);
+  fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
+  expect(screen.queryByRole("dialog", { name: "Управление музыкой" })).toBeNull();
+  const picker = screen.getByRole("dialog", { name: "Выбрать трек" });
+  const links = within(picker).getByLabelText("Связи · Трек 1");
+  fireEvent.click(links);
+  const card = screen.getByLabelText("Закрепить за карточкой");
+  fireEvent.click(card);
+  expect(screen.getByRole("option", { name: "Барон" })).toBeVisible();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(card).toHaveFocus();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(links).toHaveFocus();
+  expect(picker).toBeVisible();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByLabelText("Управление музыкой")).toHaveFocus();
 });
 
 it("при обновлении времени не читает список фонотеки повторно", async () => {
@@ -705,13 +737,19 @@ it("при обновлении времени не читает список ф
   const { playing } = await game(items);
   press("Воспроизвести");
   title.mockClear();
-  fireEvent.click(screen.getByText("Выбрать трек"));
+  fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
   expect(title).toHaveBeenCalled();
   title.mockClear();
   const file = [...playing][0];
   file.currentTime = 4;
   fireEvent.timeUpdate(file);
-  expect(screen.getByText("0:04")).toBeInTheDocument();
+  expect(title).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(playerTools().getByText("0:04")).toBeVisible();
+  title.mockClear();
+  file.currentTime = 5;
+  fireEvent.timeUpdate(file);
+  expect(screen.getByText("0:05")).toBeVisible();
   expect(title).not.toHaveBeenCalled();
 });
 
@@ -750,11 +788,15 @@ it("применяет фильтры только после подтвержд
   fireEvent.loadedMetadata(file);
   fireEvent.change(screen.getByLabelText("Перемотка"), { target: { value: "7" } });
   expect(file.currentTime).toBe(7);
-  fireEvent.error(file);
+  fireEvent.click(screen.getByLabelText("Слушать Трек 2"));
+  expect(screen.getByLabelText("Перемотка")).toBeDisabled();
+  expect(screen.getByLabelText("Перемотка")).toHaveValue("0");
+  fireEvent.error(screen.getByLabelText("Прослушивание"));
   expect(screen.getByText(/Не удалось воспроизвести трек/)).toBeVisible();
   fireEvent.click(screen.getByLabelText("Закрыть ошибку прослушивания"));
   expect(screen.queryByText(/Не удалось воспроизвести трек/)).toBeNull();
   expect(screen.getByLabelText("Слушать Трек 1")).toBeEnabled();
+  expect(screen.getByLabelText("Слушать Трек 2")).toBeEnabled();
   fireEvent.click(screen.getByText("Фильтры"));
   select("Сцена", "Бой");
   fireEvent.keyDown(window, { key: "Escape" });
@@ -765,4 +807,20 @@ it("применяет фильтры только после подтвержд
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
   fireEvent.click(screen.getByLabelText("Убрать фильтр · Бой"));
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});
+
+it("сокращает название фона до скобки и сохраняет полное название на кнопке", async () => {
+  const title = "Гул таверны (разговоры и звон посуды)";
+  await game([track(1), { ...track(3), kind: "ambient", title }, { ...track(4), kind: "ambient", title: "(Ветер)" }]);
+  const tools = playerTools();
+  const sound = tools.getByRole("button", { name: title });
+  expect(sound).toHaveAttribute("title", title);
+  expect(sound.textContent).toBe("Гул таверны");
+  expect(tools.getByText("(Ветер)")).toBeVisible();
+  fireEvent.click(sound);
+  fireEvent.click(tools.getByText("Все звуки"));
+  expect(tools.getByRole("button", { name: title })).toHaveAttribute("aria-pressed", "true");
+  expect(tools.getByTitle(title).textContent).toBe("Гул таверны");
+  expect(tools.getAllByRole("listitem")).toHaveLength(2);
+  expect(tools.getByLabelText("Остановить " + title)).toBeEnabled();
 });

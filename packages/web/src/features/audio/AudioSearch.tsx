@@ -52,9 +52,8 @@ export function useAudioSearch(tracks: AudioTrack[], { campaignId, active = true
     if (order.size) items.sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size));
     for (const row of rows.slice(exact)) reasons.set(row.track.id, row.reason);
     for (const hit of hits ?? []) reasons.set(hit.id, hit.reason);
-    const heading = !query ? "По описанию карточки" : exact ? "Самые похожие" : "Точного совпадения нет, самые похожие";
     const suggestedCount = !query ? rows.filter((row) => row.score > 0 || row.exact).length : 0;
-    return { items, reasons, suggestedCount, heading, headingId: items[exact]?.id };
+    return { items, reasons, suggestedCount, headingId: items[exact]?.id };
   }, [tracks, query, local, hits]);
 
   let status = "";
@@ -80,8 +79,4 @@ export function AudioSearch({ search, label = "Поиск трека", autoFocus
       }} />
     {search.status && <small id={statusId} role="status">{search.status}</small>}
   </div>;
-}
-
-export function SearchHeading({ search, id }: { search: Search; id: string }) {
-  return search.headingId === id ? <strong className="audio-search-heading">{search.heading}</strong> : null;
 }

@@ -1,9 +1,7 @@
 .ui-page.speech-page { max-width: 864px; gap: var(--s8); }
 .modal.speech-dialog { max-width: 850px; }
 .speech-models { container-type: inline-size; display: grid; gap: var(--s3); overflow-wrap: anywhere; }
-.speech-actions, .speech-choice, .speech-licenses { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
-.speech-choice { justify-content: space-between; font-size: var(--body); }
-.speech-choice span { flex: 1 1 170px; }
+.speech-actions, .speech-licenses { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
 .speech-frame { overflow: hidden; }
 .speech-frame :is(table, thead, tbody) { display: block; width: 100%; }
 .speech-frame tr { display: grid; grid-template-columns: minmax(0, 1fr) 120px 64px 160px; align-items: center; gap: 12px;

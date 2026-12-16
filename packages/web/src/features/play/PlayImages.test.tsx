@@ -155,7 +155,7 @@ describe("PlayImages", () => {
     expect(screen.queryByRole("button", { name: "Открыть Карта гавани" })).not.toBeInTheDocument();
     expect(pickerButton("Гавань")).toBeInTheDocument();
     expect(screen.getByText("На экране игроков")).toBeInTheDocument();
-    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(screen.getByRole("switch")).toBeChecked();
     expect(clear).not.toHaveBeenCalled();
   });
 
@@ -210,7 +210,7 @@ describe("PlayImages", () => {
 
   it("отправляет только изображение и выключенную по умолчанию подпись", async () => {
     render(<PlayImages campaignId="c1" documents={[]} session={session} playerScreen={controller()} />);
-    expect(screen.getByRole("checkbox", { name: "Показывать название изображения игрокам" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Показывать название изображения игрокам" })).not.toBeChecked();
     await userEvent.click(await screen.findByRole("button", { name: "Показать игрокам Карта гавани" }));
     expect(show).toHaveBeenCalledOnce();
     expect(show).toHaveBeenCalledWith(map, false);
@@ -226,14 +226,14 @@ describe("PlayImages", () => {
       })} />;
     }
     render(<Harness />);
-    await userEvent.click(screen.getByRole("checkbox", { name: "Показывать название изображения игрокам" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Показывать название изображения игрокам" }));
     await userEvent.click(await screen.findByRole("button", { name: "Показать игрокам Карта гавани" }));
     expect(show).toHaveBeenLastCalledWith(map, true);
     expect(screen.getByText("На экране игроков")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Скрыть изображение" }));
     expect(clear).toHaveBeenCalledOnce();
     expect(screen.queryByText("На экране игроков")).not.toBeInTheDocument();
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("switch")).not.toBeChecked();
   });
 
   it("повторяет загрузку галереи после ошибки и показывает ошибки экрана игроков", async () => {
@@ -271,8 +271,8 @@ describe("PlayImages", () => {
 
   it("отражает ранее включённую подпись и сразу отключает её у текущего изображения", async () => {
     render(<PlayImages campaignId="c1" documents={[]} session={session} playerScreen={controller({ image: map, captionVisible: true })} />);
-    expect(screen.getByRole("checkbox")).toBeChecked();
-    await userEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("switch")).toBeChecked();
+    await userEvent.click(screen.getByRole("switch"));
     expect(show).toHaveBeenCalledWith(map, false);
   });
 

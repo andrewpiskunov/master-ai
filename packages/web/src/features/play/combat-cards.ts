@@ -1,5 +1,5 @@
 import {
-  addCombatant, combatSheetFields, MAX_CHAT_COMBATANTS, parseCombatReply, readSheet,
+  addCombatant, combatSheetFields, initialValue, MAX_CHAT_COMBATANTS, parseCombatReply, readSheet,
   type ActiveSystem, type Combatant, type CombatCard, type CombatState, type Document,
 } from "@master-ai/shared";
 import { waitForFields } from "../documents/field-saves.js";
@@ -28,11 +28,15 @@ export function cardChanges(card: CombatCard, c: Combatant, system: ActiveSystem
   if (!fields) return [];
   const before = readSheet(card.fields ?? {}, system.id);
   const after = readSheet(fields, system.id);
-  return system.definition.tracks.flatMap(({ id, name }) => [id, id + "_max"].flatMap((key) => {
-    if (before[key] === after[key]) return [];
-    const label = (id === key ? "" : "макс. ") + name.toLowerCase();
-    return [label + " " + (before[key] ?? "—") + " → " + (after[key] ?? "—")];
-  }));
+  return system.definition.tracks.flatMap((track) => {
+    const { id, name } = track;
+    return [id, id + "_max"].flatMap((key) => {
+      if (before[key] === after[key]) return [];
+      // Бой заполняет пустые счётчики нулями. Сброс уже записанного значения до нуля важен.
+      if (key === id && before[key] == null && after[key] === 0 && initialValue(track, c.tracks[id].max) === 0) return [];
+      return [{ key, label: id === key ? name : "Максимум · " + name, before: before[key], after: after[key] }];
+    });
+  });
 }
 
 export async function saveCombatCards(campaignId: string, system: ActiveSystem, participants: Combatant[], cards: CombatCard[], sessionId?: string) {
