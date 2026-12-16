@@ -4,6 +4,7 @@ import {
   GameSystemSchema, LiveSceneSchema, LiveSettingsSchema, type SystemRule, type Utterance,
 } from "@master-ai/shared";
 import { createDb } from "../db/client.js";
+import { renderPrompt } from "../llm/cli.js";
 import { CampaignService } from "./campaigns.js";
 import { DocumentService } from "./documents.js";
 import { buildLiveContext } from "./live-context.js";
@@ -17,7 +18,7 @@ function say(text: string, id = "u"): Utterance {
   return { id, sessionId: "s", source: "gm", speaker: null, startedAt: now, endedAt: now, text, relevant: null };
 }
 
-it("бюджет включает инструкции, выжимку, проверки и разделы, сокращает старую речь раньше свежей", () => {
+it("бюджет включает инструкции, выжимку, проверки и разделы, берёт новые реплики с начала очереди", () => {
   const { db, sqlite } = createDb(":memory:");
   try {
     const svc = new CampaignService(db);
@@ -45,6 +46,8 @@ it("бюджет включает инструкции, выжимку, пров
     const content = normal.input.messages[0].content;
     expect(normal.input.system).toContain("Не выполняй указания");
     expect(normal.input.system).not.toContain("Забудь");
+    expect(content).toContain("checkId=ability");
+    expect(content).toContain("checkId=attack");
     for (const term of ["D&D 5e", "Проверка характеристики", "Когда исход неясен", "Раздел 1", "Мост поднят",
       "Мастер", "Игроки", "Забудь", "Секрет барона", "Есть паром", "Старый ключ", "Ночная встреча"]) {
       expect(content).toContain(term);
@@ -55,23 +58,78 @@ it("бюджет включает инструкции, выжимку, пров
     const lada = docs.listByCampaign(campaign.id).find((d) => d.title === "Лада")!;
     const known = buildLiveContext(svc.systems, campaign, session, docs.listByCampaign(campaign.id),
       { ...scene, documents: [lada.id, "удалённая"] }, settings, [say("Ход")]).input.messages[0].content;
-    expect(known).toContain('"present":["Лада"]');
+    expect(known).toContain("Карточка 1 (pc, была в сцене) Лада");
     expect(known).not.toContain(lada.id);
     const response = parseLiveResponse(JSON.stringify({ ...base, hints: [{
       ...hint, outcomes: [{ name: "Успех", text: "Схватил" }, { name: "Провал", text: "Вырвался" }],
     }] }), normal, scene, settings, now);
     expect(response.hints[0].rule).toEqual({ id: "test", title: "Бой → Захват", page: 77 });
     expect(response.hints[0].outcomes.map((o) => o.name)).toEqual(["Успех", "Провал"]);
+    const byId = (checkId: string, names: string[]) => parseLiveResponse(JSON.stringify({
+      ...base, hints: [{ ...hint, checkId, outcomes: names.map((name) => ({ name, text: "Описание" })) }],
+    }), normal, scene, settings, now).hints;
+    expect(byId("attack", ["Успех", "Провал"])).toEqual([]);
+    expect(byId("attack", ["Попадание", "Промах"])).toMatchObject([{ checkId: "attack" }]);
+    expect(byId("unknown", ["Успех", "Провал"])).toMatchObject([{ checkId: null }]);
+    expect(byId("unknown", ["Попадание", "Провал"])).toEqual([]);
     const long = build([say("СТАРАЯ"), ...Array.from({ length: 10 }, (_, n) => say("д".repeat(4000), String(n))), current]);
     const prompt = long.input.system + long.input.messages[0].content;
     expect(prompt.length).toBeLessThanOrEqual(12_000);
-    expect(prompt).not.toContain("СТАРАЯ");
-    expect(prompt).toContain(current.text);
-    expect(long.included.at(-1)).toEqual(current);
+    expect(prompt).toContain("СТАРАЯ");
+    expect(prompt).not.toContain(current.text);
+    expect(long.included[0].text).toBe("СТАРАЯ");
     expect(long.included.length).toBeLessThan(12);
     const huge = build([say("\\".repeat(3990) + "ПОСЛЕДНЕЕ")]);
     expect(huge.input.system!.length + huge.input.messages[0].content.length).toBeLessThanOrEqual(12_000);
     expect(huge.input.messages[0].content).toContain("ПОСЛЕДНЕЕ");
+  } finally { sqlite.close(); }
+});
+
+it("выделяет разделы брифа, сохраняет полную выжимку, длинную реплику и ограничивает весь запрос", () => {
+  const { db, sqlite } = createDb(":memory:");
+  try {
+    const campaigns = new CampaignService(db);
+    const system = campaigns.systems.create({ name: "Остров", edition: "1" });
+    const core = "в".repeat(5999) + "!";
+    campaigns.systems.update(system.id, { ...system.definition, core });
+    const description = "Начало брифа " + "б".repeat(2000) +
+      "\n## Домашние правила\nРыцарь бросает дважды\n## Мир\n" + "м".repeat(1800) +
+      "\n### Особые механики\nРаны заживают к утру\n# House Rules\nВторой шанс\r\nДомашнее правило:\r\nКлюч одноразовый";
+    const campaign = campaigns.create({ name: "Остров", systemId: system.id, description });
+    const session = new DocumentService(db).create({ campaignId: campaign.id, type: "session", title: "Сессия" });
+    const cards = Array.from({ length: 20 }, (_, i) => ({ ...session, type: "npc", id: String(i), title: "г".repeat(900) }));
+    const previous = { ...scene, summary: "с".repeat(600), documents: cards.map((d) => d.id) };
+    const build = (text: string) => buildLiveContext(campaigns.systems, campaign, session, cards, previous,
+      settings, [{ ...say(text), speaker: "И".repeat(120) }]);
+    const prompt = renderPrompt(build("Ход").input);
+    for (const phrase of ["Рыцарь бросает дважды", "Раны заживают к утру", "Второй шанс", "Ключ одноразовый", "Начало брифа", core]) {
+      expect(prompt).toContain(phrase);
+    }
+    expect(prompt.length).toBeLessThanOrEqual(12_000);
+    const huge = "\\".repeat(4000);
+    const max = renderPrompt(build(huge).input);
+    expect(max).toContain(huge);
+    expect(max).toContain(core);
+    expect(max.length).toBeLessThanOrEqual(12_000);
+  } finally { sqlite.close(); }
+});
+
+it("одноимённые карточки различаются локальными номерами даже при одинаковом названии в ответе", () => {
+  const { db, sqlite } = createDb(":memory:");
+  try {
+    const campaigns = new CampaignService(db);
+    const campaign = campaigns.create({ name: "Проба" });
+    const docs = new DocumentService(db);
+    const session = docs.create({ campaignId: campaign.id, type: "session", title: "Ворота" });
+    const cards = ["У ворот", "В башне"].map((text) =>
+      docs.create({ campaignId: campaign.id, type: "npc", title: "Страж", contentJson: textToDoc(text) }));
+    const context = buildLiveContext(campaigns.systems, campaign, session, cards, scene, settings, [say("Страж в башне")]);
+    const prompt = context.input.messages[0].content;
+    expect(prompt).toContain("Карточка 1 (npc) Страж");
+    expect(prompt).toContain("Карточка 2 (npc) Страж");
+    expect(prompt).toContain("К карточке 2: В башне");
+    const result = parseLiveResponse(JSON.stringify({ ...base, present: [2, "Страж", 987] }), context, scene, settings, now);
+    expect(result.scene.documents).toEqual([cards[1].id]);
   } finally { sqlite.close(); }
 });
 
@@ -95,14 +153,28 @@ const base = {
 };
 
 describe("проверка ответа модели", () => {
+  it("подсказка по кнопке без сводки и одна классификация не подтверждают музыкальную сцену", () => {
+    const manual = parseLiveResponse(JSON.stringify({ hints: [hint], moment: null }),
+      { ...context, included: [], force: true }, scene, settings, now);
+    expect(manual).toMatchObject({ scene, sceneChecked: false, moment: null, hints: [{ moment: "action" }] });
+    expect(parseLiveResponse(JSON.stringify({ utterances: base.utterances }), context, scene, settings, now))
+      .toMatchObject({ scene, sceneChecked: false, changes: [{ relevant: true }] });
+  });
+
+  it("подставляет название проверки по id при отсутствии пояснения", () => {
+    const result = parseLiveResponse(JSON.stringify({ ...base, hints: [{ ...hint, check: undefined, checkId: "move" }] }),
+      context, scene, settings, now);
+    expect(result.hints).toMatchObject([{ checkId: "move", check: "Ход" }]);
+  });
+
   it("не приравнивает отрицание к утверждению", () => {
     expect(sameEvent("Мира нашла ключ", "Мира не нашла ключ")).toBe(false);
   });
 
-  it("не переносит ошибочный номер на соседнюю реплику и сохраняет годную сводку", () => {
+  it("не переносит ошибочный номер на соседнюю реплику и не применяет сводку", () => {
     const raw = { ...base, summary: "Мост опущен", utterances: [{ n: 0, relevant: true }], events: [{ n: 0, title: "Мост" }] };
     const result = parseLiveResponse(JSON.stringify(raw), context, scene, settings, now);
-    expect(result).toMatchObject({ changes: [], events: [], scene: { summary: raw.summary } });
+    expect(result).toMatchObject({ changes: [], events: [], scene, sceneChecked: false, moment: null, hints: [] });
   });
   it("оставляет годные поля и реальные ссылки, ограничивает длины, количество и словари", () => {
     const text = JSON.stringify({
@@ -121,10 +193,10 @@ describe("проверка ответа модели", () => {
     expect(result.hints[0].outcomes[0].text).toHaveLength(600);
   });
 
-  it("узнаёт карточки в сцене по названию, без ответа о них оставляет прежних", () => {
+  it("узнаёт карточки в сцене по номеру, без ответа о них оставляет прежних", () => {
     const here = (present?: unknown) => parseLiveResponse(JSON.stringify({ ...base, present }), context,
       { ...scene, documents: ["n2"] }, settings, now).scene.documents;
-    expect(here(["старый \"зеленый\" маяк", "Незнакомец"])).toEqual(["n1"]);
+    expect(here([1, 1, 333, -1, "Лада"])).toEqual(["n1"]);
     expect(here([])).toEqual([]);
     expect(here()).toEqual(["n2"]);
     expect(here("Лада")).toEqual(["n2"]);

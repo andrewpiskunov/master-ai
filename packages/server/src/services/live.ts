@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
   LiveSceneSchema, LiveSettingsSchema,
   type LiveEvent, type LiveScene, type LiveSettings, type LiveState, type Utterance, type UtteranceResult,
 } from "@master-ai/shared";
-import { liveEvents, liveScenes, utterances } from "../db/schema.js";
+import { liveEvents, liveScenes, messages, utterances } from "../db/schema.js";
 import { sameSpeech } from "./speech-filter.js";
 
 // Хранение голосового режима: расшифровка, события и сводка сцены одной сессии.
@@ -90,7 +90,37 @@ export class LiveService {
   }
 
   events(sessionId: string): LiveEvent[] {
-    return this.db.select().from(liveEvents).where(eq(liveEvents.sessionId, sessionId)).orderBy(asc(liveEvents.at)).all();
+    return this.db.select().from(liveEvents).where(eq(liveEvents.sessionId, sessionId)).orderBy(asc(liveEvents.at), asc(sql`rowid`)).all();
+  }
+
+  logMessages(conversationId: string) {
+    // Для итогов нужны отметки всего журнала, но не полный текст переписки.
+    const rows = this.db.all<{ createdAt: string; title: string; important: number }>(sql`
+      SELECT created_at AS createdAt, json_extract(meta, '$.log.title') AS title,
+        json_extract(meta, '$.log.important') AS important
+      FROM messages WHERE conversation_id = ${conversationId}
+        AND CASE WHEN json_valid(meta) THEN json_type(meta, '$.log.title') = 'text' END
+      ORDER BY created_at, rowid`);
+    return rows.map(({ createdAt, title, important }) => ({ createdAt, meta: { log: { title, important: important === 1 } } }));
+  }
+
+  lastMessages(conversationId: string, limit: number) {
+    return this.db.select({ role: messages.role, content: messages.content }).from(messages)
+      .where(eq(messages.conversationId, conversationId))
+      .orderBy(desc(messages.createdAt), desc(sql`rowid`)).limit(limit).all().reverse();
+  }
+
+  recentEventTitles(sessionId: string, conversationId: string, limit: number): string[] {
+    // В чате между событиями может быть сколько угодно обычных сообщений.
+    const rows = this.db.all<{ title: string }>(sql`
+      SELECT title FROM (
+        SELECT title, at, 1 AS source, rowid AS position FROM live_events WHERE session_id = ${sessionId}
+        UNION ALL
+        SELECT json_extract(meta, '$.log.title'), created_at, 0, rowid FROM messages
+        WHERE conversation_id = ${conversationId}
+          AND CASE WHEN json_valid(meta) THEN json_type(meta, '$.log.title') = 'text' END
+      ) ORDER BY at DESC, source DESC, position DESC LIMIT ${limit}`);
+    return rows.map((row) => row.title);
   }
 
   patchEvent(sessionId: string, id: string, patch: Partial<Pick<LiveEvent, "title" | "important">>): LiveEvent | undefined {
@@ -103,21 +133,26 @@ export class LiveService {
   }
 
   expireUtterances(sessionId: string, since: string): Utterance[] {
-    return this.db.update(utterances).set({ relevant: false })
-      .where(and(eq(utterances.sessionId, sessionId), isNull(utterances.relevant), lt(utterances.startedAt, since)))
+    return this.db.update(utterances).set({ missed: true })
+      .where(and(eq(utterances.sessionId, sessionId), isNull(utterances.relevant), eq(utterances.missed, false), lt(utterances.startedAt, since)))
       .returning().all() as Utterance[];
+  }
+
+  pendingCount(sessionId: string): number {
+    return this.db.select({ total: count() }).from(utterances)
+      .where(and(eq(utterances.sessionId, sessionId), isNull(utterances.relevant), eq(utterances.missed, false))).get()!.total;
   }
 
   recentUtterances(sessionId: string, since: string): Utterance[] {
     return this.db.select().from(utterances)
-      .where(and(eq(utterances.sessionId, sessionId), gte(utterances.startedAt, since)))
+      .where(and(eq(utterances.sessionId, sessionId), gte(utterances.startedAt, since), eq(utterances.missed, false)))
       .orderBy(asc(utterances.startedAt), asc(utterances.id)).all() as Utterance[];
   }
 
-  saveAnalysis(sessionId: string, scene: LiveScene, changes: Utterance[], events: Omit<LiveEvent, "id">[]) {
+  saveAnalysis(sessionId: string, scene: LiveScene | undefined, changes: Utterance[], events: Omit<LiveEvent, "id">[]) {
     return this.db.transaction((tx) => {
       const live = new LiveService(tx);
-      live.saveScene(sessionId, scene);
+      if (scene) live.saveScene(sessionId, scene);
       const updated = changes.map(({ id, relevant, speaker }) => live.patchUtterance(sessionId, id, { relevant, speaker })!);
       return { utterances: updated, events: events.map((event) => live.addEvent(event)) };
     });

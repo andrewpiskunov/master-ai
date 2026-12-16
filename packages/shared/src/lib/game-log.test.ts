@@ -11,7 +11,7 @@ it("соединяет журналы по времени, сохраняя ис
   expect(mergeGameLog(messages, events).map((e) => [e.id, e.source])).toEqual([
     ["А", "chat"], ["Г", "live"], ["Б", "chat"], ["В", "live"],
   ]);
-  expect(gameLogText(messages, events)).toBe("- А\n- [важно] Г\n- Б\n- [важно] В");
+  expect(gameLogText(messages, events)).toContain("<game-log>\n- А\n- [важно] Г\n- Б\n- [важно] В\n</game-log>");
   expect(events[0].id).toBe("В");
 });
 

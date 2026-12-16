@@ -7,6 +7,7 @@ import {
 import { createDb } from "../packages/server/src/db/client.js";
 import { loadProvider } from "../packages/server/src/llm/config.js";
 import { FakeProvider } from "../packages/server/src/llm/fake.js";
+import type { LLMProvider } from "../packages/server/src/llm/provider.js";
 import { providerForCampaign } from "../packages/server/src/llm/resolve.js";
 import { CampaignService } from "../packages/server/src/services/campaigns.js";
 import { ConversationService } from "../packages/server/src/services/conversations.js";
@@ -15,9 +16,11 @@ import { LiveService } from "../packages/server/src/services/live.js";
 import { LiveAnalysisService } from "../packages/server/src/services/live-analysis.js";
 import { textToDoc } from "../packages/server/src/services/proposals.js";
 import { UsageService } from "../packages/server/src/services/usage.js";
+import { latencySummary, replayApi } from "./live-replay.options.js";
 
 type Line = { at: number; source: SpeechSource; text: string };
 const args = process.argv.slice(2);
+const api = replayApi(args, process.env);
 // --real или --real=gpt-6-luna, чтобы сравнить быстрые модели на одной сцене.
 const real = args.find((arg) => /^--real(=|$)/.test(arg));
 const model = real?.split("=")[1];
@@ -29,7 +32,9 @@ if (!Array.isArray(lines) || !lines.length || lines.some((line) => !speech.safeP
 lines.sort((a, b) => a.at - b.at);
 
 // Ответы заглушки воспроизводят повороты вымышленной сцены по ключевым фразам.
-function sample(batch: Line[], previous: LiveScene) {
+function sample(previous: LiveScene, prompt: string) {
+  // В одной порции может быть лишь часть очереди. Номера относятся к текущему запросу.
+  const batch = [...prompt.matchAll(/^\d+\. (?:Игроки|Мастер): (.*)$/gm)].map(([, text]) => ({ text }));
   const utterances = batch.map(({ text }, i) => ({
     n: i + 1, relevant: !/пиццу/iu.test(text), speaker: /я мира/iu.test(text) ? "Мира" : null,
   }));
@@ -44,7 +49,7 @@ function sample(batch: Line[], previous: LiveScene) {
     } else if (/проверка убеждения/iu.test(line.text)) {
       moment = "check";
       hints.push({
-        title: "Разговорить Ладу", check: "Харизма (Убеждение), СЛ 15", rule: null,
+        title: "Разговорить Ладу", checkId: "ability", check: "Харизма (Убеждение), СЛ 15", rule: null,
         outcomes: [{ name: "Успех", text: "Лада называет место встречи." }, { name: "Провал", text: "Она просит вывести её из зала." }],
       });
     } else if (/начинается бой/iu.test(line.text)) {
@@ -59,8 +64,11 @@ function sample(batch: Line[], previous: LiveScene) {
       events.push({ n: i + 1, title: "Люди сборщика сдались страже", important: true });
     }
   }
+  const present = [...prompt.matchAll(/^Карточка (\d+) \([^)]+\) (.+)$/gm)]
+    .filter(([, , title]) => title === "Три цапли" || (title === "Лада" && scene !== "rest"))
+    .map(([, n]) => Number(n));
   return JSON.stringify({ summary, scene, moods: [scene === "combat" ? "tense" : "calm"],
-    energy: scene === "combat" ? 5 : 2, confidence: 1, moment, present: scene === "rest" ? ["Три цапли"] : ["Три цапли", "Лада"], events, hints, utterances });
+    energy: scene === "combat" ? 5 : 2, confidence: 1, moment, present, events, hints, utterances });
 }
 
 function track(scene: AudioScene, title: string): AudioTrack {
@@ -90,8 +98,14 @@ try {
   }));
   const liveSvc = new LiveService(db);
   const usage = new UsageService(db);
-  const chunks = [""];
-  const provider = real ? loadProvider() : new FakeProvider(chunks);
+  const fake: LLMProvider = {
+    complete(input, opts) {
+      const answer = sample(liveSvc.scene(session.id), input.messages[0].content);
+      return new FakeProvider([answer]).complete(input, opts);
+    },
+  };
+  const provider = api ?? (real ? loadProvider() : fake);
+  const durations: number[] = [];
   const analysis = new LiveAnalysisService({
     liveSvc, documentsSvc, campaignsSvc, systemsSvc: campaignsSvc.systems, conversationsSvc: new ConversationService(db),
     llmFor: (_, task) => providerForCampaign(campaignsSvc.llmConfig(campaign.id), provider, task),
@@ -103,22 +117,24 @@ try {
   let state: AutoMusicState | undefined;
   const start = Date.now();
   let index = 0;
-  console.log(real ? "Провайдер из настроек окружения" : "FakeProvider");
-  for (let sec = 20; index < lines.length; sec += 20) {
-    const batch = [];
+  console.log(api ? "Прямой API" : real ? "CLI" : "FakeProvider");
+  let pending = 0;
+  for (let sec = 20; index < lines.length || pending; sec += 20) {
     while (index < lines.length && lines[index].at <= sec) {
       const line = lines[index++];
       const at = new Date(start + line.at * 1000).toISOString();
       liveSvc.addUtterance({ sessionId: session.id, startedAt: at, endedAt: at, source: line.source, text: line.text });
-      batch.push(line);
     }
     const now = start + sec * 1000;
-    if (!real) chunks[0] = sample(batch, liveSvc.scene(session.id));
     const begin = performance.now();
     const result = await analysis.analyze(session, false, undefined, now);
-    console.log(`${sec} с · ${result.status} · ${Math.round(performance.now() - begin)} мс ${result.message}`);
+    pending = result.status === "done" ? result.pending : 0;
+    const elapsed = performance.now() - begin;
+    console.log(`${sec} с · ${result.status} · ${Math.round(elapsed)} мс · в очереди ${result.pending} ${result.message}`);
     if (result.status === "failed") process.exitCode = 1;
     if (result.status !== "done") continue;
+    durations.push(elapsed);
+    if (api || !result.sceneChecked) continue;
     for (const hint of result.hints) {
       console.log("  Подсказка ·", hint.title, "·", hint.check);
       for (const outcome of hint.outcomes) console.log("   ", outcome.name, "·", outcome.text);
@@ -134,6 +150,7 @@ try {
     }
   }
   console.log("Запросов", usage.statsByCampaign(campaign.id).total.requests);
+  console.log(latencySummary(durations));
 } finally {
   sqlite.close();
 }
