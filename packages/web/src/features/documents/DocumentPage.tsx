@@ -14,6 +14,7 @@ import { useImageDeletion } from "../images/image-deletions.js";
 import { DocumentAssistant } from "../assistant/DocumentAssistant.js";
 import { blockKey, type NewEntity, type EditEntity } from "../assistant/assistant-blocks.js";
 import { PlayPanel } from "../play/PlayPanel.js";
+import { SessionSounds } from "../audio/SessionSounds.js";
 import { MentionedInPanel } from "./MentionedInPanel.js";
 import { ChangeTypeMenu, typeColor, typeColors, useCampaign } from "../campaigns/shared.js";
 import { isBookmarked, toggleBookmark } from "../../hooks/useBookmarks.js";
@@ -532,6 +533,7 @@ export function DocumentPage() {
           {systemError && (doc.type === "pc" || doc.type === "npc") && <p role="alert">{systemError}</p>}
           {system && <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
             system={system} onChange={changeSheet} status={sheetStatus} />}
+          {doc.type === "session" && <SessionSounds key={doc.id} session={doc} documents={allDocuments} content={contentJson} />}
           <DocumentEditor
             ref={editorRef}
             key={documentId}

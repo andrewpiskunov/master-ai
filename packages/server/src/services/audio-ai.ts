@@ -34,7 +34,10 @@ function labels<T extends string>(schema: z.ZodType<T>, max: number) {
     return parsed.success ? [parsed.data] : [];
   }))].slice(0, max));
 }
-const sceneSchema = AudioSceneRequestSchema.extend({ moods: labels(AudioMoodSchema, 6), genres: labels(AudioGenreSchema, 4) });
+const sceneSchema = AudioSceneRequestSchema.extend({
+  moods: labels(AudioMoodSchema, 6), genres: labels(AudioGenreSchema, 4),
+  present: z.array(z.unknown()).catch([]),
+});
 const answerSchema = z.array(z.object({
   id: z.string(),
   tags: AudioTagsSchema.extend({
@@ -63,14 +66,28 @@ export async function suggestTags(deps: Dependencies, ids: string[], campaignId?
   return deps.audioSvc.applySuggestions(suggestions);
 }
 
-export async function suggestScene(deps: Dependencies, session: Document, messages: ConversationMessage[], live: LiveEvent[]) {
+export async function suggestScene(deps: Dependencies, session: Document, messages: ConversationMessage[], live: LiveEvent[],
+  cards: Pick<Document, "id" | "type" | "title">[]) {
   const plan = proseMirrorToText(session.contentJson).slice(0, 3900);
   const events = gameLogText(messages, live).slice(-2000);
-  const chat = messages.map((m) => `${m.role}: ${m.content}`).join("\n").slice(-(11900 - plan.length - events.length));
-  const content = `План сессии\n${plan}\nПоследние события\n${events}\nПоследние сообщения\n${chat}`;
+  const recent = messages.map((m) => `${m.role}: ${m.content}`).join("\n").slice(-11900);
+  const text = [plan, events, recent.slice(-3000)].join("\n").toLowerCase();
+  const mentioned = (card: typeof cards[number]) => Number(text.includes(card.title.toLowerCase()));
+  const ids: string[] = [];
+  let list = "";
+  for (const card of [...cards].sort((a, b) => mentioned(b) - mentioned(a))) {
+    const line = `${ids.length + 1}. ${card.type} ${JSON.stringify(card.title.slice(0, 120))}\n`;
+    if (list.length + line.length > 3000) break;
+    list += line;
+    ids.push(card.id);
+  }
+  const chat = recent.slice(-(11900 - plan.length - events.length - list.length));
+  const content = `Карточки с темами\n${list}План сессии\n${plan}\nПоследние события\n${events}\nПоследние сообщения\n${chat}`;
   const task = `Какая музыка подойдёт к текущей сцене? Ориентируйся на последние события и сообщения.
-Верни {"scene":"ключ сцены","moods":[],"energy":3,"reason":"обоснование одной фразой по-русски"}.`;
+В present укажи номера карточек из списка, которые сейчас в сцене. Не включай тех, о ком лишь говорят. Если неясно, оставь [].
+Верни {"scene":"ключ сцены","moods":[],"energy":3,"present":[],"reason":"обоснование одной фразой по-русски"}.`;
   const parsed = sceneSchema.safeParse(await ask(deps, session.campaignId, task, content));
   if (!parsed.success) throw new AudioError(502, "ИИ не распознал сцену. Повторите запрос или выберите сцену вручную.");
-  return parsed.data;
+  const { present, ...scene } = parsed.data;
+  return { ...scene, documents: ids.filter((_, i) => present.includes(i + 1)) };
 }

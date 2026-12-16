@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AudioTagsSchema, LiveSceneSchema, type AudioScene, type AudioTrack } from "@master-ai/shared";
-import { api } from "../../api/client.js";
 import { audioApi } from "../../api/audio.js";
 import { AudioPlayer } from "./AudioPlayer.js";
+import { SessionSounds } from "./SessionSounds.js";
 import { MusicPage } from "./MusicPage.js";
 import { musicScene } from "./music-scene.js";
 import { UploadTracks } from "./UploadTracks.js";
@@ -401,4 +401,248 @@ it("выбор музыки исключает звуки, фон пережив
   expect(playing.size).toBe(2);
   unmount();
   expect(playing.size).toBe(0);
+});
+
+const scene = (name: AudioScene, documents: string[] = []) => act(() => {
+  musicScene.send(LiveSceneSchema.parse({ scene: name, documents }), name === "combat" ? "combat_start" : "scene_change");
+});
+
+it.each([true, false])("пауза YouTube защищена от анализа и запоздалой ошибки, до готовности = %s", async (early) => {
+  const players = stubPlayer();
+  const { play } = await game([video(1), track(2)]);
+  scene("tavern");
+  await tick(0);
+  const yt = players[0];
+  const events = yt.options.events;
+  if (early) {
+    press("Пауза");
+    act(() => events.onReady());
+    expect(yt.playVideo).not.toHaveBeenCalled();
+  } else {
+    act(() => { events.onReady(); events.onStateChange({ data: 1 }); events.onStateChange({ data: 2 }); });
+  }
+  expect(screen.getByLabelText("Воспроизвести")).toBeEnabled();
+  scene("combat");
+  act(() => events.onError({ data: 101 }));
+  await tick(4000);
+  expect(play).not.toHaveBeenCalled();
+  expect(screen.getByText("Трек 1")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("встраивание");
+});
+
+it("при автопродолжении боя не ставит таверну, при ошибке единственного боевого трека останавливается", async () => {
+  const { play, playing } = await game([track(1), track(2)]);
+  scene("tavern");
+  press("Пауза");
+  const file = [...document.querySelectorAll("audio")].find((a) => a.src)!;
+  fireEvent.error(file);
+  expect(play).toHaveBeenCalledOnce();
+  press("Воспроизвести");
+  scene("combat");
+  await tick(3000);
+  expect(screen.getByText("Трек 2")).toBeInTheDocument();
+  fireEvent.ended([...playing][0]);
+  await tick(3000);
+  expect(screen.getByText("Трек 2")).toBeInTheDocument();
+  fireEvent.error([...playing][0]);
+  expect(playing.size).toBe(0);
+  expect(screen.getByLabelText("Воспроизвести")).toBeEnabled();
+});
+
+it("не включает недавно сыгранную тему после конца трека или ошибки", async () => {
+  const one = track(1), two = track(2), three = track(3);
+  vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: one.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
+  const { playing } = await game([one, two, three]);
+  scene("tavern", ["d"]);
+  const file = [...playing][0];
+  fireEvent.ended(file);
+  await tick(3000);
+  expect(screen.getByText("Трек 2")).toBeInTheDocument();
+  fireEvent.error([...playing][0]);
+  await tick(3000);
+  expect(screen.getByText("Трек 3")).toBeInTheDocument();
+  fireEvent.error([...playing][0]);
+  expect(playing.size).toBe(0);
+});
+
+it("приглушает оба слоя, ждёт тишины, учитывает паузу, громкость и ручную кнопку", async () => {
+  const { playing } = await game([track(1), { ...track(3), kind: "ambient" }]);
+  press("Воспроизвести");
+  fireEvent.click(screen.getByText("Звуки"));
+  fireEvent.click(screen.getByText("Трек 3"));
+  fireEvent.click(screen.getByText("Закрыть"));
+  await tick(1000);
+  const [file, rain] = [...playing];
+  act(() => musicScene.speech(true));
+  await tick(300);
+  expect(file.volume).toBe(0.5);
+  press("Тише, когда говорят");
+  await tick(150);
+  expect(rain.volume).toBeCloseTo(0.3125);
+  await tick(150);
+  expect([file.volume, rain.volume]).toEqual([0.125, 0.125]);
+  expect(screen.getByRole("status")).toHaveTextContent("из-за речи");
+  fireEvent.change(screen.getByLabelText("Громкость"), { target: { value: "0.8" } });
+  expect(file.volume).toBeCloseTo(0.2);
+  act(() => musicScene.speech(false));
+  await tick(1900);
+  act(() => musicScene.speech(true));
+  await tick(2000);
+  expect(file.volume).toBeCloseTo(0.2);
+  fireEvent.keyDown(screen.getByLabelText("Громкость"), { altKey: true, code: "KeyM" });
+  expect(screen.getByText("Тише")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(window, { altKey: true, code: "KeyM" });
+  act(() => musicScene.speech(false));
+  await tick(3500);
+  expect(screen.getByRole("status")).toHaveTextContent("вручную");
+  expect(file.volume).toBeCloseTo(0.2);
+  fireEvent.click(screen.getByText("Тише"));
+  await tick(1500);
+  expect([file.volume, rain.volume]).toEqual([0.8, 0.5]);
+  press("Пауза");
+  act(() => musicScene.speech(true));
+  await tick(300);
+  act(() => musicScene.speech(false));
+  await tick(2000);
+  expect(rain.volume).toBeCloseTo(0.125);
+  await tick(750);
+  expect(rain.volume).toBeCloseTo(0.3125);
+  await tick(750);
+  expect([file.paused, rain.volume]).toEqual([true, 0.5]);
+  expect(localStorage.getItem("master-ai.music.quietOnSpeech")).toBe("true");
+});
+
+it("сохраняет приглушение при переходе на YouTube и обратно", async () => {
+  const players = stubPlayer();
+  localStorage.setItem("master-ai.music.quietOnSpeech", "true");
+  const { playing } = await game([track(1), video(2)]);
+  press("Воспроизвести");
+  press("Повтор");
+  act(() => musicScene.speech(true));
+  await tick(300);
+  press("Следующий трек");
+  await tick(1500);
+  expect([...playing][0].volume).toBeCloseTo(0.0625);
+  await tick(1500);
+  const yt = players[0];
+  act(() => yt.options.events.onReady());
+  expect(yt.setVolume).toHaveBeenLastCalledWith(13);
+  fireEvent.change(screen.getByLabelText("Громкость"), { target: { value: "0.8" } });
+  expect(yt.setVolume).toHaveBeenLastCalledWith(20);
+  press("Следующий трек");
+  await tick(3000);
+  expect([...playing][0].volume).toBeCloseTo(0.2);
+  expect(screen.getByLabelText("Повтор")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("ищет темы по карточке и скрывает пояснения, связи и имена в показе игрокам", async () => {
+  const song = track(1);
+  vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: song.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
+  vi.spyOn(audioApi, "suggest").mockResolvedValue({
+    scene: { scene: "city", reason: "Секрет сцены", energy: 3, moods: [] },
+    tracks: [{ track: song, score: 12, reason: "Секрет трека" }],
+  });
+  const { rerender, play, container } = await game([song, track(2)]);
+  const props = { campaignId: "c", sessionId: "s", documents: [{ id: "d", title: "Барон" }] };
+  rerender(<AudioPlayer {...props} />);
+  scene("tavern", ["d"]);
+  expect(screen.getByTitle(/Барон/)).toBeInTheDocument();
+  rerender(<AudioPlayer {...props} playerView />);
+  expect(screen.queryByTitle(/Барон/)).toBeNull();
+  fireEvent.click(screen.getByText("Подобрать под сцену"));
+  await tick(0);
+  expect(container.textContent).not.toMatch(/Секрет|Барон|Связи/);
+  fireEvent.click(screen.getByText("Выбрать вручную"));
+  expect(screen.queryByText("Темы")).toBeNull();
+  rerender(<AudioPlayer {...props} />);
+  fireEvent.click(screen.getByText("Выбрать вручную"));
+  fireEvent.click(screen.getByText("Темы"));
+  fireEvent.change(screen.getByLabelText("Поиск по карточке"), { target: { value: "бар" } });
+  expect(screen.queryByText("Трек 2")).toBeNull();
+  fireEvent.click(screen.getByText(/Тема · Барон/));
+  expect(play).toHaveBeenCalledTimes(2);
+});
+
+it("показывает в подготовке темы из плана, закрепляет и снимает звук только у текущей сессии", async () => {
+  const song = list[0];
+  const pin = { trackId: song.id, campaignId: "c", relation: "pinned" as const };
+  const existing = [{ ...pin, id: "p", documentId: "d" }, { ...pin, id: "x", documentId: "other" }];
+  vi.mocked(audioApi.links).mockResolvedValue(existing);
+  const link = vi.spyOn(audioApi, "link").mockResolvedValue({ ...pin, id: "new", documentId: "s" });
+  const unlink = vi.spyOn(audioApi, "unlink").mockResolvedValue({ deleted: true });
+  const content = { content: [{ type: "paragraph", content: [{ type: "text", text: "Приходит барон" }] }] };
+  render(<SessionSounds session={{ id: "s", campaignId: "c" }} content={content}
+    documents={[{ id: "d", title: "Барон", type: "npc" }]} />);
+  fireEvent.click(screen.getByText("Выбрать звуки"));
+  const box = await screen.findByRole("checkbox", { name: /Тема из плана «Барон»/ });
+  expect(box).not.toBeChecked();
+  fireEvent.click(box);
+  await waitFor(() => expect(box).toBeChecked());
+  expect(link).toHaveBeenCalledWith("c", song.id, "pinned", "s");
+  fireEvent.click(box);
+  await waitFor(() => expect(box).not.toBeChecked());
+  expect(unlink).toHaveBeenCalledWith("c", "new");
+});
+
+it("кнопки встречи запускают музыку, фон и эффект без ИИ, не показывают чужие и скрытые треки", async () => {
+  const items = [track(1), { ...track(2), kind: "ambient" as const }, { ...track(3), kind: "effect" as const }, track(4), track(5)];
+  const suggest = vi.spyOn(audioApi, "suggest");
+  vi.mocked(audioApi.links).mockResolvedValue([
+    ...items.map((t, i) => ({ id: t.id, documentId: i === 3 ? "other" : "s", campaignId: "c", trackId: t.id, relation: "pinned" as const })),
+    { id: "x", documentId: null, campaignId: "c", trackId: items[4].id, relation: "excluded" },
+    { id: "hidden", documentId: "s", campaignId: "c", trackId: "missing", relation: "pinned" },
+  ]);
+  const { play, playing, rerender } = await game(items);
+  expect(play).not.toHaveBeenCalled();
+  const buttons = within(screen.getByRole("group", { name: "Звук встречи" })).getAllByRole("button");
+  expect(buttons).toHaveLength(3);
+  for (const button of buttons) fireEvent.click(button);
+  await tick(1000);
+  expect(playing.size).toBe(3);
+  expect(buttons[1]).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(buttons[1]);
+  await tick(1000);
+  expect(playing.size).toBe(2);
+  expect(suggest).not.toHaveBeenCalled();
+  rerender(<AudioPlayer campaignId="c" sessionId="other" />);
+  const other = within(screen.getByRole("group", { name: "Звук встречи" }));
+  expect(other.getAllByRole("button")).toHaveLength(1);
+  expect(other.getByText(/Трек 4/)).toBeInTheDocument();
+});
+
+it("переходит в бой сразу после ручного выбора и не повторяет недавно сыгранную тему", async () => {
+  const song = track(2);
+  vi.mocked(audioApi.links).mockResolvedValue([{ id: "p", trackId: song.id, campaignId: "c", documentId: "d", relation: "pinned" }]);
+  const { playing } = await game([track(1), song, track(3)]);
+  press("Воспроизвести");
+  press("Повтор");
+  scene("combat", ["d"]);
+  await tick(3000);
+  expect(screen.getByText("Трек 2")).toBeInTheDocument();
+  expect([...playing][0].loop).toBe(false);
+  fireEvent.ended([...playing][0]);
+  await tick(3000);
+  expect(screen.getByText("Трек 3")).toBeInTheDocument();
+  const file = [...playing][0];
+  file.currentTime = 10;
+  fireEvent.ended(file);
+  expect(file.currentTime).toBe(0);
+  expect(screen.getByLabelText("Повтор")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("при обновлении времени не читает список фонотеки повторно", async () => {
+  const items = Array.from({ length: 500 }, (_, i) => track(i + 1));
+  const title = vi.fn(() => "Первая запись");
+  Object.defineProperty(items[0], "title", { get: title });
+  const { playing } = await game(items);
+  press("Воспроизвести");
+  title.mockClear();
+  fireEvent.click(screen.getByText("Выбрать трек"));
+  expect(title).toHaveBeenCalled();
+  title.mockClear();
+  const file = [...playing][0];
+  file.currentTime = 4;
+  fireEvent.timeUpdate(file);
+  expect(screen.getByText("0:04")).toBeInTheDocument();
+  expect(title).not.toHaveBeenCalled();
 });

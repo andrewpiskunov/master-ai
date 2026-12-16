@@ -41,3 +41,12 @@ it("ставит тему карточки первой, только если �
   expect(pickAudio({ documents: [] }, tracks, [link])[0].reason).toBe("без совпадений");
   expect(first().track.id).toBe("зал");
 });
+
+it("без состава сцены оставляет только бонус кампании", () => {
+  const card = { ...pin, documentId: "d" };
+  const score = (links: AudioLink[], documents?: string[]) => pickAudio({ documents }, [track("a")], links)[0].score;
+  expect(score([card])).toBe(0);
+  expect(score([card], [])).toBe(0);
+  expect(score([pin, card])).toBe(4);
+  expect(score([pin, card], ["d"])).toBe(12);
+});

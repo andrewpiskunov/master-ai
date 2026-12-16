@@ -18,10 +18,9 @@ export function pickAudio(
   const pinned = new Map<string, AudioLink>();
   for (const link of links) {
     if (link.relation !== "pinned") continue;
-    if (link.documentId && query.documents && !query.documents.includes(link.documentId)) continue;
-    // Присутствие в сцене важнее закрепления за всей кампанией, а оно — связи с неизвестно чьей карточкой.
+    if (link.documentId && !query.documents?.includes(link.documentId)) continue;
     const current = pinned.get(link.trackId);
-    if (!current || (query.documents ? !current.documentId : !link.documentId)) pinned.set(link.trackId, link);
+    if (!current?.documentId) pinned.set(link.trackId, link);
   }
   const wantedMoods = new Set(query.moods);
   const wantedGenres = new Set(query.genres);
@@ -54,7 +53,7 @@ export function pickAudio(
     const link = pinned.get(track.id);
     if (link) {
       notes.push(link.documentId ? "закреплён за карточкой" : "закреплён за кампанией");
-      score += link.documentId && query.documents ? 12 : 4;
+      score += link.documentId ? 12 : 4;
     }
     const last = history.indexOf(track.id);
     if (last >= 0 && last < 5) {

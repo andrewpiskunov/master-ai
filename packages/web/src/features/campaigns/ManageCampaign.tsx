@@ -101,6 +101,7 @@ export function ManageCampaign() {
       const data: unknown = JSON.parse(await file.text());
       const created = await api.importCampaignJson(data);
       showToast(`Кампания «${created.name}» импортирована`);
+      if (created.missingAudio) showToast(`Записей, которых нет в фонотеке: ${created.missingAudio}. Добавьте их и закрепите вручную.`);
       navigate(`/campaigns/${created.id}`);
     } catch (e) {
       showToast(e instanceof SyntaxError ? "Файл не является корректным JSON" : e instanceof Error ? e.message : "Не удалось импортировать кампанию");

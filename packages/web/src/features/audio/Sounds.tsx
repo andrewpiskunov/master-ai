@@ -6,7 +6,7 @@ import { SoundLayer } from "./sound-layer.js";
 
 const volumeKey = "master-ai.sounds.volume";
 
-export function Sounds({ tracks }: { tracks: AudioTrack[] }) {
+export function useSounds() {
   const layer = useRef<SoundLayer>();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<string[]>([]);
@@ -22,11 +22,17 @@ export function Sounds({ tracks }: { tracks: AudioTrack[] }) {
     return () => sounds.destroy();
   }, []);
 
+  return { layer, active, volume, setVolume, error, setError, open, setOpen };
+}
+
+export function Sounds({ tracks, sounds }: { tracks: AudioTrack[]; sounds: ReturnType<typeof useSounds> }) {
+  const { layer, active, volume, setVolume, error, setError, open, setOpen } = sounds;
   const available = tracks.filter((t) => t.kind !== "music" && t.source !== "youtube");
   return <>
     <button className="btn-ghost" onClick={() => setOpen(true)}>
       <AudioLines size={16} /> Звуки{active.length ? ` (${active.length})` : ""}
     </button>
+    {!open && error && <span role="alert">{error}</span>}
     {open && <Modal title="Звуки" className="audio-modal" onClose={() => setOpen(false)}>
       <div className="audio-tools">
         <label>Громкость звуков

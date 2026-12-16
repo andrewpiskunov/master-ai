@@ -156,7 +156,8 @@ export function registerAudioRoutes(app: FastifyInstance, deps: Dependencies): v
         throw new AudioError(404, "Выберите игровую сессию этой кампании.");
       }
       const conversation = conversationsSvc.getOrCreateForDocument(campaignId, sessionId);
-      const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id), liveSvc.events(sessionId));
+      const scene = await suggestScene(deps, session, conversationsSvc.listMessages(conversation.id), liveSvc.events(sessionId),
+        audioSvc.themeCards(campaignId));
       return { scene, tracks: pickAudio(scene, audioSvc.list(), audioSvc.links(campaignId), history).slice(0, 5) };
     });
   });

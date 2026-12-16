@@ -158,8 +158,9 @@ export const api = {
   llmUsage: (campaignId: string) =>
     request<LlmUsageStats>(`/api/campaigns/${campaignId}/llm-usage`),
   llmUsageGlobal: () => request<GlobalLlmUsageStats>("/api/llm-usage"),
+  // missingAudio — сколько записей кампании не нашлось в здешней фонотеке.
   importCampaignJson: (data: unknown) =>
-    request<Campaign>("/api/campaigns/import-json", { method: "POST", body: JSON.stringify(data) }),
+    request<Campaign & { missingAudio: number }>("/api/campaigns/import-json", { method: "POST", body: JSON.stringify(data) }),
   checkConsistency: (campaignId: string) =>
     request<ConsistencyResult>(`/api/campaigns/${campaignId}/consistency`),
   search: (campaignId: string, q: string) =>
