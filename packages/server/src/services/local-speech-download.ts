@@ -14,12 +14,12 @@ export async function partialSize(file: string) {
   const stat = await lstat(file).catch((e) => {
     if (e.code !== "ENOENT") throw e;
   });
-  if (stat && !stat.isFile()) throw new SpeechError("Проверьте папку локального распознавания. Удалите установку и повторите.");
+  if (stat && !stat.isFile()) throw new SpeechError("Проверьте содержимое папки речевых моделей.");
   return stat?.size ?? 0;
 }
 
-const interrupted = () => new SpeechError("Загрузка прервалась. Проверьте интернет и повторите установку, чтобы продолжить.");
-const incorrect = () => new SpeechError("Контрольная сумма SHA-256 не совпала. Файл удалён. Повторите установку.");
+const interrupted = () => new SpeechError("Загрузка прервалась. Проверьте интернет и повторите загрузку, чтобы продолжить.");
+const incorrect = () => new SpeechError("Контрольная сумма SHA-256 не совпала. Файл удалён. Повторите загрузку.");
 
 async function request(fetchFile: typeof fetch, url: string, offset: number, signal: AbortSignal) {
   for (let i = 0; i < 8; i++) {
@@ -43,7 +43,11 @@ export async function download(
 ) {
   let offset = await partialSize(file);
   // При отмене мог остаться целый файл, в том числе если второй файл не загрузился.
-  if (offset && await checksum(file, signal) === artifact.sha256) {
+  if (offset >= artifact.size) {
+    if (offset > artifact.size || await checksum(file, signal) !== artifact.sha256) {
+      await rm(file);
+      throw incorrect();
+    }
     report(offset, offset, true);
     return;
   }
@@ -70,10 +74,10 @@ export async function download(
       // Сервер вправе проигнорировать Range. В этом случае старый префикс надо заменить.
       offset = 0;
     } else {
-      throw new SpeechError("Сайт загрузки ответил HTTP " + response.status + ". Повторите установку позже.");
+      throw new SpeechError("Сайт загрузки ответил HTTP " + response.status + ". Повторите загрузку позже.");
     }
     if (!response.body) throw interrupted();
-    const limit = Math.ceil(artifact.size * 1.15);
+    const limit = artifact.size;
     if (total > limit) throw interrupted();
     report(offset, total || artifact.size, false);
     const handle = await open(file, offset ? "a" : "w");
@@ -100,7 +104,7 @@ export async function download(
       await handle.close();
     }
     combined.throwIfAborted();
-    if (total && offset !== total) throw interrupted();
+    if (offset !== artifact.size || (total && offset !== total)) throw interrupted();
   } catch (error) {
     await response?.body?.cancel().catch(() => {});
     if (error instanceof SpeechError || (error as NodeJS.ErrnoException).code === "ENOSPC") throw error;

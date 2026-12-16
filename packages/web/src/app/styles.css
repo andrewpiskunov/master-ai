@@ -192,7 +192,7 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 
 /* ---------- Модальное окно ---------- */
 .modal-backdrop {
-  position: fixed; inset: 0; z-index: 1100;
+  position: fixed; inset: 0; z-index: 1250;
   display: flex; align-items: center; justify-content: center; padding: 20px;
   background: rgba(2, 6, 12, 0.62); backdrop-filter: blur(2px);
 }
@@ -1404,7 +1404,7 @@ a.mention:hover { filter: brightness(1.12); }
 .campaign-missing .btn-ghost { padding: 8px 16px; border-radius: var(--radius-sm); text-decoration: none; }
 
 /* ---------- Тосты ---------- */
-.toaster { position: fixed; right: 16px; bottom: 16px; left: 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; z-index: 1000; }
+.toaster { position: fixed; right: 16px; bottom: 16px; left: 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; z-index: 2300; }
 .toast { pointer-events: auto; max-width: 360px; padding: 11px 15px; border-radius: var(--radius-sm); background: var(--surface-3); border: 1px solid var(--border); color: var(--text-strong); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); }
 
 /* ---------- Ридер для печати ---------- */

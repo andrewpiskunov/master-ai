@@ -6,6 +6,7 @@ import { api } from "../../api/client.js";
 import { audioApi } from "../../api/audio.js";
 import { systemsApi } from "../../api/systems.js";
 import { speechApi } from "../../api/speech.js";
+import { savedSpeech } from "../live/capture/media.test-utils.js";
 import { GameReadiness } from "./GameReadiness.js";
 
 vi.mock("../../api/client.js");
@@ -17,7 +18,7 @@ const campaign: Campaign = { id: "c", name: "Остров", description: null, s
   createdAt: "x", realism: "balanced", llmProvider: "cli", llmSettings: { fast: { provider: "cli", model: "свой-клиент" } } };
 const hero: Document = { campaignId: "c", id: "p", type: "pc", title: "Лада", createdAt: "x", updatedAt: "x",
   contentJson: null, status: null, fields: { sheet: { s: { hp: 0 } } } };
-const speech = { local: true, managed: true, settings: null, fingerprint: "готово", hasApiKey: false };
+const speech = { ...savedSpeech, active: "gigaam-v4" as const, settings: null, fingerprint: "готово", hasApiKey: false };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -43,8 +44,10 @@ it("сворачивает готовый список для своей мод�
   expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   expect(api.llmModels).not.toHaveBeenCalled();
   expect(api.startAssistant).not.toHaveBeenCalled();
-  expect(speechApi.startLocal).not.toHaveBeenCalled();
-  expect(speechApi.test).not.toHaveBeenCalled();
+  expect(speechApi.prepare).not.toHaveBeenCalled();
+  expect(speechApi.save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Распознавание · GigaAM v4"));
+  expect(await screen.findByRole("dialog")).toBeVisible();
 });
 
 it("показывает несовместимую быструю модель и считает только доступную музыку", async () => {
@@ -52,6 +55,11 @@ it("показывает несовместимую быструю модель 
   const warning = await screen.findByText("Быстрая модель не подходит к Claude Code");
   expect(warning.parentElement?.querySelector("a")).toHaveAttribute("href", "/campaigns/c/manage");
   expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(screen.getByText("Распознавание · GigaAM v4")).toBeVisible();
+  fireEvent.click(screen.getByText("Настроить речь"));
+  expect(await screen.findByRole("dialog", { name: "Речевая модель" })).toBeVisible();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("Музыка · доступно треков 1")).toBeVisible();
   expect(screen.getByText("Система · разделов правил 7")).toBeVisible();
 });
@@ -64,7 +72,7 @@ it("пустой отпечаток, сбой фонотеки и отсутст
   expect(screen.getByText("Не удалось проверить музыку")).toBeVisible();
   fireEvent.click(screen.getByText("Создать героя"));
   expect(create).toHaveBeenCalledOnce();
-  expect(speechApi.startLocal).not.toHaveBeenCalled();
+  expect(speechApi.prepare).not.toHaveBeenCalled();
 });
 
 it("помнит свёрнутый список кампании", async () => {

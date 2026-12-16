@@ -1,188 +1,149 @@
-import { useEffect, useState } from "react";
-import {
-  isLocalSpeechServer, speechServer, SpeechSettingsSchema, SpeechUpdateSchema, type SpeechSettingsView,
-} from "@master-ai/shared";
-import { ApiError } from "../../api/client.js";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Trash2, X } from "lucide-react";
+import { isLocalSpeechServer, speechLanguages, type LocalModel, type SpeechSettingsView } from "@master-ai/shared";
 import { speechApi } from "../../api/speech.js";
-import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
-import { LocalSpeech } from "./LocalSpeech.js";
+import { Modal } from "../../ui/Modal.js";
+import { CloudSpeech, configured, providers, type Provider } from "./CloudSpeech.js";
+import { useSpeechSettings, type SpeechForm } from "./useSpeechSettings.js";
 import "./speech.css";
 
-// whisper.cpp берёт модель из файла при запуске, другие локальные серверы — из этого поля.
-const localModels: ModelOption[] = [
-  { id: "large-v3-turbo", note: "быстрая и точная" }, { id: "large-v3", note: "точнее, медленнее" },
-  { id: "medium" }, { id: "small", note: "для слабого компьютера" },
-];
-const cloudModels: ModelOption[] = [
-  { id: "whisper-1", note: "OpenAI" }, { id: "gpt-4o-transcribe", note: "OpenAI" }, { id: "gpt-4o-mini-transcribe", note: "OpenAI" },
-  { id: "whisper-large-v3-turbo", note: "Groq" }, { id: "whisper-large-v3", note: "Groq" },
-];
-const defaults = SpeechSettingsSchema.parse({ baseUrl: "http://127.0.0.1:8080", model: "large-v3-turbo" });
+const descriptions = {
+  "gigaam-v4": "Быстрая. Точнее всех на русском.",
+  "parakeet-v3": "Быстрая. 25 европейских языков.",
+  "whisper-turbo": "Больше всего языков. На процессоре заметно медленнее.",
+};
+const licenses = { "gigaam-v4": "MIT", "parakeet-v3": "NVIDIA · CC-BY-4.0", "whisper-turbo": "OpenAI · MIT" };
+const used = <span className="speech-used">✓ Используется</span>;
+type Props = { form: SpeechForm; view: SpeechSettingsView };
 
-export function useSpeechSettings() {
-  const [view, setView] = useState<SpeechSettingsView | null>(null);
-  const [settings, setSettings] = useState(defaults);
-  const [configured, setConfigured] = useState(false);
-  const [key, setKey] = useState("");
-  const [remove, setRemove] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+function LocalRows({ view, form: { busy, change }, downloaded }: Props & { downloaded?: LocalModel }) {
+  const [confirm, setConfirm] = useState<LocalModel>();
+  return <>{view.models.map(({ id, name, size, installed, compatible, error }) => {
+    const current = view.active === id && !!view.fingerprint;
+    const progress = view.progress?.model === id ? view.progress : null;
+    const disabled = busy || !compatible || !!view.unavailable;
+    const quality = id === "gigaam-v4" ? "Отлично" : "Очень хорошо";
+    return <tr key={id} className={current ? "is-current" : !compatible ? "is-muted" : ""}>
+      <th scope="row">{name}<small>{descriptions[id]}</small>{error && <small role="alert">{error}</small>}</th>
+      <td>{compatible ? quality : "Не поддерживает ваш язык"}</td>
+      <td className="speech-size">{Math.ceil(size / 1e6)} МБ</td>
+      <td><div className="speech-actions">
+        {progress ? <>
+          <progress aria-label={"Загрузка " + name} max={progress.total} value={progress.bytes} />
+          <span title={progress.checking ? "Проверка SHA-256" : undefined}>{Math.floor(progress.bytes * 100 / progress.total)}%</span>
+          <button type="button" className="speech-icon" aria-label="Отменить загрузку" disabled={busy}
+            onClick={() => void change(speechApi.cancel)}><X size={15} /></button>
+        </> : !installed ?
+          <button type="button" disabled={disabled || !!view.progress} onClick={() => void change(() => speechApi.download(id))}>Скачать</button>
+          : confirm === id ? <>
+            <button type="button" className="speech-delete" disabled={busy} onClick={() => {
+              setConfirm(undefined); void change(() => speechApi.remove(id));
+            }}>Удалить?</button>
+            <button type="button" onClick={() => setConfirm(undefined)}>Нет</button>
+          </> : <>
+            <button type="button" className="speech-icon" aria-label={"Удалить " + name} disabled={busy}
+              onClick={() => setConfirm(id)}><Trash2 size={14} /></button>
+            {current ? used : <button type="button" className={id === downloaded ? "speech-primary" : undefined} disabled={disabled || !!error}
+              onClick={() => void change(() => speechApi.select(id))}>Использовать</button>}
+          </>}
+      </div></td>
+    </tr>;
+  })}</>;
+}
 
-  const [revision, setRevision] = useState(0);
+function CloudRows({ view, form: { change, busy }, edit }: Props & { edit: (id: Provider) => void }) {
+  return <>{(["openai", "compatible"] as const).map((id) => {
+    const saved = configured(view) === id && view.settings;
+    const current = saved && view.active === "cloud";
+    const hint = id === "openai" ? "Отправляет звук в OpenAI."
+      : saved && isLocalSpeechServer(new URL(saved.baseUrl)) ? "Звук остаётся на компьютере." : "Отправляет звук в настроенный вами сервис.";
+    return <tr key={id} className={current ? "is-current" : ""}>
+      <th scope="row">{providers[id]}<small>{hint}</small>{saved && <small>{saved.baseUrl}{saved.model && " · " + saved.model}</small>}</th>
+      <td>Не измерено</td>
+      <td><div className="speech-actions">
+        <button type="button" disabled={busy} onClick={() => edit(id)}>
+          {saved ? "Изменить" : id === "openai" ? "Добавить API-ключ" : "Настроить"}
+        </button>
+        {current ? used : saved && <button type="button" disabled={busy}
+          onClick={() => void change(() => speechApi.select("cloud"))}>Использовать</button>}
+      </div></td>
+    </tr>;
+  })}</>;
+}
+
+function Close({ close }: { close: () => void }) {
+  return <button type="button" autoFocus className="speech-icon speech-close" aria-label="Закрыть" onClick={close}><X size={18} /></button>;
+}
+
+function SpeechModels({ form, view, close }: Props & { close?: () => void }) {
+  const [tab, setTab] = useState<"local" | "cloud">();
+  const cloud = tab ? tab === "cloud" : view.active === "cloud";
+  const [editing, setEditing] = useState<Provider>();
+  const { busy, error, setError, change, reload } = form;
+  const previous = useRef(view.models);
+  const [downloaded, setDownloaded] = useState<LocalModel>();
   useEffect(() => {
-    let active = true;
-    speechApi.get().then((data) => {
-      if (!active) return;
-      setView(data);
-      setSettings(data.settings ?? defaults);
-      setConfigured(!!data.settings);
-    }).catch(() => {
-      if (active) setError("Не удалось загрузить настройки речи. Обновите страницу.");
-    });
-    return () => { active = false; };
-  }, [revision]);
+    // Учитываем только модели, скачанные при открытой таблице, в том числе на другой вкладке.
+    const added = view.models.find((m) => m.installed && previous.current.some((old) => old.id === m.id && !old.installed));
+    previous.current = view.models;
+    const id = added?.id ?? downloaded;
+    setDownloaded(id !== view.active && view.models.some((m) => m.id === id && m.installed) ? id : undefined);
+  }, [view.models, view.active, downloaded]);
 
-  function reload() {
-    setView(null);
-    setError("");
-    setMessage("");
-    setKey("");
-    setRemove(false);
-    setRevision((n) => n + 1);
-  }
+  function edit(next?: Provider) { setError(""); setEditing(next); }
+  const automatic = !cloud && view.models.find((m) => m.id === view.active && m.id !== "whisper-turbo");
 
-  // Установка распознавания меняет готовность к записи, но панель при этом остаётся на месте.
-  function refresh() { speechApi.get().then(setView).catch(reload); }
-
-  const dirty = !view?.managed && (!view?.settings || Object.entries(settings).some(([field, value]) =>
-    view.settings?.[field as keyof typeof settings] !== value) || !!key || remove);
-  const ready = !busy && !dirty && !!view?.fingerprint && !error;
-
-  async function submit() {
-    const input = SpeechUpdateSchema.safeParse({ settings, apiKey: remove ? null : key.trim() || undefined });
-    if (!input.success) {
-      setError("Проверьте адрес HTTP или HTTPS, путь с / и ключ API без пробелов.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      let saved = view;
-      if (dirty) {
-        saved = await speechApi.save(input.data);
-        setView(saved);
-        setSettings(saved.settings ?? defaults);
-        setKey("");
-        setRemove(false);
-      }
-      if (!saved?.fingerprint) { reload(); return; }
-      const result = await speechApi.test(saved.fingerprint);
-      if (result.ok) setMessage(result.message + " " + result.ms + " мс.");
-      else setError(result.message);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) reload();
-      setError(e instanceof ApiError ? e.message : "Нет связи с приложением. Повторите попытку.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return {
-    view, settings, setSettings, configured, key, setKey, remove, setRemove, busy, error, setError, message, setMessage,
-    dirty, ready, reload, refresh, submit,
-  };
-}
-
-export type SpeechForm = ReturnType<typeof useSpeechSettings>;
-
-function WhisperHelp({ url, path }: { url: URL; path: string }) {
-  const [copied, setCopied] = useState("");
-  // В копируемую команду не подставляем произвольный текст из полей формы.
-  if (url.protocol !== "http:" || url.pathname !== "/" || !/^\/[a-z0-9./_-]+$/i.test(path)) return null;
-  const host = url.hostname === "localhost" ? "127.0.0.1" : url.hostname.replace(/[\[\]]/g, "");
-  const command = `.\\whisper-server.exe -m .\\ggml-large-v3-turbo.bin -l ru --host ${host} --port ${url.port || 80} --inference-path ${path}`;
-  async function copy() {
-    try { await navigator.clipboard.writeText(command); setCopied("Скопировано"); }
-    catch { setCopied("Выделите команду и нажмите Ctrl+C."); }
-  }
-  return <details>
-    <summary>Как запустить whisper.cpp в Windows</summary>
-    <p>Распакуйте сборку whisper.cpp. Положите файл модели ggml-large-v3-turbo.bin рядом с whisper-server.exe.
-      Откройте PowerShell в этой папке, выполните команду и оставьте окно открытым.</p>
-    <code>{command}</code>
-    <div className="live-row">
-      <button type="button" className="btn-ghost" onClick={() => void copy()}>Скопировать команду</button>
-      <small role="status">{copied}</small>
+  const table = <section className="speech-models" aria-label="Речевая модель">
+    <div className="speech-title">
+      <h2>Речевая модель</h2>
+      <div className="speech-switch" role="group" aria-label="Место распознавания">
+        <button type="button" aria-pressed={!cloud} onClick={() => setTab("local")}>На этом компьютере</button>
+        <button type="button" aria-pressed={cloud} onClick={() => setTab("cloud")}>Облако</button>
+      </div>
+      {close && <Close close={close} />}
     </div>
-  </details>;
+    {!cloud && view.unavailable && <p role="alert">{view.unavailable}</p>}
+    <div className="speech-frame">
+      <table className={cloud ? "is-cloud" : ""} aria-label={cloud ? "Облако" : "На этом компьютере"}>
+        <thead><tr><th>Модель</th><th>Качество</th>{!cloud && <th className="speech-size">Размер</th>}
+          <th><span className="sr-only">Действие</span></th></tr></thead>
+        <tbody>{cloud ? <CloudRows view={view} form={form} edit={edit} />
+          : <LocalRows view={view} form={form} downloaded={downloaded} />}</tbody>
+      </table>
+      <div className="speech-language">
+        <div>Язык<small>Язык, на котором вы говорите.{automatic && " " + automatic.name + " определяет его сам."}</small></div>
+        <select aria-label="Язык" value={view.language} disabled={busy}
+          onChange={(e) => void change(() => speechApi.language(e.target.value))}>
+          {Object.entries(speechLanguages).map(([code, title]) => <option key={code} value={code}>{title}</option>)}
+        </select>
+      </div>
+    </div>
+    <div className="speech-licenses">{view.models.map((m) =>
+      <span key={m.id}><a href={m.url} target="_blank" rel="noreferrer">{m.name}</a> · {licenses[m.id]}</span>)}</div>
+    {!editing && error && <p role="alert">{error} <button type="button" onClick={reload}>Обновить</button></p>}
+  </section>;
+
+  return <>
+    {!close && table}
+    {editing ? createPortal(<Modal title={providers[editing]} onClose={() => edit()} className="speech-editor">
+      <Close close={() => edit()} />
+      <CloudSpeech form={form} provider={editing} close={() => edit()} />
+    </Modal>, document.body) : close && createPortal(
+      <Modal title="Речевая модель" onClose={close} className="speech-dialog">{table}</Modal>, document.body)}
+  </>;
 }
 
-export function SpeechSettingsForm({ form }: { form: SpeechForm }) {
-  const {
-    view, settings, setSettings, configured, key, setKey, remove, setRemove, busy, error, setError, message, setMessage,
-    dirty, reload, refresh, submit,
-  } = form;
-  if (!view) return <>
-    {error ? <p role="alert">{error} <button type="button" onClick={reload}>Повторить загрузку</button></p>
-      : <p className="muted">Загрузка настроек речи…</p>}
-    <button type="button" disabled>Сохранить и проверить</button>
-  </>;
-  const url = speechServer(settings.baseUrl);
-  const changedServer = view.hasApiKey && url && url.origin !== speechServer(view.settings?.baseUrl ?? "")?.origin;
-  const saved = view.settings && speechServer(view.settings.baseUrl);
+export function SpeechDialog({ form, close }: { form: SpeechForm; close: () => void }) {
+  return form.view ? <SpeechModels form={form} view={form.view} close={close} /> : null;
+}
 
-  return (
-    <LocalSpeech view={view} onSwitch={reload} onInstalled={refresh}>
-    <form className="speech-settings" aria-label="Распознавание речи"
-      onChange={() => { setError(""); setMessage(""); }}
-      onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      {/* Настроенный сервер сворачиваем: перед игрой важнее микрофоны. */}
-      <details open={!configured}>
-        <summary>Распознавание речи{view.settings && <span className="muted"> · {speechServer(view.settings.baseUrl)?.host}</span>}</summary>
-        <fieldset disabled={busy}>
-          <label>Адрес сервера
-            <input type="url" required maxLength={500} value={settings.baseUrl}
-              onChange={(e) => { setSettings({ ...settings, baseUrl: e.target.value }); setKey(""); }} />
-          </label>
-          <label>Путь к API
-            <input required maxLength={200} value={settings.path} onChange={(e) => setSettings({ ...settings, path: e.target.value })} />
-          </label>
-          <div className="speech-model">
-            <ModelSelect id="speech-model" label="Модель" emptyLabel="Выбирает сервер" value={settings.model}
-              models={url && !isLocalSpeechServer(url) ? cloudModels : localModels} onChange={(model) => setSettings({ ...settings, model })} />
-            <label>Язык
-              <input maxLength={10} value={settings.language} onChange={(e) => setSettings({ ...settings, language: e.target.value })} />
-            </label>
-          </div>
-          <label>Ключ API
-            <input type="password" autoComplete="new-password" value={key} maxLength={4096} disabled={remove}
-              placeholder={view.hasApiKey && !changedServer ? "Сохранён" : "Если требуется сервером"}
-              onChange={(e) => setKey(e.target.value)} />
-          </label>
-          {changedServer && <p className="muted">При смене сервера сохранённый ключ удалится.</p>}
-          {view.hasApiKey && !changedServer && (
-            <label className="checkbox">
-              <input type="checkbox" checked={remove} onChange={(e) => { setRemove(e.target.checked); setKey(""); }} />
-              Удалить сохранённый ключ
-            </label>
-          )}
-          {url && isLocalSpeechServer(url) && <WhisperHelp key={settings.baseUrl + settings.path} url={url} path={settings.path} />}
-        </fieldset>
-      </details>
-      <div className="speech-destination" aria-live="polite">
-        <strong>{saved ? "Сейчас звук получит " + saved.host + "." : "Получатель звука не задан."}</strong>
-        {view.settings && <div className="muted">{view.settings.baseUrl.replace(/\/+$/, "")}{view.settings.path}</div>}
-        {saved && <div>{view.local ? "Звук остаётся на компьютере." : "Звук покидает компьютер."}</div>}
-        <div className="muted">Для живого анализа текст реплик получает нейросеть кампании.</div>
-      </div>
-      <div className="speech-actions">
-        <button type="submit" disabled={busy}>{dirty ? "Сохранить и проверить" : "Проверить"}</button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <div role="status" className="muted">{busy ? "Подождите…" : message || (dirty && "До сохранения запись недоступна. Проверка отправит секунду тишины.")}</div>
-    </form>
-    </LocalSpeech>
-  );
+export function SettingsPage() {
+  const form = useSpeechSettings();
+  return <main className="speech-page">
+    <h1 className="page-title">Настройки</h1>
+    {form.view ? <SpeechModels form={form} view={form.view} />
+      : form.error ? <p role="alert">{form.error} <button type="button" onClick={form.reload}>Повторить загрузку</button></p>
+      : <p className="muted">Загрузка настроек речи…</p>}
+  </main>;
 }

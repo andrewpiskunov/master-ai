@@ -14,6 +14,7 @@ export function Layout() {
           <nav className="app-nav" aria-label="Разделы">
             <NavLink to="/systems">Системы</NavLink>
             <NavLink to="/music">Музыка</NavLink>
+            <NavLink to="/settings">Настройки</NavLink>
           </nav>
         </div>
       </header>

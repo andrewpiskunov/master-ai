@@ -6,7 +6,7 @@ import { speechApi } from "../../api/speech.js";
 import { ApiError } from "../../api/client.js";
 import { musicScene } from "../audio/music-scene.js";
 import { Analysis } from "./analysis.js";
-import { useSpeechSettings } from "./SpeechSettingsForm.js";
+import { useSpeechSettings } from "./useSpeechSettings.js";
 import { CallCapture } from "./capture/call.js";
 import { isPlayer, sources, type Devices, type InputId } from "./capture/devices.js";
 import { Microphones, type InputStatus } from "./capture/microphones.js";
@@ -21,6 +21,7 @@ export type FinishResult = {
   reason: "done" | "timeout" | "skip" | "failed";
 };
 type Capture = {
+  fingerprint?: string; prepare?: AbortController;
   mic: Microphones; queues: Map<InputId, SpeechQueue>; unlock?: () => void;
   pending: number; final?: FinishResult; progress?: () => void;
 };
@@ -130,6 +131,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
   const stop = useCallback((next: "off" | "paused" = "off") => {
     const current = capture.current;
     capture.current = undefined;
+    current?.prepare?.abort();
     current?.mic.stop();
     current?.queues.forEach((q) => q.stop());
     current?.unlock?.();
@@ -139,6 +141,14 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
     setInputs({});
     setPhase(next);
   }, [loop]);
+
+  useEffect(() => {
+    const current = capture.current;
+    if (current?.fingerprint && speech.view && current.fingerprint !== speech.view.fingerprint) {
+      stop();
+      setError(changed);
+    }
+  }, [speech.view, stop]);
 
   const finish = useCallback(async (report: (progress: FinishProgress) => void, skip: AbortSignal) => {
     const current = capture.current;
@@ -272,7 +282,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
     );
     const fingerprint = speech.view?.fingerprint ?? "";
     const pending = lines.filter((u) => u.relevant === null && !u.missed);
-    const current: Capture = { mic, queues: new Map(), pending: pending.length };
+    const current: Capture = { mic, fingerprint: preview ? undefined : fingerprint, queues: new Map(), pending: pending.length };
     for (const id of sources) {
       if (devices[id]) current.queues.set(id, queue(current, id, fingerprint, epoch.current, isPlayer(id) ? devices.characters?.[id] : undefined));
     }
@@ -294,7 +304,10 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
           return;
         }
         // Модель загружается до минуты. Ждём её до включения микрофонов, чтобы не потерять первые фразы.
-        if (saved.managed) await speechApi.startLocal();
+        if (saved.active && saved.active !== "cloud") {
+          current.prepare = new AbortController();
+          await speechApi.prepare(fingerprint, current.prepare.signal);
+        }
         if (capture.current !== current || current.final) return;
       }
       await mic.start((fragment) => current.queues.get(fragment.source)?.enqueue(fragment));
@@ -304,6 +317,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
     } catch (reason) {
       if (capture.current !== current) return;
       stop();
+      if (current.prepare) void speech.reload();
       setError(reason instanceof ApiError ? reason.message : "Не удалось проверить получателя звука и начать запись. Повторите попытку.");
     }
   }

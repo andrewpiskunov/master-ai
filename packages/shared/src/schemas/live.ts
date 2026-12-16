@@ -48,11 +48,30 @@ export const SpeechSettingsSchema = z.object({
   language: z.string().max(10).default("ru"),
 });
 export type SpeechSettings = z.infer<typeof SpeechSettingsSchema>;
+export const LocalModelSchema = z.enum(["gigaam-v4", "parakeet-v3", "whisper-turbo"]);
+export type LocalModel = z.infer<typeof LocalModelSchema>;
+export const SpeechModelSchema = LocalModelSchema.or(z.literal("cloud"));
+export type SpeechModel = z.infer<typeof SpeechModelSchema>;
+export const speechLanguages = {
+  "": "Автоопределение", ru: "Русский", en: "English", uk: "Українська", be: "Беларуская", kk: "Қазақша",
+  de: "Deutsch", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português", cs: "Čeština",
+  zh: "中文", ja: "日本語",
+};
+
+export type SpeechCatalogItem = {
+  id: LocalModel; name: string; url: string; size: number; installed: boolean; compatible: boolean;
+  error?: string;
+};
+export type SpeechProgress = { model: LocalModel; bytes: number; total: number; checking: boolean };
+
 // Ключ в браузер не возвращается, только признак, что он задан.
 export type SpeechSettingsView = {
   settings: SpeechSettings | null; hasApiKey: boolean; local: boolean; fingerprint: string | null;
-  // Есть только там, где приложение умеет само запускать распознавание.
-  managed?: boolean;
+  active: SpeechModel | null;
+  language: string;
+  models: SpeechCatalogItem[];
+  progress?: SpeechProgress;
+  unavailable?: string;
 };
 
 export function isLocalSpeechServer(url: URL): boolean {

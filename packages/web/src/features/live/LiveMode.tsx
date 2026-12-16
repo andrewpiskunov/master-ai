@@ -54,7 +54,9 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   const paused = phase === "paused";
   const fault = sources.some((source) => !!voice.inputs[source]?.message);
   const server = voice.speech.view;
-  const recipient = server?.managed ? "этот компьютер" : server?.settings && speechServer(server.settings.baseUrl)?.host;
+  const builtIn = server?.active && server.active !== "cloud";
+  const recipient = builtIn ? "этот компьютер"
+    : server?.active === "cloud" && server.settings && speechServer(server.settings.baseUrl)?.host;
 
   function choose(next: Devices) {
     setDevices(next);
@@ -110,7 +112,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   const indicator = (active || preview || (playerView && voice.error && !paused)) && <div className="live-indicator">
     {fault || voice.error ? <TriangleAlert size={18} role="img" aria-label="Сбой записи" /> : <Mic size={16} />}
     {phase === "off" ? "Запись остановлена" : phase === "starting" || phase === "checking"
-      ? phase === "starting" && server?.managed ? "Готовим распознавание, до минуты…" : "Включаем микрофоны…"
+      ? phase === "starting" && builtIn ? "Готовим распознавание, до минуты…" : "Включаем микрофоны…"
       : fault ? "Проверьте источники" : devices.call
         ? voice.inputs.call?.state === "ready" ? "Звук включён" : "Подключите звонок"
         : "Микрофоны включены"}
@@ -120,7 +122,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   </div>;
 
   const content = open && !playerView && <section className="live-panel" aria-label="Голосовой режим"
-    onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
+    onKeyDown={(e) => { if (e.key === "Escape" && !document.querySelector("[aria-modal=true]")) close(); }}>
     <div className="live-row live-tabs" ref={tabsRef}>
       {(Object.keys(tabs) as (keyof typeof tabs)[]).map((id) =>
         <button key={id} type="button" className="btn-ghost" aria-pressed={tab === id}
@@ -158,7 +160,11 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
         else {
           if (!active && !paused) setTab("setup");
           setOpen(true);
-          if (!event.detail) requestAnimationFrame(() => tabsRef.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus());
+          if (!event.detail) requestAnimationFrame(() => {
+            if (document.activeElement === button.current) {
+              tabsRef.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
+            }
+          });
         }
       }}>
         <Mic size={15} /> Голос{(active || paused) && voice.hints.length > 0 && <span className="live-count">{voice.hints.length}</span>}
@@ -180,7 +186,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
       </div>}
       {paused && <button type="button" disabled={!voice.ready || played} onClick={() => void voice.start(devices)}>Продолжить</button>}
       {paused && !voice.ready && (!open || tab !== "setup") &&
-        <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>{server?.managed ? "Настроить распознавание" : "Сохранить и проверить"}</button>}
+        <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>Выбрать речевую модель</button>}
       {(active || paused) && recipient && <span className="muted">Звук → {recipient}</span>}
       {(active || preview || paused) && <div className={many ? "live-inputs many" : "live-inputs"}>{sources.map((source) => {
         const status = voice.inputs[source];

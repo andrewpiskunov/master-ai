@@ -1,10 +1,11 @@
 import type { FastifyError, FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import { SpeechSourceSchema, SpeechUpdateSchema, UtteranceSchema } from "@master-ai/shared";
+import { SpeechModelSchema, SpeechSourceSchema, SpeechUpdateSchema, speechLanguages, UtteranceSchema } from "@master-ai/shared";
 import { SpeechClient, SpeechError } from "../services/speech.js";
-import { isSpeechNoise } from "../services/speech-filter.js";
+import { formatSpeechQuotes, isSpeechNoise } from "../services/speech-filter.js";
 import { bytesPerSecond, makeWav, maxSpeechBytes, readPcm, wavError } from "../services/speech-wav.js";
 import type { RouteDependencies } from "./dependencies.js";
+import { registerLocalSpeechRoutes } from "./local-speech.js";
 
 const id = z.string().min(1).max(100);
 const sessionParams = z.object({ id });
@@ -26,7 +27,7 @@ const patch = UtteranceSchema.pick({ speaker: true, text: true, relevant: true }
 }).partial().strict().refine((value) => Object.keys(value).length > 0);
 const missingSession = { error: "Сессия не найдена. Обновите страницу." };
 const missingItem = { error: "Реплика не найдена. Обновите страницу." };
-const noSettings = "Укажите сервер в настройках распознавания речи.";
+const noSettings = "Выберите речевую модель.";
 
 function connection(reply: FastifyReply) {
   const controller = new AbortController();
@@ -35,7 +36,7 @@ function connection(reply: FastifyReply) {
 }
 
 function errorMessage(error: unknown) {
-  return error instanceof SpeechError ? error.message : "Не удалось распознать речь. Проверьте настройки сервера.";
+  return error instanceof SpeechError ? error.message : "Не удалось распознать речь. Проверьте настройки речи.";
 }
 
 type Dependencies = Pick<RouteDependencies, "liveSvc" | "documentsSvc" | "speechStore">;
@@ -50,39 +51,44 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
   const pending = new Map<AbortController, string>();
   app.addContentTypeParser("audio/wav", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
   app.setErrorHandler<FastifyError>((error, _req, reply) => {
+    if (error instanceof SpeechError) return reply.code(409).send({ error: error.message });
+    if (error instanceof z.ZodError) return reply.code(400).send({ error: "Проверьте выбор модели и языка." });
     if (error.statusCode === 413) return reply.code(413).send({ error: "Слишком большой запрос. Отправьте не более 60 секунд речи." });
     if (error.statusCode === 415) return reply.code(415).send({ error: wavError });
     if (error.statusCode === 400) return reply.code(400).send({ error: "Проверьте формат запроса." });
     return reply.code(500).send({ error: "Не удалось обработать запрос. Обновите страницу и повторите." });
   });
 
+  registerLocalSpeechRoutes(app, speechStore);
   app.get("/api/speech", () => speechStore.view());
-  app.put("/api/speech", (req, reply) => {
-    if (speechStore.localSpeech?.managed) return reply.code(409).send({ error: "Для изменения адреса выберите «Другой сервер»." });
-    const result = SpeechUpdateSchema.safeParse(req.body);
-    if (!result.success) return reply.code(400).send({ error: "Проверьте адрес HTTP или HTTPS, путь с /, модель, язык и ключ API." });
-    return speechStore.save(result.data);
+  app.patch("/api/speech", (req) => {
+    const change = z.union([
+      z.object({ model: SpeechModelSchema }).strict(),
+      z.object({ language: z.string().refine((value) => Object.hasOwn(speechLanguages, value)) }).strict(),
+    ]).parse(req.body);
+    return "language" in change ? speechStore.language(change.language) : speechStore.select(change.model);
   });
-
-  app.post("/api/speech/test", async (req, reply) => {
-    const probe = z.object({ fingerprint: fingerprintSchema }).strict().optional().safeParse(req.body);
-    if (!probe.success) return reply.code(400).send({ error: "Обновите настройки речи и повторите проверку." });
-    const current = speechStore.fingerprint();
-    if (current && probe.data && probe.data.fingerprint !== current) {
-      return reply.code(409).send({ error: "Получатель звука изменился. Проверьте адрес." });
-    }
+  app.put("/api/speech", async (req, reply) => {
+    const result = SpeechUpdateSchema.safeParse(req.body);
+    if (!result.success) return reply.code(400).send({ error: "Проверьте адрес HTTP или HTTPS, путь с /, модель и ключ API." });
+    const candidate = speechStore.candidate(result.data);
     const { signal } = connection(reply);
-    let start = performance.now();
-    const ms = () => Math.round(performance.now() - start);
     try {
-      const config = await speechStore.ensureRunning(signal);
-      if (!config) return { ok: false, ms: 0, message: noSettings };
-      start = performance.now();
-      await client.transcribe(config, makeWav(Buffer.alloc(bytesPerSecond)), "", signal);
-      return { ok: true, ms: ms(), message: "Сервер распознавания ответил." };
+      await client.transcribe(candidate, makeWav(Buffer.alloc(bytesPerSecond)), "", signal);
     } catch (error) {
-      return { ok: false, ms: ms(), message: errorMessage(error) };
+      return reply.code(422).send({ error: errorMessage(error) });
     }
+    signal.throwIfAborted();
+    return speechStore.save(candidate);
+  });
+  app.post("/api/speech/prepare", async (req, reply) => {
+    const { fingerprint } = z.object({ fingerprint: fingerprintSchema }).strict().parse(req.body);
+    const config = speechStore.config();
+    if (!config || !("recognize" in config) || fingerprint !== speechStore.fingerprint()) {
+      return reply.code(409).send({ error: "Получатель звука изменился. Выберите речевую модель заново." });
+    }
+    await client.transcribe(config, undefined, "", connection(reply).signal);
+    return { ok: true };
   });
 
   const path = "/api/documents/:id/live/utterances";
@@ -111,14 +117,15 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
       return reply.code(400).send({ error: "Выберите для микрофона персонажа игрока из этой кампании." });
     }
     const speaker = character ? character.title.trim().slice(0, 120) || "Персонаж игрока" : null;
-    const prompt = speechStore.prompt(session);
+    const config = speechStore.config();
+    if (!config) return reply.code(400).send({ error: noSettings });
+    const local = "recognize" in config;
+    const prompt = local ? "" : speechStore.prompt(session);
     const controller = connection(reply);
     pending.set(controller, session.id);
     let text: string;
     try {
-      const config = await speechStore.ensureRunning(controller.signal);
-      if (!config) return reply.code(400).send({ error: noSettings });
-      text = await client.transcribe(config, makeWav(pcm.data), prompt, controller.signal);
+      text = await client.transcribe(config, local ? pcm.data : makeWav(pcm.data), prompt, controller.signal);
       controller.signal.throwIfAborted();
     } catch (error) {
       const saved = liveSvc.fragmentResult(session.id, epoch, fragmentId);
@@ -127,6 +134,7 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     } finally {
       pending.delete(controller);
     }
+    if (local) text = formatSpeechQuotes(text);
     if (text.length > 4_000) return reply.code(422).send({ error: "Ответ слишком длинный. Проверьте модель распознавания." });
     if (isSpeechNoise(text, prompt)) return { skipped: "noise", utterance: null, replacedIds: [] };
     if (documentsSvc.get(session.id)?.type !== "session") return reply.code(404).send(missingSession);
