@@ -72,7 +72,7 @@ export function parseLiveResponse(
     const { n, relevant, speaker } = parsed.data;
     const u = included[n - 1];
     if (!u || u.relevant !== null || changes.has(n)) continue;
-    changes.set(n, { ...u, relevant, speaker: u.speaker ?? (relevant ? speaker : null) });
+    changes.set(n, { ...u, relevant, speaker: u.speakerEdited ? u.speaker : u.speaker ?? (relevant ? speaker : null) });
   }
   const inGame = included.length ? [...changes.values()].some((u) => u.relevant) : !!force;
   const sceneChecked = inGame && (data.scene !== undefined || !!data.summary);

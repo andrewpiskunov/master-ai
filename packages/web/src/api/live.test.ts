@@ -3,6 +3,17 @@ import { liveApi } from "./live.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("добавляет к фрагменту игрока id карточки и уровень, в том числе нулевой", async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ utterance: null, skipped: "noise" }));
+  vi.stubGlobal("fetch", fetch);
+  await liveApi.recognize("s", "table", 0, 1000, new ArrayBuffer(8), new AbortController().signal, {
+    epoch: 0, fingerprint: "a".repeat(64), fragmentId: crypto.randomUUID(), characterId: "A & Б", level: 0,
+  });
+  const query = new URLSearchParams(fetch.mock.calls[0][0].split("?")[1]);
+  expect(query.get("characterId")).toBe("A & Б");
+  expect(query.get("level")).toBe("0");
+});
+
 it("отправляет WAV с параметрами времени речи, не меняет регистр идентификатора сессии", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ utterance: null, skipped: "echo", replacedIds: [] }));
   vi.stubGlobal("fetch", fetch);

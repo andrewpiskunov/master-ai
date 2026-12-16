@@ -1,8 +1,9 @@
-import type { LiveAnalysis, SpeechSource } from "@master-ai/shared";
+import type { LiveAnalysis } from "@master-ai/shared";
+import type { InputId } from "./capture/devices.js";
 
-// Новые реплики во время запроса остаются на следующий цикл. Пауза нужна на обоих входах.
+// Новые реплики во время запроса остаются на следующий цикл. Пауза нужна на всех входах.
 export class Analysis {
-  private speaking = new Set<SpeechSource>();
+  private speaking = new Set<InputId>();
   private fresh = false;
   private freshUntil = 0;
   private lastStart = -Infinity;
@@ -10,6 +11,9 @@ export class Analysis {
   private backoff = 30_000;
   private timer?: ReturnType<typeof setTimeout>;
   private request?: AbortController;
+  private running?: Promise<LiveAnalysis | undefined>;
+  private finishing = false;
+  private wake?: () => void;
 
   constructor(
     private intervalSec: number,
@@ -25,7 +29,7 @@ export class Analysis {
 
   get isSpeaking() { return this.speaking.size > 0; }
 
-  speech(source: SpeechSource, active: boolean) {
+  speech(source: InputId, active: boolean) {
     if (active) this.speaking.add(source);
     else this.speaking.delete(source);
     this.schedule();
@@ -39,13 +43,40 @@ export class Analysis {
 
   private schedule() {
     clearTimeout(this.timer);
-    if (!this.fresh || this.request || this.speaking.size) return;
+    if (this.finishing || !this.fresh || this.request || this.speaking.size) return;
     const next = Math.max(this.lastStart + Math.max(20, this.intervalSec) * 1000, this.retryAt);
     this.timer = setTimeout(() => void this.run(false), Math.max(0, next - Date.now()));
   }
 
   async run(force: boolean) {
-    if (this.request || (!force && (!this.fresh || this.speaking.size))) return;
+    if (this.finishing || this.request || (!force && (!this.fresh || this.speaking.size))) return;
+    this.running = this.execute(force);
+    await this.running;
+  }
+
+  hold() {
+    this.finishing = true;
+    clearTimeout(this.timer);
+  }
+
+  async finish(pending = false) {
+    // Активный запрос уже взял свою порцию. После него разбираем только остаток.
+    if (this.request) await this.running;
+    else this.fresh ||= pending;
+    while (this.finishing && this.fresh) {
+      const result = await this.execute(true);
+      if (!result || result.status === "failed") return false;
+      if (this.finishing && (result.status === "busy" || result.status === "idle") && this.fresh) {
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+          this.timer = setTimeout(resolve, 1000);
+        });
+      }
+    }
+    return this.finishing;
+  }
+
+  private async execute(force: boolean) {
     clearTimeout(this.timer);
     const controller = this.request = new AbortController();
     const hadSpeech = this.fresh;
@@ -80,6 +111,7 @@ export class Analysis {
         this.lastStart = start;
         this.backoff = 30_000;
       }
+      return result;
     } catch {
       failed = true;
       error = "Нет ответа от ИИ. Проверьте подключение и повторите запрос.";
@@ -91,7 +123,7 @@ export class Analysis {
           if (hadSpeech || this.fresh) {
             this.retryAt = Math.max(this.retryAt, Date.now() + this.backoff);
             this.backoff = Math.min(120_000, this.backoff * 2);
-            this.fresh = this.retryAt < this.freshUntil;
+            this.fresh = this.finishing || this.retryAt < this.freshUntil;
           }
         }
         this.request = undefined;
@@ -103,6 +135,10 @@ export class Analysis {
 
   stop() {
     clearTimeout(this.timer);
+    this.finishing = false;
+    this.wake?.();
+    this.wake = undefined;
+    this.running = undefined;
     this.request?.abort();
     this.request = undefined;
     this.speaking.clear();

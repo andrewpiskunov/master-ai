@@ -102,6 +102,21 @@ describe("Экспорт/импорт кампании (JSON)", () => {
     expect(again.utterances).toHaveLength(201);
     expect(again.utterances[0]).toMatchObject({ ...line, text: "Пароль", sessionId });
     expect(again.utterances[0].id).not.toBe(full.utterances[0].id);
+    const hero = new DocumentService(db).create({ campaignId: original.campaignId, type: "pc", title: "Мира" });
+    live.addUtterance({ ...line, sessionId: original.id, characterId: hero.id, speaker: hero.title, text: "Ответ", level: 0.4 });
+    const withHero = (await app.inject(url + "?transcript=1")).json();
+    const imported = (await restore(withHero)).json();
+    const items = new DocumentService(db).listByCampaign(imported.id);
+    const newId = items.find((item) => item.type === "pc")!.id;
+    expect(newId).not.toBe(hero.id);
+    expect(live.utterances(items.find((item) => item.type === "session")!.id, 300))
+      .toContainEqual(expect.objectContaining({ characterId: newId, speaker: hero.title, level: 0.4 }));
+    for (const u of full.utterances) {
+      delete u.characterId;
+      delete u.level;
+      delete u.speakerEdited;
+    }
+    expect((await restore(full)).statusCode).toBe(201);
     full.liveEvents[0].sessionId = other.id;
     expect((await restore(full)).statusCode).toBe(400);
     await app.close();

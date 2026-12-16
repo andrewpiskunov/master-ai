@@ -3,7 +3,7 @@ import { AudioMoodSchema, AudioSceneSchema } from "./audio.js";
 
 // Голосовой режим сессии. Звук сервер не хранит: после распознавания остаётся только текст.
 
-// gm — микрофон мастера, table — общий микрофон. Позже сюда добавятся дорожки игроков из Discord.
+// В расшифровке table объединяет игроков за столом и в звонке.
 export const SpeechSourceSchema = z.enum(["gm", "table"]);
 export type SpeechSource = z.infer<typeof SpeechSourceSchema>;
 
@@ -14,6 +14,11 @@ export const UtteranceSchema = z.object({
   source: SpeechSourceSchema,
   // Кто говорит: персонаж или игрок. null — подпись по источнику («Мастер», «Игроки»).
   speaker: z.string().max(120).nullable(),
+  // Имя остаётся в speaker после переименования или удаления карточки.
+  characterId: z.string().min(1).max(100).nullish(),
+  level: z.number().min(0).max(1).nullish(),
+  // Мастер может явно вернуть общую подпись, даже если ИИ предлагает имя.
+  speakerEdited: z.boolean().optional(),
   startedAt: z.string().datetime(),
   endedAt: z.string().datetime(),
   text: z.string().max(4_000),
@@ -30,7 +35,7 @@ export const UtteranceResultSchema = z.object({
   // noise — тишина или выдумка распознавания, echo — речь мастера в общем микрофоне,
   // cleared — мастер удалил расшифровку, пока фрагмент распознавался.
   skipped: z.enum(["noise", "echo", "cleared"]).nullable(),
-  // Копии с общего микрофона, удалённые после распознавания речи мастера.
+  // Копии той же речи, удалённые после распознавания другого входа.
   replacedIds: z.array(z.string()).default([]),
 });
 export type UtteranceResult = z.infer<typeof UtteranceResultSchema>;

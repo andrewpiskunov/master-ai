@@ -103,6 +103,7 @@ export class LiveAnalysisService {
           return result("failed", "Расшифровка изменилась. Повторите анализ.");
         }
         u.speaker = saved.speaker;
+        u.speakerEdited = saved.speakerEdited;
       }
       const latest = liveSvc.settings(id);
       const parsed = parseLiveResponse(text, context, scene, {

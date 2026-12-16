@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { SpeechSettings } from "@master-ai/shared";
+import { isLocalSpeechServer, type SpeechSettings } from "@master-ai/shared";
 
 export type SpeechConfig = { settings: SpeechSettings; apiKey?: string | null };
 export class SpeechError extends Error {
@@ -42,18 +42,21 @@ function timeoutError() {
   return new SpeechError("Превышено время ожидания распознавания. Проверьте сервер или выберите более быструю модель.");
 }
 
-// Одна очередь для обоих микрофонов и проверки настроек. Срок ожидания включает очередь и повтор.
-export class SpeechClient {
+// Браузер держит по одному запросу от входа. FIFO ставит его следующую
+// фразу после всех остальных ожидающих входов.
+class SpeechSlots {
   private active = 0;
   private waiting: (() => void)[] = [];
 
-  private async acquire(signal: AbortSignal) {
+  constructor(private limit: number) {}
+
+  async acquire(signal: AbortSignal) {
     signal.throwIfAborted();
-    if (this.active < 2) {
+    if (this.active < this.limit) {
       this.active++;
       return;
     }
-    if (this.waiting.length >= 6) throw new SpeechError("Очередь распознавания заполнена. Выберите более быструю модель.");
+    if (this.active + this.waiting.length >= 8) throw new SpeechError("Очередь распознавания заполнена. Выберите более быструю модель.");
     await new Promise<void>((resolve, reject) => {
       const start = () => {
         signal.removeEventListener("abort", cancel);
@@ -68,17 +71,27 @@ export class SpeechClient {
     });
   }
 
+  release() {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.active--;
+  }
+}
+
+export class SpeechClient {
+  private local = new SpeechSlots(1);
+  private remote = new SpeechSlots(2);
+
   async transcribe(config: SpeechConfig, wav: Buffer, prompt: string, client: AbortSignal, timeoutMs = 60_000): Promise<string> {
     const signal = AbortSignal.any([client, AbortSignal.timeout(timeoutMs)]);
+    const slots = isLocalSpeechServer(new URL(config.settings.baseUrl)) ? this.local : this.remote;
     try {
-      await this.acquire(signal);
+      await slots.acquire(signal);
       try {
         signal.throwIfAborted();
         return await this.send(config, wav, prompt, signal);
       } finally {
-        const next = this.waiting.shift();
-        if (next) next();
-        else this.active--;
+        slots.release();
       }
     } catch (error) {
       if (client.aborted) throw new SpeechError("Распознавание отменено.");

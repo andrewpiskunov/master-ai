@@ -5,9 +5,23 @@ export const savedSpeech = {
   hasApiKey: false, fingerprint: "a".repeat(64),
 };
 
-export function fakeStream(id = "a") {
-  const track = { stop: vi.fn(), getSettings: () => ({ deviceId: id }), onended: null as (() => void) | null };
+export function fakeStream(id = "a", groupId?: string) {
+  const track = { stop: vi.fn(), getSettings: () => ({ deviceId: id, groupId }), onended: null as (() => void) | null };
   return { track, stream: { getAudioTracks: () => [track], getTracks: () => [track] } };
+}
+
+export function fakeCall(options: { silent?: boolean; coupled?: boolean; surface?: string } = {}) {
+  const audio = { ...fakeStream().track, readyState: "live" };
+  const video = {
+    readyState: "live", getSettings: () => ({ displaySurface: options.surface ?? "browser" }),
+    applyConstraints: vi.fn(async () => {}),
+    stop: vi.fn(() => {
+      video.readyState = "ended";
+      if (options.coupled) audio.readyState = "ended";
+    }),
+  };
+  const getAudioTracks = () => options.silent ? [] : [audio];
+  return { audio, video, stream: { getAudioTracks, getVideoTracks: () => [video], getTracks: () => [video, ...getAudioTracks()] } };
 }
 
 export function fakeAudio() {
