@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
-import { gameLogText, getDocumentType, type Campaign, type Document } from "@master-ai/shared";
+import { gameLogText, getDocumentType, type Campaign, type Document, type LiveEvent } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
@@ -133,6 +133,9 @@ export function PlaySession() {
   const [combatAiBusy, setCombatAiBusy] = useState(false);
   // Режим показа игрокам — прячет секции, помеченные «только мастер».
   const [playerView, setPlayerView] = useState(false);
+  const [voiceHeader, setVoiceHeader] = useState<HTMLDivElement | null>(null);
+  const [voicePanel, setVoicePanel] = useState<HTMLDivElement | null>(null);
+  const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
   const { requestEdit, dialog: editDialog } = useGameEntityEdits({ campaignId, sessionId: documentId, onSaved: (updated) => {
     setDocs((current) => current.map((d) => d.id === updated.id ? updated : d));
     if (docRef.current?.id === updated.id) { docRef.current = updated; setDoc(updated); }
@@ -142,6 +145,7 @@ export function PlaySession() {
     if (!documentId) return;
     let current = true;
     setDoc(null);
+    setLiveEvents([]);
     setView({ stack: [], idx: -1 });
     setProposed({});
     setTab("scenario");
@@ -414,6 +418,7 @@ export function PlaySession() {
           <span className="play-head-campaign">{campaign?.name}</span>
         </div>
         <div className="play-head-right">
+          <div className="live-header" ref={setVoiceHeader} />
           <span className="play-badge">● PLAY MODE</span>
           <button type="button" className={`btn-ghost play-player-screen${playerScreen.image && !playerScreen.error ? " has-image" : ""}`} onClick={playerScreen.open} title="Открыть отдельное окно для экрана игроков"><Monitor size={15} /> Экран игроков</button>
           <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => setPlayerView((v) => !v)} title="Показ игрокам: скрыть секции «только мастер»">
@@ -428,7 +433,8 @@ export function PlaySession() {
 
       {/* Вне вкладок: музыка не прерывается при переходах между ними. */}
       <AudioPlayer key={campaignId} campaignId={campaignId!} sessionId={documentId!} documents={docs} />
-      <LiveMode key={documentId} sessionId={documentId!} campaignId={campaignId!} documents={docs} playerView={playerView} />
+      <LiveMode key={documentId} sessionId={documentId!} campaignId={campaignId!} documents={docs} playerView={playerView}
+        systemId={campaign?.systemId} header={voiceHeader} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
 
       {playerScreen.error && tab !== "images" && <p className="play-player-error" role="alert">{playerScreen.error}</p>}
 
@@ -456,8 +462,10 @@ export function PlaySession() {
 
         <aside className="play-side">
           {!playerView && (
-            <GameLogPanel messages={chat.messages} onJump={jumpToMessage} onToggleImportant={(id) => void chat.toggleImportant(id)} />
+            <GameLogPanel messages={chat.messages} onJump={jumpToMessage} onToggleImportant={(id) => void chat.toggleImportant(id)}
+              events={liveEvents} onEvents={setLiveEvents} />
           )}
+          <div className="live-host" ref={setVoicePanel} />
 
           <div className="play-panel">
             <div className="play-tabs2 play-session-tabs">
