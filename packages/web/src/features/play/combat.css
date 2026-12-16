@@ -1,0 +1,23 @@
+.play-combat-wrap .combat { gap: 9px; }
+.combat .combat-row { padding: 4px 7px; gap: 6px; }
+.combat .combat-main { gap: 2px; }
+.combat .combat-list { gap: 4px; }
+.combat .track-control { gap: 3px; }
+.combat-identity { line-height: 1.25; }
+.combat .combat-head { flex-wrap: wrap; }
+.combat .combat-pick { min-width: 0; max-width: 100%; }
+.combat-hint, .combat-status { color: var(--muted); font-size: .8rem; }
+.combat-hint summary { cursor: pointer; }
+.combat-identity, .combat-acted, button.combat-name { display: flex; gap: 5px; align-items: center; }
+button.combat-name { padding: 0; border: 0; background: transparent; text-align: left; min-width: 0; }
+button.combat-name svg { flex: none; }
+button.combat-name[aria-expanded=true] svg { transform: rotate(90deg); }
+.combat-status, button.combat-name span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.combat-status { margin-left: auto; max-width: 45%; }
+.combat-identity .combat-acted { margin: 0 0 0 auto; font-size: .8rem; }
+.combat-acted input { width: auto; }
+.combat-side { display: block; margin: 4px 0; overflow-wrap: anywhere; }
+.combat-add-side { width: 40%; }
+.combat .track-line input.track-input { width: 2.8rem; padding: 2px; }
+.combat .track-line .combat-dmg, .combat .track-line .combat-heal { padding: 3px 6px; }
+.combat .track-line .combat-dmg:first-of-type { margin-left: auto; }

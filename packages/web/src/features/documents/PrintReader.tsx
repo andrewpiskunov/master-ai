@@ -4,6 +4,9 @@ import { Printer, X } from "lucide-react";
 import { getDocumentType, statusLabel, type Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { contentToHtml } from "./editor/contentToHtml.js";
+import { useDefinition } from "../systems/useDefinition.js";
+import { SheetSummary } from "./CharacterSheet.js";
+import { loadAfterSave } from "./field-saves.js";
 
 // Чистый «ридер для печати» — отдельная страница без интерфейса приложения,
 // как в Campaign Arks. Рендерит документ (и, по желанию, связанные с ним) в
@@ -15,11 +18,23 @@ export function PrintReader() {
   const [doc, setDoc] = useState<Document | null>(null);
   const [refs, setRefs] = useState<Document[]>([]);
   const [includeRefs, setIncludeRefs] = useState(false);
+  const [systemId, setSystemId] = useState<string | null>();
+  const [campaignError, setCampaignError] = useState(false);
+  const { system, error, loading } = useDefinition(systemId);
 
   useEffect(() => {
     if (!documentId) return;
-    api.getDocument(documentId).then(setDoc).catch(() => setDoc(null));
+    loadAfterSave(documentId).then(setDoc).catch(() => setDoc(null));
   }, [documentId]);
+
+  useEffect(() => {
+    if (!campaignId) return;
+    let active = true;
+    api.getCampaign(campaignId).then((campaign) => {
+      if (active) setSystemId(campaign.systemId ?? null);
+    }).catch(() => { if (active) setCampaignError(true); });
+    return () => { active = false; };
+  }, [campaignId]);
 
   // Связанные документы подгружаем один раз при первом включении тумблера.
   useEffect(() => {
@@ -50,7 +65,9 @@ export function PrintReader() {
           <input type="checkbox" checked={includeRefs} onChange={(e) => setIncludeRefs(e.target.checked)} />
           Со связанными документами
         </label>
-        <button type="button" onClick={() => window.print()}><Printer size={16} /> Печать</button>
+        {error && <span role="alert">{error}</span>}
+        {campaignError && <span role="alert">Не удалось загрузить настройки кампании. Обновите страницу для печати листа.</span>}
+        <button type="button" disabled={systemId === undefined || loading} onClick={() => window.print()}><Printer size={16} /> Печать</button>
       </div>
 
       <article className="print-doc">
@@ -63,6 +80,7 @@ export function PrintReader() {
                 <h1>{d.title}</h1>
                 {d.status && <span className="print-status">{statusLabel(d.status)}</span>}
               </header>
+              <SheetSummary doc={d} system={system} />
               {html
                 ? <div className="print-body" dangerouslySetInnerHTML={{ __html: html }} />
                 : <p className="muted">Документ пуст.</p>}

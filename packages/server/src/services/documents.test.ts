@@ -56,6 +56,8 @@ describe("DocumentService", () => {
     const stamp = edited?.fields.contentUpdatedAt;
     const same = svc.update(doc.id, { contentJson: { type: "doc", content: [{ type: "paragraph" }] } });
     expect(same?.fields.contentUpdatedAt).toBe(stamp);
+    const sheet = svc.update(doc.id, { fields: { ...tagged?.fields, sheet: { dnd5e: { str: 16 } } } });
+    expect(sheet?.fields).toEqual({ tags: ["x"], sheet: { dnd5e: { str: 16 } }, contentUpdatedAt: stamp });
   });
 
   it("get возвращает undefined для несуществующего id", () => {

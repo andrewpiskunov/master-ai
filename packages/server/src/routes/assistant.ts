@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
-import { extractLogBlock, fallbackLogTitle, ImageIdsSchema, stripChoicePrompts, stripLogFence, type MessageMeta } from "@master-ai/shared";
+import { extractLogBlock, fallbackLogTitle, ImageIdsSchema, sheetPrompt, stripChoicePrompts, stripLogFence, type MessageMeta } from "@master-ai/shared";
 import { z } from "zod";
 import { AssistantJobService } from "../services/assistant-jobs.js";
 import { buildImageActionsContext, IMAGE_ACTIONS_PROMPT } from "../services/image-actions-context.js";
 import { parseImageActions } from "../llm/parse-proposals.js";
 import { buildGamePrompt } from "../services/game-prompt.js";
-import { buildSystemContext } from "../services/system-context.js";
+import { activeSystem, buildSystemContext } from "../services/system-context.js";
 import { buildWorkshopContext } from "../services/workshop-context.js";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
 
@@ -61,17 +61,18 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
     const abort = new AbortController();
     const currentDocuments = documentsSvc.listByCampaign(doc.campaignId);
     const campaign = campaignsSvc.get(doc.campaignId);
+    const selected = activeSystem(campaignsSvc.systems, campaign?.systemId);
     const rules = buildSystemContext(campaignsSvc.systems, campaign?.systemId, storedHistory);
     const description = campaign?.description?.trim();
     // Веб-помощник документа обычно уже включил бриф в свой промпт.
     const brief = parsed.data.mode === "game" || (rules && description && !parsed.data.system?.includes(description)) ? description : undefined;
     const system = [
       parsed.data.mode === "game"
-        ? buildGamePrompt({ session: doc, campaignName: campaign?.name ?? "", messages: storedHistory, documents: currentDocuments, hasSystem: !!rules })
-        : parsed.data.system,
+        ? buildGamePrompt({ session: doc, campaignName: campaign?.name ?? "", messages: storedHistory, documents: currentDocuments, hasSystem: !!rules, system: selected })
+        : parsed.data.system ?? sheetPrompt(doc, selected).trim(),
       brief ? `Бриф кампании (учитывай тон, жанр, мир и домашние правила):\n${brief}` : undefined,
       rules.trim(),
-      parsed.data.mode === "game" ? buildWorkshopContext(currentDocuments, [], parsed.data.message, {}, "game") : undefined,
+      parsed.data.mode === "game" ? buildWorkshopContext(currentDocuments, [], parsed.data.message, {}, "game", selected) : undefined,
       IMAGE_ACTIONS_PROMPT,
       buildImageActionsContext(currentDocuments, mediaSvc, storedHistory, doc.id),
     ].filter(Boolean).join("\n\n");

@@ -22,6 +22,7 @@ export function DocumentAssistant({
   documents,
   campaignBrief,
   getText,
+  sheetContext = "",
   appliedBlocks,
   docUpdatedAt,
   onApply,
@@ -40,6 +41,7 @@ export function DocumentAssistant({
   documents: { title: string; type: string }[];
   campaignBrief?: string;
   getText: () => string;
+  sheetContext?: string;
   // Ключи блоков ```doc```, уже применённых к документу (из fields) — переживают перезаход.
   appliedBlocks?: string[];
   // Время последнего изменения КОНТЕНТА документа (fields.contentUpdatedAt, для легаси —
@@ -179,7 +181,7 @@ export function DocumentAssistant({
           `Ты — соавтор мастера настольных ролевых игр. Помогаешь дорабатывать документ кампании ` +
             `(тип: ${typeLabel}, название: «${title}»). ` +
             (campaignBrief?.trim() ? `Бриф кампании (учитывай тон, жанр, мир, правила):\n${campaignBrief.trim()}\n\n` : "") +
-            `Текущий текст документа:\n${getText() || "(пусто)"}\n\n` +
+            `Текущий текст документа:\n${getText() || "(пусто)"}${sheetContext}\n\n` +
             (template
               ? `Структура (шаблон) документов этого типа — заполняй и дорабатывай по ней, ` +
                 `сохраняя заголовки и подписи разделов:\n${template}\n\n`
