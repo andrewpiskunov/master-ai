@@ -88,6 +88,7 @@ function SessionsBoard({ campaignId, sessions, documents, onNew }: { campaignId:
               <FileText size={16} strokeWidth={1.7} className="sessions-row-icon" />
               <span className="sessions-row-title">{s.title}</span>
               <SessionStatus doc={s} />
+              <Link to={`/campaigns/${campaignId}/sessions/${s.id}/review`} className="sessions-row-open sessions-review" onClick={(e) => e.stopPropagation()}>Разобрать запись</Link>
               <Link to={playHref(s.id)} className="sessions-row-run" onClick={(e) => e.stopPropagation()}><Play size={13} /> Запустить</Link>
               <Link to={docHref(s.id)} className="sessions-row-open" onClick={(e) => e.stopPropagation()}>Открыть</Link>
             </li>

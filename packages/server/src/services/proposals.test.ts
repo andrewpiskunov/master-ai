@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createDb } from "../db/client.js";
-import { ProposalService, textToDoc } from "./proposals.js";
+import { applyChange, ProposalConflict, ProposalService, textToDoc } from "./proposals.js";
+import { proposals as table } from "../db/schema.js";
 import { DocumentService } from "./documents.js";
 
 function setup() {
@@ -9,6 +10,63 @@ function setup() {
 }
 
 describe("ProposalService", () => {
+  it("не подменяет промах или неоднозначную правку созданием и проверяет версию до начала генерации", () => {
+    const { proposals, documents } = setup();
+    const campaignId = "c1";
+    const old = documents.create({ campaignId, type: "npc", title: "Барон" });
+    const snapshot = [old, documents.create({ campaignId, type: "npc", title: "Барон" })];
+    const create = (title: string, documentId?: string) => proposals.create({
+      campaignId, conversationId: "k1", snapshot, draft: { action: "update", documentId, type: "npc", title, content: "Изменено" },
+    });
+    expect(() => create("Барон")).toThrow(ProposalConflict);
+    expect(() => create("Баронн")).toThrow(ProposalConflict);
+    expect(() => create("Барон", "другая")).toThrow(ProposalConflict);
+    documents.update(old.id, { title: "Граф" });
+    const stale = create("Барон", old.id);
+    expect(() => proposals.approve(stale.id, documents)).toThrow(ProposalConflict);
+    expect(proposals.approve(create("Барон", snapshot[1].id).id, documents)?.id).toBe(snapshot[1].id);
+    expect(documents.listByCampaign(campaignId)).toHaveLength(2);
+  });
+
+  it("ошибка модели в типе не мешает найти единственную карточку, у одноимённых тип решает", () => {
+    const { proposals, documents } = setup();
+    const card = (type: string, title: string) => documents.create({ campaignId: "c1", type, title });
+    const update = (type: string, title: string) => proposals.create({
+      campaignId: "c1", conversationId: "k1", draft: { action: "update", type, title, content: "Изменено" },
+    });
+    const lada = card("npc", "Лада");
+    expect(proposals.approve(update("location", "лада").id, documents)?.id).toBe(lada.id);
+    card("npc", "Туман");
+    const guild = card("faction", "Туман");
+    expect(proposals.approve(update("faction", "Туман").id, documents)?.id).toBe(guild.id);
+    expect(() => update("lore", "Туман")).toThrow(ProposalConflict);
+  });
+
+  it("applyChange удаляет, вставляет и заменяет текст на стыке узлов, повтор фразы не угадывает", () => {
+    const edit = (md: string, before: string, after: string) => {
+      const doc = textToDoc(md) as Parameters<typeof applyChange>[0];
+      return applyChange(doc, { before, after }) && doc;
+    };
+    expect(edit("**Долг**: 50 монет", "Долг: 50 монет", "Долг: 50 монет и конь")).toEqual(textToDoc("**Долг**: 50 монет и конь"));
+    expect(edit("**Долг**: 50 монет", "Долг: 50 монет", "Долг: 50")).toEqual(textToDoc("**Долг**: 50"));
+    expect(edit("один **два** три", "один два три", "четыре")).toEqual(textToDoc("четыре"));
+    expect(edit("да **и** да", "да", "нет")).toBe(false);
+  });
+
+  it("открывает старое предложение без привязки и не затирает одноимённый документ", () => {
+    const { db, sqlite } = createDb(":memory:");
+    const proposals = new ProposalService(db);
+    const documents = new DocumentService(db);
+    const doc = documents.create({ campaignId: "c", type: "npc", title: "Барон" });
+    db.insert(table).values({ campaignId: "c", conversationId: "k", id: "p", type: "npc",
+      title: "Барон", content: "Старая правка", action: "update", createdAt: "x" }).run();
+    expect(proposals.get("p")?.content).toBe("Старая правка");
+    expect(() => proposals.approve("p", documents)).toThrow(ProposalConflict);
+    expect(documents.get(doc.id)).toEqual(doc);
+    expect(proposals.reject("p")?.status).toBe("rejected");
+    sqlite.close();
+  });
+
   it("create сохраняет pending-предложение", () => {
     const { proposals } = setup();
     const p = proposals.create({ campaignId: "c1", conversationId: "k1", draft: { type: "npc", title: "Барон", content: "текст" } });

@@ -1,0 +1,8 @@
+.proposal.review-proposal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+.review-proposal .proposal-meta { flex-wrap: wrap; }
+.review-proposal .apply-preview { margin: 6px 0 0; }

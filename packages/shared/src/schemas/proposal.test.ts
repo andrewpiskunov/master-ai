@@ -1,7 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { ProposalSchema, DraftProposalSchema } from "./proposal.js";
+import { ProposalSchema, DraftProposalSchema, ProposalTargetSchema } from "./proposal.js";
 
 describe("proposal schemas", () => {
+  it("требует версию у привязки и основание у каждой правки из журнала", () => {
+    const target = { documentId: "d", updatedAt: "v1" };
+    expect(ProposalTargetSchema.safeParse({ documentId: "d" }).success).toBe(false);
+    const change = { before: "", after: "Получил письмо", events: [] };
+    const review = { sessionId: "s", changes: [change] };
+    expect(ProposalTargetSchema.safeParse({ ...target, review }).success).toBe(false);
+    expect(ProposalTargetSchema.parse(target)).toEqual(target);
+    const draft = { type: "npc", action: "update", documentId: "d", title: "Барон", content: "Получил письмо" };
+    expect(DraftProposalSchema.parse({ ...draft, target })).toEqual(draft);
+  });
+
   it("ProposalSchema принимает валидное предложение", () => {
     const v = {
       id: "p1", campaignId: "c1", conversationId: "k1",

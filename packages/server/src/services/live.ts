@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
-  LiveSceneSchema, LiveSettingsSchema,
+  LiveSceneSchema, LiveSettingsSchema, mergeGameLog, type Document,
   type LiveEvent, type LiveScene, type LiveSettings, type LiveState, type Utterance, type UtteranceResult,
 } from "@master-ai/shared";
 import { liveEvents, liveScenes, messages, utterances } from "../db/schema.js";
@@ -42,6 +42,54 @@ export class LiveService {
   utterances(sessionId: string, limit = 200): Utterance[] {
     return this.db.select().from(utterances).where(eq(utterances.sessionId, sessionId))
       .orderBy(desc(utterances.startedAt), desc(utterances.id)).limit(limit).all().reverse() as Utterance[];
+  }
+
+  transcriptPage(sessionId: string, query: {
+    q?: string; speaker?: string; relevance?: "game" | "outside"; limit: number;
+    direction?: "before" | "after"; at?: string; cursorId?: string; around?: string;
+  }) {
+    const u = utterances;
+    const who = sql<string>`coalesce(${u.speaker}, case when ${u.source} = 'gm' then 'Мастер' else 'Игроки' end)`;
+    const scope = eq(u.sessionId, sessionId);
+    const speakers = this.db.selectDistinct({ name: who }).from(u).where(scope).orderBy(who).all().map((s) => s.name);
+    const filter = and(scope,
+      query.q ? sql`instr(speech_fold(${u.text}), speech_fold(${query.q})) > 0` : undefined,
+      query.speaker ? eq(who, query.speaker) : undefined,
+      query.relevance === "outside" ? eq(u.relevant, false) : query.relevance === "game" ? sql`${u.relevant} is not 0` : undefined,
+    );
+    // Граница остаётся пригодной, даже если саму реплику уже удалили.
+    const read = (forward: boolean, size: number, at?: string, id = "") => {
+      const order = forward ? asc : desc;
+      const boundary = forward
+        ? sql`(${u.startedAt}, ${u.id}) > (${at}, ${id})`
+        : sql`(${u.startedAt}, ${u.id}) < (${at}, ${id})`;
+      const rows = this.db.select().from(u).where(and(filter, at ? boundary : undefined))
+        .orderBy(order(u.startedAt), order(u.id)).limit(size + 1).all() as Utterance[];
+      const more = rows.length > size;
+      if (more) rows.pop();
+      return { rows: forward ? rows : rows.reverse(), more };
+    };
+    if (query.around) {
+      const half = Math.floor(query.limit / 2);
+      let before = read(false, half, query.around);
+      const after = read(true, query.limit - before.rows.length, query.around);
+      if (before.more && !after.more && before.rows.length + after.rows.length < query.limit) {
+        before = read(false, query.limit - after.rows.length, query.around);
+      }
+      return { speakers, lines: [...before.rows, ...after.rows], earlier: before.more, later: after.more };
+    }
+    const forward = query.direction === "after";
+    const { rows, more } = read(forward, query.limit, query.at, query.cursorId);
+    const edge = forward ? rows[0] : rows.at(-1);
+    const back = !!query.at && read(!forward, 0, edge?.startedAt ?? query.at, edge?.id ?? query.cursorId).more;
+    return { speakers, lines: rows, earlier: forward ? back : more, later: forward ? more : back };
+  }
+
+  selectedLines(sessionId: string, ids: string[]): Utterance[] {
+    if (!ids.length) return [];
+    return this.db.select().from(utterances)
+      .where(and(eq(utterances.sessionId, sessionId), inArray(utterances.id, ids)))
+      .orderBy(asc(utterances.startedAt), asc(utterances.id)).all() as Utterance[];
   }
 
   addUtterance(utterance: Omit<Utterance, "id" | "speaker" | "relevant">, fragmentId?: string): Utterance {
@@ -109,13 +157,24 @@ export class LiveService {
 
   logMessages(conversationId: string) {
     // Для итогов нужны отметки всего журнала, но не полный текст переписки.
-    const rows = this.db.all<{ createdAt: string; title: string; important: number }>(sql`
-      SELECT created_at AS createdAt, json_extract(meta, '$.log.title') AS title,
+    const rows = this.db.all<{ id: string; createdAt: string; title: string; important: number }>(sql`
+      SELECT id, created_at AS createdAt, json_extract(meta, '$.log.title') AS title,
         json_extract(meta, '$.log.important') AS important
       FROM messages WHERE conversation_id = ${conversationId}
         AND CASE WHEN json_valid(meta) THEN json_type(meta, '$.log.title') = 'text' END
       ORDER BY created_at, rowid`);
-    return rows.map(({ createdAt, title, important }) => ({ createdAt, meta: { log: { title, important: important === 1 } } }));
+    return rows.map(({ id, createdAt, title, important }) => ({ id, createdAt, meta: { log: { title, important: important === 1 } } }));
+  }
+
+  journal(session: Document, conversationId: string) {
+    const legacy = session.fields.sessionLog;
+    const manual = typeof legacy === "string" ? legacy.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+    return [
+      ...manual.map((title, i) => ({
+        id: `manual-${i}`, at: "", title, source: "manual" as const, important: /^(?:★|-?\s*\[важно\])/i.test(title),
+      })),
+      ...mergeGameLog(this.logMessages(conversationId), this.events(session.id)),
+    ];
   }
 
   lastMessages(conversationId: string, limit: number) {

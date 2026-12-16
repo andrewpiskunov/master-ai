@@ -12,6 +12,8 @@ export function createDb(path: string): {
   sqlite: Database.Database;
 } {
   const sqlite = new Database(path);
+  // Встроенная lower() в SQLite не приводит к нижнему регистру кириллицу.
+  sqlite.function("speech_fold", { deterministic: true }, (text) => String(text).toLowerCase().replaceAll("ё", "е"));
   sqlite.pragma("journal_mode = WAL");
   const db = drizzle(sqlite);
   migrate(db, { migrationsFolder });

@@ -9,6 +9,8 @@ import type { MentionItem } from "../../lib/mentions.js";
 import { useWorkshopChat } from "./WorkshopChatContext.js";
 import { TypeTag, TypeBadge } from "../campaigns/shared.js";
 import { WorkshopImageResults, WorkshopMessageImages } from "./WorkshopImages.js";
+import { DiffPreview } from "./AssistantAnswer.js";
+import "./ReviewProposal.css";
 
 // Короткое описание предложения для карточки: берём первое значимое значение поля
 // или первый абзац, без markdown-разметки.
@@ -199,16 +201,42 @@ export function WorldSummary() {
   );
 }
 
-// Предложения ИИ — в правой колонке, рядом с «Недавно созданными».
-export function WorkshopProposals() {
-  const { proposals, approve, reject } = useWorkshopChat();
+function ReviewProposal({ proposal }: { proposal: Proposal }) {
+  const { approve, reject } = useWorkshopChat();
+  const { target, title, id, type, campaignId } = proposal;
+  if (!target?.review) return null;
+  return (
+    <article className="proposal review-proposal">
+      <div className="proposal-meta">
+        <TypeTag type={type} />
+        <a href={`/campaigns/${campaignId}/documents/${target.documentId}`} target="_blank" rel="noreferrer">
+          {title}
+        </a>
+      </div>
+      {target.review.changes.map(({ events, before, after }, i) => (
+        <div key={i}>
+          {events.map((event) => <div key={event.id}><span className="muted">Событие · </span>{event.title}</div>)}
+          <DiffPreview current={before} proposed={after} />
+        </div>
+      ))}
+      <div className="proposal-meta">
+        <button type="button" onClick={() => approve(id)}>Принять</button>
+        <button type="button" className="btn-ghost" onClick={() => reject(id)}>Отклонить</button>
+      </div>
+    </article>
+  );
+}
+
+export function WorkshopProposals({ sessionId }: { sessionId?: string }) {
+  const { proposals: all, approve, reject } = useWorkshopChat();
+  const proposals = sessionId ? all.filter((p) => p.target?.review?.sessionId === sessionId) : all;
   const [preview, setPreview] = useState<Proposal | null>(null);
   if (proposals.length === 0) return null;
   return (
     <aside className="panel">
       <div className="proposals-head">
         <h3>Предложения</h3>
-        {proposals.length > 1 && (
+        {proposals.length > 1 && proposals.every((p) => p.action === "create" || (p.target && !p.target.review)) && (
           <div className="proposals-bulk">
             <button type="button" className="bulk-accept" onClick={() => proposals.forEach((p) => approve(p.id))}><Plus size={14} strokeWidth={2.4} /> Принять все</button>
             <button type="button" className="bulk-reject" onClick={() => proposals.forEach((p) => reject(p.id))}>Отклонить все</button>
@@ -216,7 +244,7 @@ export function WorkshopProposals() {
         )}
       </div>
       <div className="proposals">
-        {proposals.map((p) => (
+        {proposals.map((p) => p.target?.review ? <ReviewProposal key={p.id} proposal={p} /> : (
           <div key={p.id} className="proposal">
             <span className="proposal-icon"><TypeBadge type={p.type} size={26} /></span>
             <div
@@ -235,7 +263,7 @@ export function WorkshopProposals() {
               <p className="proposal-snippet">{snippet(p.content)}</p>
             </div>
             <div className="proposal-actions">
-              <button type="button" className="prop-accept" title={p.action === "update" ? `Обновить «${p.title}»` : `Принять «${p.title}»`} onClick={() => approve(p.id)}>
+              <button type="button" disabled={p.action === "update" && !p.target} className="prop-accept" title={p.action === "update" ? `Обновить «${p.title}»` : `Принять «${p.title}»`} onClick={() => approve(p.id)}>
                 <Check size={16} strokeWidth={2.2} />
               </button>
               <button type="button" className="prop-reject" title="Отклонить" onClick={() => reject(p.id)}>
@@ -252,10 +280,14 @@ export function WorkshopProposals() {
             {preview.action === "update" && <span className="proposal-tag-update">Изменить существующий документ</span>}
           </div>
           <div className="proposal-preview-body">
+            {preview.action === "update" && !preview.target && <p>У старого предложения нет версии карточки. Скопируйте нужное или запросите правку заново.</p>}
+            {preview.target && <a href={`/campaigns/${preview.campaignId}/documents/${preview.target.documentId}`} target="_blank" rel="noreferrer">
+              Открыть карточку
+            </a>}
             <Markdown>{preview.content}</Markdown>
           </div>
           <div className="modal-actions">
-            <button type="button" onClick={() => { approve(preview.id); setPreview(null); }}>
+            <button type="button" disabled={preview.action === "update" && !preview.target} onClick={() => { approve(preview.id); setPreview(null); }}>
               {preview.action === "update" ? "Обновить документ" : "Принять"}
             </button>
             <button type="button" className="btn-ghost" onClick={() => { reject(preview.id); setPreview(null); }}>Отклонить</button>
