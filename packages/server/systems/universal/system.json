@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "name": "Универсальная",
+    "language": "ru"
+  },
+  "core": "",
+  "checks": [],
+  "tracks": [
+    {
+      "id": "hp",
+      "name": "Хиты",
+      "kind": "number",
+      "max": null,
+      "direction": "down",
+      "atLimit": "При нуле хитов исход определяет мастер."
+    }
+  ],
+  "sheets": {
+    "pc": [],
+    "npc": []
+  },
+  "turnOrder": {
+    "kind": "initiative",
+    "description": "Ходы в порядке убывания инициативы."
+  },
+  "examples": []
+}

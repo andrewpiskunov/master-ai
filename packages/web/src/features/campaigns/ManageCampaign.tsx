@@ -8,6 +8,7 @@ import { useToast } from "../../ui/toast.js";
 import { Modal } from "../../ui/Modal.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
 import { useCampaign } from "./shared.js";
+import { SystemSelect } from "../systems/SystemSelect.js";
 
 // Русские подписи фич в статистике расхода токенов.
 const FEATURE_LABELS: Record<string, string> = {
@@ -56,6 +57,8 @@ export function ManageCampaign() {
 
   const [name, setName] = useState("");
   const [system, setSystem] = useState("");
+  const [systemId, setSystemId] = useState("");
+  const [savingSystem, setSavingSystem] = useState(false);
   const [description, setDescription] = useState("");
   const [realism, setRealism] = useState<Realism>("balanced");
   // Нейросеть кампании: настроенный на сервере CLI или OpenAI-совместимый API.
@@ -108,6 +111,7 @@ export function ManageCampaign() {
     initedRef.current = campaign.id;
     setName(campaign.name);
     setSystem(campaign.system ?? "");
+    setSystemId(campaign.systemId ?? "");
     setDescription(campaign.description ?? "");
     setRealism(campaign.realism);
     setLlmProvider(campaign.llmProvider ?? "cli");
@@ -180,9 +184,28 @@ export function ManageCampaign() {
     }
   }
 
+  async function pickSystem(id: string) {
+    if (!campaignId) return;
+    setSavingSystem(true);
+    setSaveState("saving");
+    try {
+      const updated = await api.updateCampaign(campaignId, { systemId: id || null, system: system.trim() || null });
+      setSystemId(updated.systemId ?? "");
+      savedRef.current.system = updated.system ?? "";
+      setSystem(savedRef.current.system);
+      setSaveState("saved");
+      reloadCampaign();
+    } catch {
+      setSaveState("idle");
+      showToast("Не удалось выбрать систему. Обновите страницу и попробуйте снова.");
+    } finally {
+      setSavingSystem(false);
+    }
+  }
+
   // Автосохранение названия, системы и брифа (как в документе) — без кнопки.
   useEffect(() => {
-    if (!campaignId || initedRef.current !== campaignId) return;
+    if (!campaignId || initedRef.current !== campaignId || savingSystem) return;
     const trimmedName = name.trim();
     if (!trimmedName) return; // пустое название не сохраняем
     if (trimmedName === savedRef.current.name && system.trim() === savedRef.current.system && description.trim() === savedRef.current.description) return;
@@ -197,7 +220,7 @@ export function ManageCampaign() {
         .catch(() => { setSaveState("idle"); showToast("Не удалось сохранить"); });
     }, 700);
     return () => clearTimeout(timer);
-  }, [name, system, description, campaignId, reloadCampaign, showToast]);
+  }, [name, system, description, campaignId, reloadCampaign, showToast, savingSystem]);
 
   // Реализм применяем сразу (как тумблер настройки).
   async function pickRealism(r: Realism) {
@@ -273,9 +296,11 @@ export function ManageCampaign() {
         </div>
         <label htmlFor="mc-name">Название</label>
         <input id="mc-name" value={name} onChange={(e) => setName(e.target.value)} />
-        <label htmlFor="mc-system">Система</label>
+        <SystemSelect value={systemId} onChange={pickSystem} disabled={savingSystem || !campaign} />
+        <label htmlFor="mc-system">Подпись системы в каталоге</label>
         <input
           id="mc-system"
+          disabled={savingSystem}
           placeholder="Напр.: D&D 5e, Pathfinder 2e, Vampire: the Masquerade…"
           value={system}
           onChange={(e) => setSystem(e.target.value)}

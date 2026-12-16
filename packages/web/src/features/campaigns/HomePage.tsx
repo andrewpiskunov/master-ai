@@ -6,6 +6,7 @@ import { api } from "../../api/client.js";
 import { fmtDuration, fmtTokens, plural } from "../../lib/format.js";
 import { useToast } from "../../ui/toast.js";
 import { CampaignCoverPicker } from "./CampaignCoverPicker.js";
+import { SystemSelect } from "../systems/SystemSelect.js";
 import { ThumbnailImage } from "../images/ThumbnailImage.js";
 import "./HomePage.css";
 
@@ -32,13 +33,14 @@ function pickIdeas(): string[] {
   return shuffled.slice(0, 5);
 }
 
-function WelcomeScreen({ onCreate, busy }: { onCreate: (name: string) => void; busy: boolean }) {
+function WelcomeScreen({ onCreate, busy }: { onCreate: (name: string, systemId: string) => void; busy: boolean }) {
   const [name, setName] = useState("");
+  const [selected, setSelected] = useState("");
   const [ideas, setIdeas] = useState<string[]>(() => pickIdeas());
 
   return (
     <div className="welcome-wrap">
-      <form className="welcome" onSubmit={(e) => { e.preventDefault(); onCreate(name); }}>
+      <form className="welcome" onSubmit={(e) => { e.preventDefault(); onCreate(name, selected); }}>
         <h1 className="welcome-title">Добро пожаловать — создадим первую кампанию</h1>
         <p className="welcome-sub">Назовите её, а дальше я помогу выстроить мир.</p>
 
@@ -63,6 +65,7 @@ function WelcomeScreen({ onCreate, busy }: { onCreate: (name: string) => void; b
           ))}
         </div>
 
+        <SystemSelect value={selected} onChange={setSelected} />
         <button type="submit" className="welcome-create" disabled={!name.trim() || busy}>
           <Plus size={18} strokeWidth={2} /> {busy ? "Создаём кампанию…" : "Создать кампанию"}
         </button>
@@ -122,6 +125,7 @@ export function HomePage() {
   const [usage, setUsage] = useState<GlobalLlmUsageStats | null>(null);
   const [query, setQuery] = useState("");
   const [system, setSystem] = useState("all");
+  const [selected, setSelected] = useState("");
   const [order, setOrder] = useState<CampaignOrder>("activity");
   const [editingCover, setEditingCover] = useState<Campaign | null>(null);
 
@@ -135,19 +139,19 @@ export function HomePage() {
     return () => { current = false; };
   }, [showToast]);
 
-  async function create(rawName: string) {
+  async function create(rawName: string, systemId: string) {
     const n = rawName.trim();
     if (!n || busy) return;
     setBusy(true);
     try {
-      const created = await api.createCampaign({ name: n });
+      const created = await api.createCampaign({ name: n, ...(systemId ? { systemId } : {}) });
       navigate(`/campaigns/${created.id}`);
     } catch {
       showToast("Не удалось создать кампанию");
       setBusy(false);
     }
   }
-  function handleSubmit(e: FormEvent) { e.preventDefault(); void create(name); }
+  function handleSubmit(e: FormEvent) { e.preventDefault(); void create(name, selected); }
   function resetControls() { setQuery(""); setSystem("all"); setOrder("activity"); }
 
   const systems = useMemo(() => Array.from(new Set(campaigns.map((campaign) => campaign.system?.trim()).filter((value): value is string => !!value))).sort((a, b) => a.localeCompare(b, "ru")), [campaigns]);
@@ -176,7 +180,8 @@ export function HomePage() {
       <input id="campaign-name" placeholder="Например, Тень над Глубоководьем" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       <div className="welcome-spark-head"><span className="welcome-spark-label"><Sparkles size={14} /> Нужна идея?</span><button type="button" className="welcome-refresh" onClick={() => setIdeas(pickIdeas())}><RefreshCw size={13} /> Обновить</button></div>
       <div className="welcome-ideas">{ideas.map((idea) => <button key={idea} type="button" className="welcome-idea" onClick={() => setName(idea)}>{idea}</button>)}</div>
-      <div className="home-actions"><button type="submit" disabled={!name.trim() || busy}>{busy ? "Создаём…" : "Создать"}</button><button type="button" className="btn-ghost" disabled={busy} onClick={() => { setCreating(false); setName(""); }}>Отмена</button></div>
+      <SystemSelect value={selected} onChange={setSelected} />
+      <div className="home-actions"><button type="submit" disabled={!name.trim() || busy}>{busy ? "Создаём…" : "Создать"}</button><button type="button" className="btn-ghost" disabled={busy} onClick={() => { setCreating(false); setName(""); setSelected(""); }}>Отмена</button></div>
     </form>}
 
     <div className="library-toolbar">

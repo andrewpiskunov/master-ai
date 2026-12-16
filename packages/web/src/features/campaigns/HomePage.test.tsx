@@ -5,9 +5,11 @@ import type { Campaign, ImageAttachment } from "@master-ai/shared";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { HomePage } from "./HomePage.js";
 import { api } from "../../api/client.js";
+import { systemsApi } from "../../api/systems.js";
 import { ToastProvider } from "../../ui/toast.js";
 
 vi.mock("../../api/client.js");
+vi.mock("../../api/systems.js");
 
 const map: ImageAttachment = { id: "img-map", name: "Карта гавани.png", mimeType: "image/png" };
 function campaign(overrides: Partial<Campaign> & { updatedAt?: string; cover?: ImageAttachment | null } = {}): Campaign {
@@ -21,6 +23,7 @@ const catalog = [
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(systemsApi.list).mockResolvedValue([{ id: "island", name: "Остров", key: "island", builtin: true, edition: "", status: "ready", ruleCount: 0, updatedAt: "" }]);
   vi.mocked(api.listCampaigns).mockResolvedValue(catalog);
   vi.mocked(api.llmUsageGlobal).mockResolvedValue({
     total: { promptTokens: 0, completionTokens: 0, requests: 0, estimated: false, avgDurationMs: 0 },
@@ -118,6 +121,18 @@ describe("HomePage", () => {
     await userEvent.click(screen.getByRole("button", { name: /создать кампанию/i }));
     expect(await screen.findByRole("heading", { name: "Открыта кампания" })).toBeInTheDocument();
     expect(api.createCampaign).toHaveBeenCalledWith({ name: "Новая" });
+  });
+
+  it.each([true, false])("передаёт ключ системы при создании кампании (первая — %s)", async (first) => {
+    if (first) vi.mocked(api.listCampaigns).mockResolvedValue([]);
+    vi.mocked(api.createCampaign).mockResolvedValue(campaign());
+    renderPage();
+    if (!first) await userEvent.click(await screen.findByRole("button", { name: "Новая кампания" }));
+    await screen.findByRole("option", { name: "Остров" });
+    await userEvent.selectOptions(screen.getByLabelText("Система для правил и ИИ"), "island");
+    await userEvent.type(screen.getByLabelText("Название кампании"), "Мир");
+    await userEvent.click(screen.getByRole("button", { name: first ? "Создать кампанию" : "Создать" }));
+    expect(api.createCampaign).toHaveBeenCalledWith({ name: "Мир", systemId: "island" });
   });
 
   it("создаёт кампанию из каталога и позволяет повторить после ошибки", async () => {

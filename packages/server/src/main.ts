@@ -1,4 +1,6 @@
 import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { GameSystemService } from "./services/game-systems.js";
 import { createDb } from "./db/client.js";
 import { buildApp } from "./app.js";
 import { SearchService } from "./services/search.js";
@@ -11,6 +13,7 @@ backupDaily(sqlite, "./data/backups").then((f) => {
   if (f) console.log(`бэкап БД: ${f}`);
 }).catch((err) => console.error("не удалось сделать бэкап БД:", err));
 new SearchService(db).reindexAll();
+new GameSystemService(db).syncBuiltin(fileURLToPath(new URL("../systems", import.meta.url)));
 const app = buildApp({ db, sqlite });
 
 // Closing Fastify also stops background image jobs and removes their workspaces.

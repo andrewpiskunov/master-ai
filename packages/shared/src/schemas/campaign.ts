@@ -53,6 +53,7 @@ export type Campaign = z.infer<typeof CampaignSchema>;
 export const NewCampaignSchema = z.object({
   name: z.string().min(1),
   system: z.string().nullable().optional(),
+  systemId: z.string().min(1).max(100).nullable().optional(),
   description: z.string().nullable().optional(),
   realism: RealismSchema.optional(),
 });
@@ -61,6 +62,7 @@ export type NewCampaign = z.infer<typeof NewCampaignSchema>;
 export const CampaignPatchSchema = z.object({
   name: z.string().min(1).optional(),
   system: z.string().nullable().optional(),
+  systemId: NewCampaignSchema.shape.systemId,
   description: z.string().nullable().optional(),
   realism: RealismSchema.optional(),
   llmProvider: LlmProviderSchema.optional(),

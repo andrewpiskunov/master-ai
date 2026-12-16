@@ -7,6 +7,7 @@ import { campaigns, conversations, documentImages, documents, images, links, llm
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { validateImage } from "./media.js";
 import { CampaignService } from "./campaigns.js";
+import { GameSystemService } from "./game-systems.js";
 import { repairImageNames } from "../db/image-names.js";
 
 // Полный перенос кампании: экспорт всего содержимого в один JSON и импорт из него.
@@ -25,6 +26,7 @@ const TransferSchema = z.object({
   campaign: z.object({
     name: z.string().min(1),
     system: z.string().nullable().optional(),
+    systemId: z.string().nullable().optional(),
     description: z.string().nullable().optional(),
     realism: z.string().optional(),
     llmProvider: z.string().optional(),
@@ -79,6 +81,7 @@ export class TransferService {
       campaign: {
         name: campaign.name,
         system: campaign.system,
+        systemId: campaign.systemId,
         description: campaign.description,
         realism: campaign.realism,
         llmProvider: campaign.llmProvider,
@@ -123,6 +126,7 @@ export class TransferService {
       id: campaignId,
       name: data.campaign.name,
       system: data.campaign.system ?? null,
+      systemId: data.campaign.systemId && new GameSystemService(this.db).ready(data.campaign.systemId) ? data.campaign.systemId : null,
       description: data.campaign.description ?? null,
       realism: data.campaign.realism ?? "balanced",
       llmProvider: data.campaign.llmProvider ?? "cli",

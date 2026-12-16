@@ -3,6 +3,9 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { Campaign, CampaignPatch, ImageAttachment, LlmProviderKind, LlmSettings, NewCampaign } from "@master-ai/shared";
 import { campaigns, documents, images, links, proposals, conversations, messages } from "../db/schema.js";
+import { GameSystemService } from "./game-systems.js";
+
+export class InvalidSystemError extends Error {}
 
 type CampaignRow = typeof campaigns.$inferSelect;
 
@@ -20,14 +23,21 @@ function toCampaign(row: CampaignRow, cover: ImageAttachment | null = null, upda
 }
 
 export class CampaignService {
-  constructor(private db: BetterSQLite3Database) {}
+  constructor(private db: BetterSQLite3Database, readonly systems = new GameSystemService(db)) {}
+
+  private selectSystem(systemId: string | null, system: string | null) {
+    if (systemId === null) return { systemId, system };
+    const definition = this.systems.ready(systemId);
+    if (!definition) throw new InvalidSystemError("Система недоступна. Выберите другую систему или снимите выбор.");
+    return { systemId, system: system?.trim() ? system : definition.meta.name };
+  }
 
   create(input: NewCampaign): Campaign {
     const now = new Date().toISOString();
     const row: CampaignRow = {
       id: randomUUID(),
       name: input.name,
-      system: input.system ?? null,
+      ...this.selectSystem(input.systemId ?? null, input.system ?? null),
       description: input.description ?? null,
       realism: input.realism ?? "balanced",
       llmProvider: "cli",
@@ -35,7 +45,6 @@ export class CampaignService {
       createdAt: now,
       updatedAt: now,
       coverImageId: null,
-      systemId: null,
     };
     this.db.insert(campaigns).values(row).run();
     return toCampaign(row);
@@ -74,10 +83,13 @@ export class CampaignService {
   }
 
   update(id: string, patch: CampaignPatch): Campaign | undefined {
-    if (!this.get(id)) return undefined;
+    const campaign = this.get(id);
+    if (!campaign) return undefined;
     const updates: Partial<CampaignRow> = {};
     if (patch.name !== undefined) updates.name = patch.name;
-    if (patch.system !== undefined) updates.system = patch.system;
+    if (patch.systemId !== undefined) {
+      Object.assign(updates, this.selectSystem(patch.systemId, patch.system === undefined ? campaign.system : patch.system));
+    } else if (patch.system !== undefined) updates.system = patch.system;
     if (patch.description !== undefined) updates.description = patch.description;
     if (patch.realism !== undefined) updates.realism = patch.realism;
     if (patch.llmProvider !== undefined) updates.llmProvider = patch.llmProvider;
