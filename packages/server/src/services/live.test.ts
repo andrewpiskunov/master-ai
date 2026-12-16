@@ -21,7 +21,7 @@ describe("LiveService", () => {
     const { live, session } = setup();
     expect(live.state(session.id)).toEqual({
       settings: { hints: true, journal: true, music: false, intervalSec: 20 },
-      scene: { summary: "", scene: null, moods: [], energy: null, documents: [] }, utterances: [], events: [],
+      scene: { summary: "", scene: null, moods: [], energy: null, documents: [] }, utterances: [], events: [], epoch: 0,
     });
   });
 
@@ -41,6 +41,16 @@ describe("LiveService", () => {
     const [first] = live.utterances(session.id);
     expect(live.patchUtterance(session.id, first.id, { relevant: false, speaker: "Ильва" })).toMatchObject({ relevant: false, speaker: "Ильва" });
     expect(live.patchUtterance("другая", first.id, { relevant: true })).toBeUndefined();
+  });
+
+  it("очистка расшифровки меняет её поколение и сохраняет настройки", () => {
+    const { live, session } = setup();
+    live.addUtterance(phrase(session.id, 1, "текст"));
+    live.clearTranscript(session.id);
+    expect(live.state(session.id)).toMatchObject({ utterances: [], epoch: 1, settings: { intervalSec: 20 } });
+    live.saveSettings(session.id, { hints: false, journal: true, music: true, intervalSec: 30 });
+    live.clearTranscript(session.id);
+    expect(live.state(session.id)).toMatchObject({ epoch: 2, settings: { intervalSec: 30 } });
   });
 
   it("удаление сессии удаляет расшифровку и события", () => {

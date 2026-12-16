@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import {
   LiveSceneSchema, LiveSettingsSchema,
@@ -76,8 +76,17 @@ export class LiveService {
     return this.db.delete(utterances).where(and(eq(utterances.sessionId, sessionId), eq(utterances.id, id))).run().changes > 0;
   }
 
+  epoch(sessionId: string): number {
+    return this.row(sessionId)?.epoch ?? 0;
+  }
+
   clearTranscript(sessionId: string): void {
-    this.db.delete(utterances).where(eq(utterances.sessionId, sessionId)).run();
+    this.db.transaction((tx) => {
+      tx.delete(utterances).where(eq(utterances.sessionId, sessionId)).run();
+      const updatedAt = new Date().toISOString();
+      tx.insert(liveScenes).values({ sessionId, epoch: 1, updatedAt })
+        .onConflictDoUpdate({ target: liveScenes.sessionId, set: { epoch: sql`${liveScenes.epoch} + 1`, updatedAt } }).run();
+    });
   }
 
   events(sessionId: string): LiveEvent[] {
@@ -121,7 +130,7 @@ export class LiveService {
   state(sessionId: string): LiveState {
     return {
       settings: this.settings(sessionId), scene: this.scene(sessionId),
-      utterances: this.utterances(sessionId), events: this.events(sessionId),
+      utterances: this.utterances(sessionId), events: this.events(sessionId), epoch: this.epoch(sessionId),
     };
   }
 }

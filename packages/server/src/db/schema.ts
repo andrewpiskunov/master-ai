@@ -185,6 +185,8 @@ export const liveScenes = sqliteTable("live_scenes", {
   sessionId: text("session_id").primaryKey().references(() => documents.id, { onDelete: "cascade" }),
   settings: text("settings").notNull().default("{}"),
   scene: text("scene").notNull().default("{}"),
+  // Растёт при удалении расшифровки: запоздавший фрагмент не вернёт удалённую речь.
+  epoch: integer("epoch").notNull().default(0),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -198,6 +200,10 @@ export const utterances = sqliteTable("utterances", {
   text: text("text").notNull(),
   // null — реплику ещё не анализировали.
   relevant: integer("relevant", { mode: "boolean" }),
+  // Устарела раньше, чем дошла до анализа.
+  missed: integer("missed", { mode: "boolean" }).notNull().default(false),
+  // Номер фрагмента от браузера: повтор после обрыва связи не создаёт вторую реплику.
+  fragmentId: text("fragment_id"),
 });
 
 export const liveEvents = sqliteTable("live_events", {

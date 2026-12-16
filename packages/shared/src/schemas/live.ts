@@ -19,14 +19,17 @@ export const UtteranceSchema = z.object({
   text: z.string().max(4_000),
   // Относится ли к игре. null — реплику ещё не анализировали.
   relevant: z.boolean().nullable(),
+  // Реплика устарела раньше, чем дошла до анализа. Это не то же самое, что разговор вне игры.
+  missed: z.boolean().optional(),
 });
 export type Utterance = z.infer<typeof UtteranceSchema>;
 
 // Ответ на отправленный фрагмент: реплика или причина, по которой она не сохранена.
 export const UtteranceResultSchema = z.object({
   utterance: UtteranceSchema.nullable(),
-  // noise — тишина или выдумка распознавания, echo — речь мастера в общем микрофоне.
-  skipped: z.enum(["noise", "echo"]).nullable(),
+  // noise — тишина или выдумка распознавания, echo — речь мастера в общем микрофоне,
+  // cleared — мастер удалил расшифровку, пока фрагмент распознавался.
+  skipped: z.enum(["noise", "echo", "cleared"]).nullable(),
   // Копии с общего микрофона, удалённые после распознавания речи мастера.
   replacedIds: z.array(z.string()).default([]),
 });
@@ -97,6 +100,8 @@ export const LiveHintSchema = z.object({
   title: z.string().min(1).max(160),
   // Проверка в терминах системы: «Сила (Атлетика), СЛ 13».
   check: z.string().max(300).default(""),
+  // Проверка из описания системы, к которой относятся исходы. null — модель её не назвала.
+  checkId: z.string().nullable().optional(),
   outcomes: z.array(z.object({ name: z.string().min(1).max(80), text: z.string().min(1).max(600) })).max(4).default([]),
   // Раздел правил, на который опирается подсказка. Название и страницу берём из базы, а не из ответа ИИ.
   rule: z.object({ id: z.string(), title: z.string(), page: z.number().int().nullable() }).nullable().default(null),
@@ -120,6 +125,8 @@ export const LiveStateSchema = z.object({
   scene: LiveSceneSchema,
   utterances: z.array(UtteranceSchema),
   events: z.array(LiveEventSchema),
+  // Растёт при удалении расшифровки. Фрагменты, записанные при прежнем значении, сервер не сохраняет.
+  epoch: z.number().int().default(0),
 });
 export type LiveState = z.infer<typeof LiveStateSchema>;
 
@@ -134,5 +141,11 @@ export const LiveAnalysisSchema = z.object({
   events: z.array(LiveEventSchema).default([]),
   // Реплики, у которых изменились relevant или speaker.
   utterances: z.array(UtteranceSchema).default([]),
+  // Сколько реплик ещё ждёт анализа и через сколько миллисекунд сервер примет следующий запуск.
+  pending: z.number().int().min(0).default(0),
+  retryAfterMs: z.number().int().min(0).nullable().default(null),
+  // Сцена действительно оценена по игровой речи. false — разговор был не по игре или модель его не разобрала,
+  // такой ответ не подтверждает смену музыки.
+  sceneChecked: z.boolean().default(false),
 });
 export type LiveAnalysis = z.infer<typeof LiveAnalysisSchema>;

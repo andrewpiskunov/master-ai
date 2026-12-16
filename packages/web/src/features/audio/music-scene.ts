@@ -4,6 +4,7 @@ import type { LiveMoment, LiveScene } from "@master-ai/shared";
 // менять ли трек: у него есть фонотека, связи кампании и история.
 type Listener = (scene: LiveScene, moment?: LiveMoment | null) => void;
 let listener: Listener | null = null;
+let onSpeech: ((speaking: boolean) => void) | null = null;
 
 export const musicScene = {
   connect(next: Listener) {
@@ -11,4 +12,10 @@ export const musicScene = {
     return () => { if (listener === next) listener = null; };
   },
   send: ((scene, moment) => listener?.(scene, moment)) as Listener,
+  // Кто-то за столом говорит: плеер может приглушить музыку.
+  connectSpeech(next: (speaking: boolean) => void) {
+    onSpeech = next;
+    return () => { if (onSpeech === next) onSpeech = null; };
+  },
+  speech: (speaking: boolean) => onSpeech?.(speaking),
 };

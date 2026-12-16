@@ -31,6 +31,7 @@ it("использует общий журнал для сбора участн�
     scene: { summary: "", scene: null, moods: [], energy: null, documents: [] },
     events: [{ sessionId: "s", id: "e", at, title: "Лада позвала на помощь", important: true }],
     utterances: [{ sessionId: "s", id: "u", startedAt: at, endedAt: at, relevant: true, speaker: null, source: "gm", text: "СЕКРЕТ" }],
+    epoch: 0,
   });
   render(<ToastProvider><MemoryRouter initialEntries={["/c/s"]}>
     <Routes><Route path="/:campaignId/:documentId" element={<PlaySession />} /></Routes>

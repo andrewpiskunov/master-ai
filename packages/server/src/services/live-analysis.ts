@@ -30,7 +30,10 @@ export class LiveAnalysisService {
     const { liveSvc, campaignsSvc, documentsSvc, systemsSvc, llmFor, trackUsage } = this.deps;
     const { id, campaignId } = session;
     const scene = liveSvc.scene(id);
-    const result: LiveAnalysis = { status: "idle", message: "", moment: null, scene, hints: [], events: [], utterances: [] };
+    const result: LiveAnalysis = {
+      status: "idle", message: "", moment: null, scene, hints: [], events: [], utterances: [],
+      pending: 0, retryAfterMs: null, sceneChecked: false,
+    };
     if (this.running.has(id)) return { ...result, status: "busy" };
     const settings = liveSvc.settings(id);
     const since = new Date(now - 180_000).toISOString();
@@ -77,7 +80,7 @@ export class LiveAnalysisService {
       const events = this.newEvents(session, parsed.events);
       const saved = liveSvc.saveAnalysis(id, parsed.scene, parsed.changes, events);
       return {
-        status: "done", message: "", moment: parsed.moment, scene: parsed.scene, hints: parsed.hints,
+        ...result, status: "done", sceneChecked: parsed.changes.some((u) => u.relevant), moment: parsed.moment, scene: parsed.scene, hints: parsed.hints,
         events: saved.events, utterances: [...result.utterances, ...saved.utterances],
       };
     } catch {
