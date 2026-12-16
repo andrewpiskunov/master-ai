@@ -29,6 +29,8 @@ export function usePlayerScreen(sessionId: string) {
   const currentSession = useRef(sessionId);
   currentSession.current = sessionId;
   const latestState = useRef<PlayerImageState>(blank());
+  // Принадлежность картинки нужна только плееру мастера и не входит в сообщения экрана.
+  const [shown, setShown] = useState<{ imageId: string; cardId?: string }>();
   const [view, setView] = useState({ sessionId, ...blank(), error: "" });
 
   useEffect(() => {
@@ -99,7 +101,7 @@ export function usePlayerScreen(sessionId: string) {
   }, []);
 
   const open = useCallback(() => { const connection = active(); if (connection) openWindow(connection, true); }, [active, openWindow]);
-  const show = useCallback((value: ImageAttachment, captionVisible = false) => {
+  const show = useCallback((value: ImageAttachment, captionVisible = false, cardId?: string) => {
     const connection = active();
     if (!connection) return;
     const image = ImageAttachmentSchema.safeParse(value);
@@ -107,11 +109,15 @@ export function usePlayerScreen(sessionId: string) {
       setView((state) => ({ ...state, error: "Не удалось показать изображение: некорректные данные файла." }));
       return;
     }
-    if (openWindow(connection, false)) publish(connection, { image: image.data, captionVisible });
+    if (openWindow(connection, false)) {
+      if (cardId || latestState.current.image?.id !== value.id) setShown({ imageId: value.id, cardId });
+      publish(connection, { image: image.data, captionVisible });
+    }
   }, [active, openWindow, publish]);
   const clear = useCallback(() => { const connection = active(); if (connection) publish(connection, blank()); }, [active, publish]);
   useImageDeletion((id) => { if (latestState.current.image?.id === id) clear(); });
 
   const state = view.sessionId === sessionId ? view : { ...blank(), error: "" };
-  return { image: state.image, captionVisible: state.captionVisible, error: state.error, open, show, clear };
+  const cardId = state.image && !state.error && shown?.imageId === state.image.id ? shown.cardId : undefined;
+  return { image: state.image, cardId, captionVisible: state.captionVisible, error: state.error, open, show, clear };
 }

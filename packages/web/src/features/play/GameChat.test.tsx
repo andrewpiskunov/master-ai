@@ -56,8 +56,8 @@ it("показывает последние сто событий из 1800 и �
   expect(container).toHaveTextContent("Событие 1800");
 });
 
-function Notes({ choice = false }: { choice?: boolean }) {
-  const chat = useGameChat("s");
+function Notes({ choice = false, onNewEvent }: { choice?: boolean; onNewEvent?: (id: string) => void }) {
+  const chat = useGameChat("s", undefined, undefined, onNewEvent);
   const hint = LiveHintSchema.parse({ id: "h", createdAt: at, moment: "check", title: "Ворота",
     check: "Проверка ловкости", outcomes: [{ name: "Успех", text: "Секрет" },
       ...(choice ? [{ name: "Провал", text: "Дозор догнал" }] : [])] });
@@ -71,7 +71,8 @@ it("после выбора исхода Enter добавляет в общий 
   vi.mocked(api.getDocumentConversation).mockResolvedValue([]);
   vi.mocked(api.assistantStatus).mockResolvedValue({ running: false, error: null, partial: "" });
   vi.mocked(api.addDocumentMessage).mockImplementation(async (_, role, content) => ({ id: "m", role, content, createdAt: at }));
-  const { container } = render(<ToastProvider><Notes choice /></ToastProvider>);
+  const onNewEvent = vi.fn();
+  const { container } = render(<ToastProvider><Notes choice onNewEvent={onNewEvent} /></ToastProvider>);
   expect(screen.queryByText("В журнал")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: /Провал/ }));
   fireEvent.change(screen.getByLabelText("Факт для журнала"), { target: { value: "Дозор задержал Ладу" } });
@@ -81,6 +82,7 @@ it("после выбора исхода Enter добавляет в общий 
   expect(container.querySelector(".game-log")).not.toHaveTextContent(/Секрет|Дозор догнал|Ворота/);
   expect(api.addDocumentMessage).toHaveBeenCalledOnce();
   expect(api.addDocumentMessage).toHaveBeenCalledWith("s", "user", "Дозор задержал Ладу", true);
+  expect(onNewEvent).toHaveBeenCalledWith("m");
 });
 
 it("в журнал отправляет только заголовок одной операцией, в чат — полную подсказку", async () => {

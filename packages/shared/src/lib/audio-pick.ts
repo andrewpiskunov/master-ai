@@ -4,7 +4,10 @@ import {
 } from "../schemas/audio.js";
 
 export type AudioPick = { track: AudioTrack; score: number; reason: string };
-export type AudioSuggestion = { scene: AudioSceneRequest; tracks: AudioPick[] };
+export type AudioSuggestion = {
+  scene: AudioSceneRequest & { documents?: string[]; moment?: "combat_start" | "combat_end" | "scene_change" | null };
+  tracks: AudioPick[];
+};
 
 // Связи относятся к одной кампании. Первым в истории идёт текущий трек.
 export function pickAudio(

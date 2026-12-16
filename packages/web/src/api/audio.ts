@@ -1,10 +1,11 @@
-import type { AudioBatch, AudioLink, AudioPatch, AudioSuggestion, AudioTrack } from "@master-ai/shared";
+import type { AudioBatch, AudioLink, AudioPatch, AudioScene, AudioSearchHit, AudioSuggestion, AudioTrack } from "@master-ai/shared";
 import { request } from "./client.js";
 
 const tracks = "/api/audio/tracks";
 const campaignAudio = (campaignId: string) => `/api/campaigns/${campaignId}/audio`;
 
 type UploadInfo = { kind: AudioTrack["kind"]; energy: number | null; loudness: number | null };
+export type TrackLink = AudioLink & { title: string | null; type: string | null };
 
 function upload(file: File, { kind, energy, loudness }: UploadInfo, progress: (percent: number) => void) {
   return new Promise<AudioTrack>((resolve, reject) => {
@@ -42,9 +43,14 @@ export const audioApi = {
   delete: (id: string) => request<{ deleted: boolean }>(`${tracks}/${id}`, { method: "DELETE" }),
   tags: (ids: string[], campaignId?: string) =>
     request<AudioTrack[]>(`${tracks}/suggest-tags`, { method: "POST", body: JSON.stringify({ ids, campaignId }) }),
-  suggest: (campaignId: string, sessionId: string, history: string[]) =>
-    request<AudioSuggestion>(`${campaignAudio(campaignId)}/suggest`, { method: "POST", body: JSON.stringify({ sessionId, history }) }),
+  search: (text: string, campaignId?: string, ids?: string[]) =>
+    request<AudioSearchHit[]>("/api/audio/search", { method: "POST", body: JSON.stringify({ text, campaignId, ids }) }),
+  suggest: (campaignId: string, sessionId: string, history: string[], previousScene?: AudioScene | null) =>
+    request<AudioSuggestion>(`${campaignAudio(campaignId)}/suggest`, {
+      method: "POST", body: JSON.stringify({ sessionId, history, previousScene }),
+    }),
   links: (campaignId: string) => request<AudioLink[]>(`${campaignAudio(campaignId)}/links`),
+  trackLinks: (id: string) => request<TrackLink[]>(`${tracks}/${id}/links`),
   link: (campaignId: string, trackId: string, relation: AudioLink["relation"], documentId: string | null = null) =>
     request<AudioLink>(`${campaignAudio(campaignId)}/links`, { method: "POST", body: JSON.stringify({ trackId, relation, documentId }) }),
   unlink: (campaignId: string, id: string) =>

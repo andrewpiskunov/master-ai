@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ListMusic, Pause, Play, Repeat, SkipForward, Sparkles, Volume2 } from "lucide-react";
-import { automaticTracks, autoMusic, musicStarted, pickAudio, type AudioLink, type AudioSuggestion, type AudioTrack, type AutoMusicState, type Document, type LiveMoment, type LiveScene } from "@master-ai/shared";
+import { AUDIO_SCENES, automaticTracks, musicStarted, pickAudio, type AudioScene, type AudioSuggestion,
+  type AudioTrack, type AutoMusicState, type Document } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { MusicPlayer } from "./music-player.js";
-import { musicScene } from "./music-scene.js";
+import { useAutoMusic, type SceneSources } from "./useAutoMusic.js";
+import { useAudioLibrary } from "./useAudioLibrary.js";
 import { PlaybackTime, type PlaybackClock } from "./PlaybackTime.js";
 import { QuietControls } from "./QuietControls.js";
 import { SessionButtons } from "./SessionSounds.js";
@@ -18,9 +20,19 @@ function savedVolume() {
   return value >= 0 && value <= 1 ? value : 0.5;
 }
 
-export function AudioPlayer({ campaignId, sessionId, documents = [], playerView = false }: {
+type Props = SceneSources & {
   campaignId: string; sessionId: string; documents?: (Pick<Document, "id" | "title"> & { type?: string })[]; playerView?: boolean;
-}) {
+};
+
+export function AudioPlayer(props: Props) {
+  const library = useAudioLibrary(props.campaignId);
+  return <SessionPlayer key={props.sessionId} library={library} {...props} />;
+}
+
+function SessionPlayer({ campaignId, sessionId, documents = [], playerView = false, library, ...sources }:
+  Props & { library: ReturnType<typeof useAudioLibrary> }) {
+  const { music } = sources;
+  const { tracks, links, visible, ready, error: loadError } = library;
   const first = useRef<HTMLAudioElement>(null);
   const second = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLDivElement>(null);
@@ -29,9 +41,8 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
   const selected = useRef<AudioTrack>();
   const advance = useRef<(error?: string) => void>();
   const auto = useRef<AutoMusicState>();
-  const onScene = useRef<(scene: LiveScene, moment?: LiveMoment | null) => void>();
-  const [tracks, setTracks] = useState<AudioTrack[]>([]);
-  const [links, setLinks] = useState<AudioLink[]>([]);
+  const [blocked, setBlocked] = useState(false);
+  const [change, setChange] = useState<{ previous?: string; title: string }>();
   const [history, setHistory] = useState<string[]>([]);
   const [current, setCurrent] = useState<AudioTrack>();
   const [playing, setPlaying] = useState(false);
@@ -45,48 +56,53 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
   const [suggestion, setSuggestion] = useState<AudioSuggestion>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const visible = useMemo(() => {
-    const excluded = new Set(links.filter((l) => l.relation === "excluded").map((l) => l.trackId));
-    return tracks.filter((t) => !excluded.has(t.id));
-  }, [tracks, links]);
   const available = useMemo(() => visible.filter((t) => t.kind === "music"), [visible]);
   const musicLinks = useMemo(() => {
     const sessions = new Set([sessionId, ...documents.filter((d) => d.type === "session").map((d) => d.id)]);
     return links.filter((l) => !l.documentId || !sessions.has(l.documentId));
   }, [links, documents, sessionId]);
 
-  useEffect(() => {
-    auto.current = undefined;
-    setSuggestion(undefined);
-    setPicker(false);
-  }, [sessionId]);
+  const previous = available.find((t) => t.id === change?.previous);
+  const control = useAutoMusic({
+    ...sources, campaignId, sessionId, ready: ready && !!available.length, auto, tracks, links: musicLinks, history,
+    locations: documents.filter((d) => d.type === "location").map((d) => d.id),
+    player: () => ({ trackId: selected.current?.id ?? null, playing, paused: paused.current }),
+    switchTrack(track, reason, documentId) {
+      const card = documents.find((d) => d.id === documentId);
+      const scene = auto.current?.scene;
+      const title = card ? `Тема «${card.title}»` : scene === "combat" ? "Бой начался" : scene ? AUDIO_SCENES[scene] : "Смена сцены";
+      play(track, { source: "scene", why: card ? `тема «${card.title}»` : `по сцене: ${reason}` });
+      setChange({ previous: current?.id, title: `${title} → ${track.title}` });
+    },
+    stop() {
+      player.current?.destroy();
+      setPlaying(false);
+      setChange(undefined);
+    },
+  });
 
-  useEffect(() => {
-    let active = true;
+  useLayoutEffect(() => {
     const mixer = new MusicPlayer(first.current!, second.current!, video.current!, savedVolume(), {
       state: (active) => {
+        if (!active) control.cancel();
+        else setBlocked(false);
         paused.current = !active;
         setPlaying(active);
       },
       time: (time, duration) => clock.current?.update(time, duration),
       error: (message) => advance.current?.(message),
       ended: () => advance.current?.(),
-      blocked: () => setError("Браузер запретил автозапуск. Нажмите «Воспроизвести»."),
+      blocked: () => setBlocked(true),
     });
     player.current = mixer;
-    Promise.all([audioApi.list(), audioApi.links(campaignId)]).then(([list, assigned]) => {
-      if (!active) return;
-      setTracks(list ?? []);
-      setLinks(assigned ?? []);
-    }).catch((e) => { if (active) setError(audioError(e)); });
     return () => {
-      active = false;
       mixer.destroy();
       player.current = undefined;
     };
   }, [campaignId]);
 
   function pause() {
+    control.cancel();
     paused.current = true;
     player.current?.pause();
     setPlaying(false);
@@ -96,6 +112,8 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
     resume?: boolean; recovering?: boolean; source?: "manual" | "auto" | "scene"; why?: string;
   } = {}) {
     if (!player.current || track.kind !== "music" || (source !== "manual" && paused.current)) return;
+    if (source === "manual") control.cancel();
+    setBlocked(false);
     paused.current = false;
     if (!recovering) {
       failed.current.clear();
@@ -110,9 +128,10 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
       selected.current = track;
       setCurrent(track);
       setReason(why);
+      setChange(undefined);
       setHistory((prev) => [track.id, ...prev].slice(0, 5));
     }
-    setPicker(false);
+    if (source === "manual") setPicker(false);
     setPlaying(true);
     player.current.play(track, resume);
   }
@@ -136,24 +155,6 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
     play(track, { source: automatic ? "auto" : "manual", recovering });
   }
 
-  onScene.current = (scene, moment) => {
-    const decision = autoMusic({
-      state: auto.current, now: Date.now(), scene, moment, tracks, links: musicLinks, history,
-      locations: documents.filter((d) => d.type === "location").map((d) => d.id),
-      player: { trackId: selected.current?.id ?? null, playing, paused: paused.current },
-    });
-    auto.current = decision.state;
-    if (decision.action === "stop") {
-      player.current?.destroy();
-      setPlaying(false);
-    }
-    if (decision.action !== "switch") return;
-    const track = tracks.find((t) => t.id === decision.trackId);
-    const card = documents.find((d) => d.id === decision.documentId);
-    if (track) play(track, { source: "scene", why: card ? `тема «${card.title}»` : `по сцене: ${decision.reason}` });
-  };
-  useEffect(() => musicScene.connect((scene, moment) => onScene.current?.(scene, moment)), []);
-
   advance.current = (message) => {
     const track = selected.current;
     if (message) setError(message);
@@ -172,7 +173,7 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
     setBusy(true);
     setError("");
     try {
-      setSuggestion(await audioApi.suggest(campaignId, sessionId, history));
+      setSuggestion(await audioApi.suggest(campaignId, sessionId, history, auto.current?.scene));
       setPicker(true);
     } catch (e) {
       setError(audioError(e));
@@ -190,14 +191,16 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
     {/* Название вроде «Тема предателя» выдало бы игрокам сюжет. */}
     {!playerView && <SessionButtons tracks={visible} links={links} sessionId={sessionId} active={sounds.active}
       onPlay={(track) => track.kind === "music" ? play(track) : sounds.layer.current?.toggle(track)} />}
-    <div className="audio-video" ref={video} />
+    <div className="audio-video" hidden={playerView} ref={video} />
     <div className="audio-controls">
       {[first, second].map((ref, i) => <audio key={i} ref={ref} preload="none"
         onTimeUpdate={(e) => sync(e.currentTarget)} onLoadedMetadata={(e) => sync(e.currentTarget)}
         onEnded={(e) => { if (player.current?.isCurrent(e.currentTarget)) advance.current?.(); }}
         onError={(e) => { if (player.current?.isCurrent(e.currentTarget)) player.current.fileError(); }} />)}
       <button className="btn-ghost" onClick={() => { setSuggestion(undefined); setPicker(true); }}><ListMusic size={16} /> Выбрать трек</button>
-      <strong className="audio-name" title={current && [current.title, !playerView && reason && `выбрано само, ${reason}`].filter(Boolean).join(" · ")}>{current?.title ?? (available.length ? "Музыка" : "Нет музыки")}</strong>
+      <strong className="audio-name" title={!playerView && current ? [current.title, reason && `выбрано само, ${reason}`].filter(Boolean).join(" · ") : undefined}>
+        {playerView ? "Музыка" : current?.title ?? (available.length ? "Музыка" : "Нет музыки")}
+      </strong>
       <button aria-label={playing ? "Пауза" : "Воспроизвести"} disabled={!current && !available.length}
         onClick={() => playing ? pause() : current ? play(current, { resume: paused.current }) : next()}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
       <QuietControls player={player} layer={sounds.layer} />
@@ -212,10 +215,23 @@ export function AudioPlayer({ campaignId, sessionId, documents = [], playerView 
         localStorage.setItem(volumeKey, String(value));
       }} />
       <button className="btn-ghost" disabled={busy || !available.length} onClick={suggest}><Sparkles size={14} /> {busy ? "Подбираю…" : "Подобрать под сцену"}</button>
-      <Sounds tracks={visible} sounds={sounds} />
-      {error && <span role="alert">{error}</span>}
+      {!playerView && <Sounds tracks={visible} sounds={sounds} campaignId={campaignId} onMusic={play} />}
+      {!playerView && (error || loadError) && <span role="alert">{error || loadError}</span>}
+      {blocked && <small className="muted">Нажмите ▶, чтобы музыка заиграла</small>}
     </div>
+    {!playerView && <div className="audio-tools audio-auto">
+      <button type="button" className="btn-ghost" role="switch" aria-checked={!!music?.enabled}
+        disabled={!music || music.saving} onClick={control.toggle}>Подбирать самой</button>
+      <label>Сейчас: <select aria-label="Сейчас" value={control.scene ?? ""} disabled={!ready || !available.length}
+        onChange={(e) => control.choose(e.target.value as AudioScene)}>
+        {!control.scene && <option value="" disabled hidden>Выберите сцену</option>}
+        {!!available.length && Object.entries(AUDIO_SCENES).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+      </select></label>
+      {change && <span>{change.title}</span>}
+      {previous && <button className="btn-ghost" onClick={() => play(previous)}>Вернуть прежний</button>}
+      {control.message && <small className="muted">{control.message}</small>}
+    </div>}
     {picker && <TrackPicker key={String(playerView)} {...{ tracks, links, documents, campaignId, history, suggestion, current, playerView }}
-      onLinks={setLinks} onPlay={play} onClose={() => setPicker(false)} />}
+      onPlay={play} onClose={() => setPicker(false)} />}
   </section>;
 }

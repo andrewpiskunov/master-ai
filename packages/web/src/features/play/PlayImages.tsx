@@ -13,7 +13,7 @@ export interface PlayerImageScreen {
   image: ImageAttachment | null;
   captionVisible: boolean;
   error: string;
-  show: (image: ImageAttachment, captionVisible?: boolean) => void;
+  show: (image: ImageAttachment, captionVisible?: boolean, cardId?: string) => void;
   clear: () => void;
 }
 interface Props {
@@ -104,7 +104,10 @@ function EntityImages({ campaignId, documents, session, initialDocumentId, playe
       : images.length === 0 ? <div className="play-images-empty"><Image size={27} strokeWidth={1.2} /><h3>У этой сущности пока нет изображений</h3><p>Добавьте их на странице сущности, затем вернитесь к игре.</p><button type="button" className="btn-ghost" aria-label="Повторить загрузку изображений" onClick={() => setReload((value) => value + 1)}><RefreshCw size={13} /> Обновить</button></div>
       : <ul className="play-images-gallery" aria-label="Галерея сущности">{images.map((image, index) => <li key={image.id} className={playerScreen.image?.id === image.id && !playerScreen.error ? "is-shown" : undefined}>
         <ImagePreview images={images} index={index} className="play-image-preview" />
-        <div className="play-image-details"><span className="play-image-name" title={image.name}>{image.name}</span><button type="button" className="btn-ghost play-image-show" aria-label={`Показать игрокам ${image.name}`} onClick={() => playerScreen.show(image, captionVisible)}><Monitor size={12} /> {playerScreen.image?.id === image.id && !playerScreen.error ? "Показывается" : "Показать игрокам"}</button></div>
+        <div className="play-image-details"><span className="play-image-name" title={image.name}>{image.name}</span><button type="button" className="btn-ghost play-image-show" aria-label={`Показать игрокам ${image.name}`} onClick={() => {
+          if (selected && ["pc", "npc", "location", "scene"].includes(selected.type)) playerScreen.show(image, captionVisible, selected.id);
+          else playerScreen.show(image, captionVisible);
+        }}><Monitor size={12} /> {playerScreen.image?.id === image.id && !playerScreen.error ? "Показывается" : "Показать игрокам"}</button></div>
       </li>)}</ul>}
   </section>;
 }

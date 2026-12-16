@@ -8,6 +8,21 @@
 .audio-tools, .audio-row, .audio-player, .audio-drop { display: flex; align-items: center; gap: 10px; }
 .audio-tools { flex-wrap: wrap; gap: 7px; }
 .audio-tools input[type="search"] { flex: 1 1 220px; }
+.audio-filters input[type="search"] { flex-basis: 470px; }
+.audio-search-heading { display: block; flex-basis: 100%; margin: 8px 0; font-size: 0.9rem; }
+.audio-list li:has(.audio-search-heading) { flex-wrap: wrap; }
+.audio-match:not(:empty) { display: block; }
+.audio-card { padding: 10px 0; border-block: 1px solid var(--border-soft); }
+.audio-card > strong, .audio-card > p { display: block; margin: 0 0 6px; }
+.audio-card audio, .audio-choice audio { max-width: 100%; height: 38px; }
+.audio-auto { flex-basis: 100%; }
+.audio-auto label { display: inline-flex; gap: 5px; align-items: center; margin: 0; }
+.audio-auto button, .audio-auto select { padding: 5px 8px; font-size: 0.8rem; }
+.audio-auto [role="switch"]::before { content: ""; width: 1.65em; height: 1em; border-radius: 1em;
+  background: radial-gradient(circle at 30% 50%, var(--surface) 30%, transparent 33%), var(--muted); }
+.audio-auto [aria-checked="true"]::before {
+  background: radial-gradient(circle at 70% 50%, var(--surface) 30%, transparent 33%), var(--accent); }
+.audio-auto [aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .audio-tools select { width: auto; max-width: min(100%, 220px); }
 .audio-tools input, .audio-tools select, .audio-fields input, .audio-fields select { padding: 8px; font-size: 0.87rem; }
 .audio-tools .checkbox, .audio-fields label { margin: 0; }

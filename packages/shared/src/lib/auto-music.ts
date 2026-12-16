@@ -18,6 +18,7 @@ type Input = {
   state?: AutoMusicState;
   now: number;
   scene: LiveScene;
+  manualScene?: boolean;
   moment?: LiveMoment | null;
   locations?: string[];
   player: { trackId: string | null; playing: boolean; paused: boolean };
@@ -26,7 +27,7 @@ type Input = {
   history?: string[];
 };
 
-export type AutoMusicDecision = { state: AutoMusicState; reason: string } & (
+export type AutoMusicDecision = { state: AutoMusicState; reason: string; retryAt?: number } & (
   | { action: "keep" | "stop" }
   | { action: "switch"; trackId: string; documentId?: string }
 );
@@ -67,7 +68,7 @@ export function automaticTracks(tracks: AudioTrack[], links: AudioLink[], state:
     (state?.scene !== "combat" || t.tags.scenes.includes("combat")));
 }
 
-export function autoMusic({ state: previous, now, scene, moment, locations = [], player, tracks, links = [], history }: Input): AutoMusicDecision {
+export function autoMusic({ state: previous, now, scene, moment, manualScene, locations = [], player, tracks, links = [], history }: Input): AutoMusicDecision {
   const state = previous ? { ...previous } : initial();
   const keep = (reason: string): AutoMusicDecision => ({ action: "keep", state, reason });
   const from = state.scene;
@@ -125,10 +126,10 @@ export function autoMusic({ state: previous, now, scene, moment, locations = [],
     state.waiting = false;
     return keep("Трек подходит к сцене");
   }
-  if (!fight && !entrance.length && state.lastSwitchAt !== null && now - state.lastSwitchAt < SWITCH_PAUSE) {
-    return keep("С прошлой смены прошло меньше 90 секунд");
+  if (!manualScene && !fight && !entrance.length && state.lastSwitchAt !== null && now - state.lastSwitchAt < SWITCH_PAUSE) {
+    return { ...keep("С прошлой смены прошло меньше 90 секунд"), retryAt: state.lastSwitchAt + SWITCH_PAUSE };
   }
   const trackId = best.track.id;
-  return { action: "switch", trackId, reason: best.reason, state: musicStarted(state, now, trackId, links, "auto"),
+  return { action: "switch", trackId, reason: best.reason, state: musicStarted(state, now, trackId, links, manualScene ? "manual" : "auto"),
     documentId: themeOf(trackId, scene.documents) };
 }

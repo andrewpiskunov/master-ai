@@ -15,6 +15,7 @@ import { DocumentAssistant } from "../assistant/DocumentAssistant.js";
 import { blockKey, type NewEntity, type EditEntity } from "../assistant/assistant-blocks.js";
 import { PlayPanel } from "../play/PlayPanel.js";
 import { SessionSounds } from "../audio/SessionSounds.js";
+import { CardMusic } from "../audio/CardMusic.js";
 import { MentionedInPanel } from "./MentionedInPanel.js";
 import { ChangeTypeMenu, typeColor, typeColors, useCampaign } from "../campaigns/shared.js";
 import { isBookmarked, toggleBookmark } from "../../hooks/useBookmarks.js";
@@ -563,6 +564,7 @@ export function DocumentPage() {
           {system && <CharacterSheet key={doc.id + system.id + doc.type} doc={{ type: doc.type, fields }}
             system={system} onChange={changeSheet} status={sheetStatus} />}
           {doc.type === "session" && <SessionSounds key={"sounds-" + doc.id} session={doc} documents={allDocuments} content={contentJson} />}
+          <CardMusic card={{ ...doc, title, contentJson }} />
           <DocumentEditor
             ref={editorRef}
             key={documentId}

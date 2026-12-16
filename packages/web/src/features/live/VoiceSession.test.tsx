@@ -179,8 +179,10 @@ it("передаёт сцену плееру только после включ�
     click("Подскажи сейчас");
     await screen.findByText("Секретная подсказка");
     expect(onScene).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText("Музыка сама"));
-    await waitFor(() => expect(screen.getByLabelText("Музыка сама")).toBeChecked());
+    const control = screen.getByRole("switch", { name: "Подбирать самой" });
+    expect(screen.queryByText("Музыка сама")).toBeNull();
+    fireEvent.click(control);
+    await waitFor(() => expect(control).toBeChecked());
     vi.mocked(liveApi.analyze).mockResolvedValueOnce({ ...result, sceneChecked: false, hints: [] });
     await act(async () => { click("Подскажи сейчас"); });
     expect(onScene).not.toHaveBeenCalled();
