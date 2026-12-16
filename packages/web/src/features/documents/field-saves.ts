@@ -1,7 +1,7 @@
 import type { Document } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 
-// PATCH заменяет fields целиком. Запросы одного документа должны доходить в порядке ввода.
+// Запросы одного документа должны доходить в порядке ввода.
 const pending = new Map<string, Promise<Document>>();
 
 export function saveFields(id: string, patch: Parameters<typeof api.updateDocument>[1], keepalive = false) {

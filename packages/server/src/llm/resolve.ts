@@ -15,5 +15,7 @@ export function providerForCampaign(campaign: CampaignLlmConfig | undefined, fal
   if ((fast?.provider ?? campaign.llmProvider) === "openai") {
     return apiKey?.trim() ? new OpenAIProvider({ apiKey: apiKey.trim(), model: fast?.model || model, baseUrl }) : fallback;
   }
+  const { cliModel } = campaign.llmSettings;
+  if (!fast && cliModel && fallback.withModel) return fallback.withModel(cliModel);
   return (fast && fallback.forFastTasks?.(fast)) ?? fallback;
 }

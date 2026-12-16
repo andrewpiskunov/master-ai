@@ -1,8 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ImageIdsSchema, WorkshopImageRequestsSchema } from "@master-ai/shared";
+import { ImageIdsSchema, WorkshopImageRequestsSchema, type Document } from "@master-ai/shared";
 import { AssistantJobService } from "../services/assistant-jobs.js";
-import { textToDoc } from "../services/proposals.js";
 import type { RouteDependencies, IdParams } from "./dependencies.js";
 
 const BrainstormBodySchema = z.object({ message: z.string(), imageIds: ImageIdsSchema.optional() })
@@ -86,49 +85,25 @@ export function registerWorkshopRoutes(app: FastifyInstance, deps: Pick<RouteDep
 
   // Завершить сессию и создать следующую: сводка ИИ → новая сессия с заполненным
   // «Что было в прошлый раз» и заделом на планируемые моменты.
+  const finishing = new Map<string, Promise<Document | undefined>>();
   app.post<IdParams>("/api/documents/:id/next-session", async (req, reply) => {
-    const { id } = req.params;
-    const sess = documentsSvc.get(id);
-    if (!sess) return reply.code(404).send({ error: "документ не найден" });
-    if (sess.type !== "session") return reply.code(400).send({ error: "документ не является сессией" });
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const session = documentsSvc.get(id);
+    if (!session) return reply.code(404).send({ error: "Сессия не найдена. Обновите список документов." });
+    if (session.type !== "session") return reply.code(400).send({ error: "Документ не является сессией." });
+    const existing = documentsSvc.nextSession(session);
+    if (existing) return existing;
 
-    // Идемпотентность: если следующая сессия уже создана — вернуть её.
-    const existingNext = typeof sess.fields?.nextSessionId === "string" ? sess.fields.nextSessionId : null;
-    if (existingNext) {
-      const existing = documentsSvc.get(existingNext);
-      if (existing) return existing;
+    let job = finishing.get(id);
+    const first = !job;
+    if (!job) {
+      job = brainstormSvc.sessionSummary(id)
+        .then((result) => documentsSvc.finishSession(session, result))
+        .finally(() => finishing.delete(id));
+      finishing.set(id, job);
     }
-
-    const { summary, seed } = await brainstormSvc.sessionSummary(id);
-    // Номер следующей сессии — максимум по всем сессиям кампании: поле sessionNumber,
-    // а для сессий без него (созданных ИИ/вручную) — число из названия «Сессия N…».
-    const sessionNum = (d: { title: string; fields?: Record<string, unknown> }): number => {
-      if (typeof d.fields?.sessionNumber === "number") return d.fields.sessionNumber;
-      const m = /^сессия\s+(\d+)/i.exec(d.title.trim());
-      return m ? Number(m[1]) : 0;
-    };
-    const sessions = documentsSvc.listByCampaign(sess.campaignId).filter((d) => d.type === "session");
-    // Сессии без номера (авторские названия вроде «Испытание Шпигельгрунда») дают 0 —
-    // страхуемся количеством сессий, чтобы следующая после такой не стала «Сессией 1».
-    const nextNum = Math.max(sessions.length, ...sessions.map(sessionNum)) + 1;
-    const md = [
-      "## Цель сессии", "",
-      "## Что было в прошлый раз", summary || "",
-      "## Запланированные моменты", seed || "",
-      "## NPC и локации", "",
-      "## Заметки и что доделать", "",
-    ].join("\n");
-
-    const created = documentsSvc.create({
-      campaignId: sess.campaignId,
-      type: "session",
-      title: `Сессия ${nextNum}`,
-      contentJson: textToDoc(md),
-      fields: { sessionNumber: nextNum, prevSessionId: id },
-    });
-    // Помечаем текущую сыгранной, сохраняем сводку и связь на следующую.
-    documentsSvc.update(id, { status: "played", fields: { ...sess.fields, summary, nextSessionId: created.id } });
-    return reply.code(201).send(created);
+    const next = await job;
+    if (!next) return reply.code(404).send({ error: "Сессия или кампания больше недоступна. Обновите список документов." });
+    return reply.code(first ? 201 : 200).send(next);
   });
-
 }

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ const { useCampaignMock } = vi.hoisted(() => ({ useCampaignMock: vi.fn() }));
 vi.mock("./shared.js", () => ({ useCampaign: useCampaignMock }));
 vi.mock("../../api/systems.js");
 vi.mock("../../api/client.js", () => ({
-  api: { llmUsage: vi.fn(), llmConfig: vi.fn(), llmModels: vi.fn(), updateCampaign: vi.fn() },
+  api: { sheetPreview: vi.fn(), llmUsage: vi.fn(), llmConfig: vi.fn(), llmModels: vi.fn(), updateCampaign: vi.fn() },
 }));
 
 const campaign: Campaign = {
@@ -210,4 +210,75 @@ describe("ManageCampaign: быстрая модель", () => {
     expect(screen.queryByRole("checkbox", { name: /Режим Fast/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Быстрая модель")).not.toBeInTheDocument();
   });
+});
+
+describe("Листы при смене системы", () => {
+  function prepareTransfer() {
+    const current = { ...campaign, systemId: "old" };
+    useCampaignMock.mockReturnValue({ campaignId: current.id, campaign: current, reloadCampaign: vi.fn(), reload: vi.fn() });
+    const base = { key: null, status: "ready" as const, builtin: false, edition: "", ruleCount: 0, updatedAt: "" };
+    vi.mocked(systemsApi.list).mockResolvedValue([{ ...base, id: "old", name: "Остров" }, { ...base, id: "new", name: "Копия" }]);
+    vi.mocked(api.sheetPreview).mockResolvedValue({ sourceId: "old", targetId: "new", revision: "rev", cards: [
+      { id: "pc", title: "Рита", pairs: ["Хиты → Жизнь · 4"], skipped: ["Сила → Сила · уже заполнено"] },
+      { id: "npc", title: "Лис", pairs: ["Хиты → Жизнь · 8"], skipped: [] },
+    ] });
+    vi.mocked(api.updateCampaign).mockResolvedValue({ ...current, systemId: "new" });
+    renderPage();
+  }
+
+  it.each([true, false])("показывает сравнение до записи, можно отказаться или перенести выбранные листы (%s)", async (copy) => {
+    prepareTransfer();
+    await screen.findByRole("option", { name: "Копия" });
+    const select = screen.getByLabelText("Система для правил и ИИ");
+    await userEvent.selectOptions(select, "new");
+    expect(await screen.findByText("Хиты → Жизнь · 4")).toBeVisible();
+    expect(screen.getByText(/уже заполнено/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    expect(select).toHaveValue("old");
+    expect(api.updateCampaign).not.toHaveBeenCalled();
+    await userEvent.selectOptions(select, "new");
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Лис" }));
+    await userEvent.click(screen.getByRole("button", { name: copy ? "Перенести совместимые поля" : "Начать с пустыми" }));
+    expect(api.updateCampaign).toHaveBeenCalledWith("c1", {
+      systemId: "new", system: null, sheetTransfer: { sourceId: "old", revision: "rev", selected: copy ? ["pc"] : [] },
+    });
+    expect(select).toHaveValue("new");
+  });
+});
+
+it("при смене сервиса убирает даже введённый ключ и список старых моделей", async () => {
+  useCampaignMock.mockReturnValue({ campaignId: "c1", reloadCampaign: vi.fn(),
+    campaign: { ...campaign, llmProvider: "openai", llmSettings: { hasApiKey: true, baseUrl: "https://host/v1" } } });
+  vi.mocked(api.llmModels).mockResolvedValue({ models: ["old"] });
+  renderPage();
+  await screen.findByRole("option", { name: "old" });
+  fireEvent.change(screen.getByLabelText("API-ключ"), { target: { value: "private" } });
+  fireEvent.change(screen.getByLabelText(/Base URL/), { target: { value: "https://host:444/v1" } });
+  expect(screen.getByLabelText("API-ключ")).toHaveValue("");
+  expect(screen.getByText(/Введите новый API-ключ/)).toBeVisible();
+  expect(screen.queryByRole("option", { name: "old" })).toBeNull();
+  await waitFor(() => expect(api.updateCampaign).toHaveBeenCalledWith("c1", {
+    llmSettings: { baseUrl: "https://host:444/v1" },
+  }), { timeout: 2500 });
+  expect(api.llmModels).toHaveBeenCalledTimes(1);
+});
+
+it.each([["Codex", "gpt-6-luna"], ["Claude Code", "sonnet"]])("управляет основной моделью %s независимо от API", async (name, model) => {
+  vi.mocked(api.llmConfig).mockResolvedValue({ cli: { name, command: name === "Codex" ? "codex" : "claude",
+    supportsModel: true, supportsFastMode: name === "Codex" } });
+  useCampaignMock.mockReturnValue({ campaignId: "c1", reloadCampaign: vi.fn(),
+    campaign: { ...campaign, llmSettings: { model: "api-only" } } });
+  renderPage();
+  const select = await screen.findByLabelText("Основная модель");
+  expect(select).toHaveValue("");
+  const saved = (settings: object) => waitFor(() =>
+    expect(api.updateCampaign).toHaveBeenLastCalledWith("c1", { llmSettings: { model: "api-only", ...settings } }),
+    { timeout: 2500 });
+  await userEvent.selectOptions(select, model);
+  await saved({ cliModel: model });
+  await userEvent.selectOptions(select, "Другая модель…");
+  fireEvent.change(screen.getByLabelText("Основная модель, своё название"), { target: { value: "--my model" } });
+  await saved({ cliModel: "mymodel" });
+  await userEvent.selectOptions(select, "");
+  await saved({});
 });

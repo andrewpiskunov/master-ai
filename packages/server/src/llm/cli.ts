@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { CompleteInput, FastLlmSettings } from "@master-ai/shared";
 import { type CompleteOptions, type LLMProvider, LlmError, estimateTokens } from "./provider.js";
-import { cliSupportsModel, forFastTasks, type CliLaunch } from "./cli-args.js";
+import { cliSupportsModel, forFastTasks, withMainModel, type CliLaunch } from "./cli-args.js";
 import { prepareCliImages, renderPrompt } from "./cli-images.js";
 export { renderPrompt } from "./cli-images.js";
 
@@ -16,6 +16,11 @@ export interface CliProviderConfig extends CliLaunch {
 
 export class CliProvider implements LLMProvider {
   constructor(private config: CliProviderConfig) {}
+
+  withModel(model: string): LLMProvider {
+    const launch = withMainModel(this.config, model);
+    return launch === this.config ? this : new CliProvider({ ...this.config, ...launch, model });
+  }
 
   forFastTasks(settings: FastLlmSettings): LLMProvider {
     if (!cliSupportsModel(this.config.command)) return this;

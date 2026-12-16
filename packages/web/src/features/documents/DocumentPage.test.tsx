@@ -167,7 +167,7 @@ it("keeps a new avatar when an earlier tag save response arrives late", async ()
   vi.mocked(api.getDocument).mockResolvedValue({ ...locationDoc, avatar: portrait });
   vi.mocked(api.documentImages).mockResolvedValue([portrait, tower]);
   vi.mocked(api.imageGenerationStatus).mockResolvedValue({ running: false, error: null });
-  vi.mocked(api.updateDocument).mockImplementation(() => new Promise((resolve) => { finishTag = resolve; }));
+  vi.mocked(api.updateDocument).mockResolvedValue(locationDoc).mockImplementationOnce(() => new Promise((resolve) => { finishTag = resolve; }));
   vi.mocked(api.setDocumentAvatar).mockResolvedValue({ ...locationDoc, avatar: tower, fields: { ...locationDoc.fields, avatarImageId: tower.id } });
   renderAt("d1");
   await userEvent.click(await screen.findByRole("button", { name: "Добавить тег" }));
@@ -181,7 +181,7 @@ it("keeps a new avatar when an earlier tag save response arrives late", async ()
   expect(screen.getByText("новый")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Добавить тег" }));
   await userEvent.type(screen.getByPlaceholderText("Тег…"), "ещё{Enter}");
-  expect(api.updateDocument).toHaveBeenLastCalledWith("d1", expect.objectContaining({ fields: expect.objectContaining({ avatarImageId: tower.id }) }));
+  expect(api.updateDocument).toHaveBeenLastCalledWith("d1", expect.objectContaining({ fields: { tags: ["сохранено", "новый", "ещё"] } }));
 });
 
 it("keeps the selected avatar when an earlier type change response arrives late", async () => {

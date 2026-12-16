@@ -11,6 +11,7 @@ export interface CompleteOptions {
 export interface LLMProvider {
   complete(input: CompleteInput, opts?: CompleteOptions): AsyncIterable<string>;
   // Тот же провайдер, настроенный на короткие задачи. Нет метода — отдельной настройки нет.
+  withModel?(model: string): LLMProvider;
   forFastTasks?(settings: FastLlmSettings): LLMProvider;
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Trash2, Check, Loader, Download, Upload } from "lucide-react";
+import { llmOrigin, type SheetPreview } from "@master-ai/shared";
 import type { CliProviderInfo, LlmProviderKind, LlmSettings, LlmUsageStats, Realism } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { fmtDuration, fmtTokens, plural } from "../../lib/format.js";
@@ -9,6 +10,7 @@ import { Modal } from "../../ui/Modal.js";
 import { ModelSelect, type ModelOption } from "../../ui/ModelSelect.js";
 import { useGoBack } from "../../hooks/useGoBack.js";
 import { useCampaign } from "./shared.js";
+import { SheetTransferDialog } from "./SheetTransferDialog.js";
 import { SystemSelect } from "../systems/SystemSelect.js";
 
 // Русские подписи фич в статистике расхода токенов.
@@ -27,7 +29,7 @@ const FEATURE_LABELS: Record<string, string> = {
   quick: "Быстрые задачи (продолжение текста, названия)",
 };
 
-// Готовые варианты быстрой модели. Короткие имена Claude Code всегда ведут на свежую версию.
+// Готовые варианты моделей CLI. Короткие имена Claude Code всегда ведут на свежую версию.
 const CLI_MODELS: Record<string, ModelOption[]> = {
   "Claude Code": [
     { id: "haiku", note: "самая быстрая" }, { id: "sonnet", note: "баланс скорости и качества" },
@@ -44,10 +46,11 @@ const DEFAULT_API_MODEL = "gpt-4o-mini";
 type FastProvider = "same" | LlmProviderKind;
 
 // Настройки нейросети из полей формы. Пустой ключ не отправляем: сервер оставит сохранённый.
-function buildLlmSettings(form: { key: string; model: string; baseUrl: string; fastProvider: FastProvider; fastModel: string; fastMode: boolean }): LlmSettings {
+function buildLlmSettings(form: { key: string; model: string; cliModel: string; baseUrl: string; fastProvider: FastProvider; fastModel: string; fastMode: boolean }): LlmSettings {
   const key = form.key.trim(), model = form.model.trim(), baseUrl = form.baseUrl.trim();
   return {
     ...(model ? { model } : {}),
+    ...(form.cliModel ? { cliModel: form.cliModel } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(form.fastProvider !== "same" ? { fast: {
       provider: form.fastProvider,
@@ -73,6 +76,7 @@ export function ManageCampaign() {
   const [name, setName] = useState("");
   const [system, setSystem] = useState("");
   const [systemId, setSystemId] = useState("");
+  const [preview, setPreview] = useState<SheetPreview>();
   const [savingSystem, setSavingSystem] = useState(false);
   const [description, setDescription] = useState("");
   const [realism, setRealism] = useState<Realism>("balanced");
@@ -80,6 +84,8 @@ export function ManageCampaign() {
   const [llmProvider, setLlmProvider] = useState<LlmProviderKind>("cli");
   const [cliProvider, setCliProvider] = useState<CliProviderInfo | null>(null);
   const [llmKey, setLlmKey] = useState("");
+  const [cliModel, setCliModel] = useState("");
+  const [keyReset, setKeyReset] = useState(false);
   const [llmModel, setLlmModel] = useState("");
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [fastProvider, setFastProvider] = useState<FastProvider>("same");
@@ -131,18 +137,21 @@ export function ManageCampaign() {
     setName(campaign.name);
     setSystem(campaign.system ?? "");
     setSystemId(campaign.systemId ?? "");
+    setPreview(undefined);
     setDescription(campaign.description ?? "");
     setRealism(campaign.realism);
     setLlmProvider(campaign.llmProvider ?? "cli");
-    const { model = "", baseUrl = "", fast } = campaign.llmSettings;
+    const { model = "", cliModel = "", baseUrl = "", fast } = campaign.llmSettings;
     setLlmKey("");
     setLlmModel(model);
+    setCliModel(cliModel);
+    setKeyReset(false);
     setLlmBaseUrl(baseUrl);
     setFastProvider(fast?.provider ?? "same");
     setFastModel(fast?.model ?? "");
     setFastMode(!!fast?.fastMode);
     savedRef.current = { name: campaign.name, system: campaign.system ?? "", description: campaign.description ?? "" };
-    savedLlmRef.current = JSON.stringify(buildLlmSettings({ key: "", model, baseUrl, fastProvider: fast?.provider ?? "same", fastModel: fast?.model ?? "", fastMode: !!fast?.fastMode }));
+    savedLlmRef.current = JSON.stringify(buildLlmSettings({ key: "", model, cliModel, baseUrl, fastProvider: fast?.provider ?? "same", fastModel: fast?.model ?? "", fastMode: !!fast?.fastMode }));
   }, [campaign]);
 
   const saveLlmSettings = useCallback(async (next: LlmSettings) => {
@@ -166,8 +175,8 @@ export function ManageCampaign() {
 
   // Список моделей API берём у самого сервиса, когда ключ и адрес уже сохранены.
   const usesApi = llmProvider === "openai" || fastProvider === "openai";
-  const keySaved = !!campaign?.llmSettings.hasApiKey;
   const savedBaseUrl = campaign?.llmSettings.baseUrl;
+  const keySaved = !!campaign?.llmSettings.hasApiKey && !!llmOrigin(llmBaseUrl) && llmOrigin(savedBaseUrl) === llmOrigin(llmBaseUrl);
   useEffect(() => {
     setApiModels([]);
     setModelsError("");
@@ -181,11 +190,11 @@ export function ManageCampaign() {
   // Автосохранение полей нейросети (ключ, модели, base URL) — с задержкой, как остальные поля.
   useEffect(() => {
     if (!campaignId || initedRef.current !== campaignId) return;
-    const next = buildLlmSettings({ key: llmKey, model: llmModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode });
+    const next = buildLlmSettings({ key: llmKey, model: llmModel, cliModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode });
     if (JSON.stringify(next) === savedLlmRef.current) return;
     const timer = setTimeout(() => { void saveLlmSettings(next); }, 700);
     return () => clearTimeout(timer);
-  }, [llmKey, llmModel, llmBaseUrl, fastProvider, fastModel, fastMode, campaignId, saveLlmSettings]);
+  }, [llmKey, llmModel, cliModel, llmBaseUrl, fastProvider, fastModel, fastMode, campaignId, saveLlmSettings]);
 
   // Переключатели сохраняем сразу; модель и режим Fast у другого провайдера свои, поэтому сбрасываем.
   function pickFastProvider(p: FastProvider) {
@@ -193,17 +202,17 @@ export function ManageCampaign() {
     setFastProvider(p);
     setFastModel("");
     setFastMode(false);
-    void saveLlmSettings(buildLlmSettings({ key: llmKey, model: llmModel, baseUrl: llmBaseUrl, fastProvider: p, fastModel: "", fastMode: false }));
+    void saveLlmSettings(buildLlmSettings({ key: llmKey, model: llmModel, cliModel, baseUrl: llmBaseUrl, fastProvider: p, fastModel: "", fastMode: false }));
   }
 
   function toggleFastMode(on: boolean) {
     setFastMode(on);
-    void saveLlmSettings(buildLlmSettings({ key: llmKey, model: llmModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode: on }));
+    void saveLlmSettings(buildLlmSettings({ key: llmKey, model: llmModel, cliModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode: on }));
   }
 
   function removeLlmKey() {
     setLlmKey("");
-    void saveLlmSettings({ ...buildLlmSettings({ key: "", model: llmModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode }), apiKey: "" });
+    void saveLlmSettings({ ...buildLlmSettings({ key: "", model: llmModel, cliModel, baseUrl: llmBaseUrl, fastProvider, fastModel, fastMode }), apiKey: "" });
   }
 
   // Выбор нейросети применяем сразу (как тумблер).
@@ -218,20 +227,35 @@ export function ManageCampaign() {
     }
   }
 
-  async function pickSystem(id: string) {
+  async function pickSystem(id: string, selected?: string[]) {
     if (!campaignId) return;
     setSavingSystem(true);
     setSaveState("saving");
     try {
-      const updated = await api.updateCampaign(campaignId, { systemId: id || null, system: system.trim() || null });
+      let plan = preview;
+      if (!plan && systemId && id && systemId !== id) {
+        plan = await api.sheetPreview(campaignId, systemId, id);
+      }
+      if (plan?.cards.length && !selected) {
+        setPreview(plan);
+        setSaveState("idle");
+        return;
+      }
+      const updated = await api.updateCampaign(campaignId, {
+        systemId: id || null, system: system.trim() || null,
+        ...(plan && { sheetTransfer: { sourceId: plan.sourceId, revision: plan.revision, selected: selected ?? [] } }),
+      });
+      setPreview(undefined);
       setSystemId(updated.systemId ?? "");
       savedRef.current.system = updated.system ?? "";
       setSystem(savedRef.current.system);
       setSaveState("saved");
       reloadCampaign();
-    } catch {
+    } catch (error) {
+      setPreview(undefined);
       setSaveState("idle");
-      showToast("Не удалось выбрать систему. Обновите страницу и попробуйте снова.");
+      showToast(error instanceof Error && "status" in error && error.status === 409
+        ? error.message : "Не удалось выбрать систему. Обновите страницу и попробуйте снова.");
     } finally {
       setSavingSystem(false);
     }
@@ -300,8 +324,16 @@ export function ManageCampaign() {
         id="mc-llm-base"
         placeholder="https://api.openai.com/v1 — или совместимый API (OpenRouter, локальная модель)"
         value={llmBaseUrl}
-        onChange={(e) => setLlmBaseUrl(e.target.value)}
+        onChange={(e) => {
+          const value = e.target.value;
+          if (!llmOrigin(value) || llmOrigin(llmBaseUrl) !== llmOrigin(value)) {
+            if (keySaved || llmKey.trim()) setKeyReset(true);
+            setLlmKey("");
+          }
+          setLlmBaseUrl(value);
+        }}
       />
+      {keyReset && !keySaved && !llmKey.trim() && <p role="status">Адрес сервиса изменился. Введите новый API-ключ.</p>}
       <p className="muted manage-hint">
         Ключ хранится локально в базе этого приложения и никуда, кроме выбранного API, не отправляется.
         {!keySaved && !llmKey.trim() && ` Пока ключ не заполнен, используется ${cliProvider?.name ?? "локальный CLI"}.`}
@@ -332,7 +364,9 @@ export function ManageCampaign() {
         </div>
         <label htmlFor="mc-name">Название</label>
         <input id="mc-name" value={name} onChange={(e) => setName(e.target.value)} />
-        <SystemSelect value={systemId} onChange={pickSystem} disabled={savingSystem || !campaign} />
+        <SystemSelect value={systemId} onChange={pickSystem} disabled={savingSystem || !!preview || !campaign} />
+        {preview && <SheetTransferDialog preview={preview} busy={savingSystem} onCancel={() => setPreview(undefined)}
+          onChoose={(ids) => void pickSystem(preview.targetId, ids)} />}
         <label htmlFor="mc-system">Подпись системы в каталоге</label>
         <input
           id="mc-system"
@@ -382,11 +416,16 @@ export function ManageCampaign() {
           </button>
         </div>
         {llmProvider === "cli" ? (
-          <p className="muted manage-hint">
-            {cliProvider
-              ? `Локальный ${cliProvider.name}: запускается командой «${cliProvider.command}» на этой машине. Авторизация настраивается в CLI.`
-              : "Локальный CLI, настроенный на сервере."}
-          </p>
+          <>
+            {cliProvider?.supportsModel && <ModelSelect id="mc-cli-model" label="Основная модель"
+              emptyLabel="Из настроек CLI" value={cliModel} models={CLI_MODELS[cliProvider.name] ?? []}
+              onChange={(model) => setCliModel(model.replace(/^-+|\s/g, ""))} />}
+            <p className="muted manage-hint">
+              {cliProvider
+                ? `Локальный ${cliProvider.name}: запускается командой «${cliProvider.command}» на этой машине. Авторизация настраивается в CLI.`
+                : "Локальный CLI, настроенный на сервере."}
+            </p>
+          </>
         ) : (
           <>
             <ModelSelect id="mc-llm-model" label="Модель" emptyLabel={`По умолчанию (${DEFAULT_API_MODEL})`}

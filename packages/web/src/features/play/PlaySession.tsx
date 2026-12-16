@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useImageDeletion } from "../images/image-deletions.js";
 import { useNavigate, useParams } from "react-router-dom";
 import { X, ArrowLeft, ArrowRight, Pin, Eye, EyeOff, Monitor, Image } from "lucide-react";
-import { combatRosterPrompt, gameLogText, getDocumentType, parseCombat, type Campaign, type Document, type LiveEvent } from "@master-ai/shared";
+import { MAX_COMBAT_REPLY, combatRosterPrompt, gameLogText, getDocumentType, parseCombat, type Campaign, type Document, type LiveEvent } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { streamComplete } from "../../api/stream.js";
 import { useToast } from "../../ui/toast.js";
@@ -14,7 +14,7 @@ import { blockKey, parseAssistant, type NewEntity } from "../assistant/assistant
 import { CombatTracker } from "./CombatTracker.js";
 import { addFromChat } from "./combat-cards.js";
 import { SheetSummary } from "../documents/CharacterSheet.js";
-import { loadAfterSave, saveFields } from "../documents/field-saves.js";
+import { loadAfterSave, saveFields, waitForFields } from "../documents/field-saves.js";
 import { useDefinition } from "../systems/useDefinition.js";
 import { TypeTag, TypeBadge } from "../campaigns/shared.js";
 import { prepareMentions, matchMentions, type MentionItem } from "../../lib/mentions.js";
@@ -86,8 +86,10 @@ export function PlaySession() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [doc, setDoc] = useState<Document | null>(null);
-  // Единый писатель полей документа: читает всегда свежий ref, поэтому лог, пины
-  // и прочее не затирают друг друга (fields сохраняется целиком).
+  const [resolving, setResolving] = useState(false);
+  const [conflict, setConflict] = useState<{ combat: unknown } | null>(null);
+  const rosterRequest = useRef<AbortController>();
+  const conflictRef = useRef(false);
   const docRef = useRef<Document | null>(null);
   docRef.current = doc;
   const [docs, setDocs] = useState<Document[]>([]);
@@ -129,6 +131,11 @@ export function PlaySession() {
     if (!documentId) return;
     let current = true;
     setDoc(null);
+    setConflict(null);
+    conflictRef.current = false;
+    setNextBusy(false);
+    setCombatAiBusy(false);
+    rosterRequest.current?.abort();
     setLiveEvents([]);
     setView({ stack: [], idx: -1 });
     setProposed({});
@@ -138,7 +145,7 @@ export function PlaySession() {
     loadAfterSave(documentId).then((d) => {
       if (current) setDoc(d);
     }).catch(() => { if (current) showToast("Не удалось загрузить сессию"); });
-    return () => { current = false; };
+    return () => { current = false; rosterRequest.current?.abort(); };
   }, [documentId, showToast]);
 
   useEffect(() => {
@@ -152,31 +159,61 @@ export function PlaySession() {
     return () => { current = false; };
   }, [campaignId]);
 
-  // Единый писатель полей: мерджит с актуальным doc.fields и сохраняет целиком.
-  const patchFields = useCallback(async (partial: Record<string, unknown>, contentJson?: unknown): Promise<boolean> => {
+  const patchFields = useCallback(async (partial: Document["fields"], contentJson?: unknown, rosterVersion?: string) => {
     const base = docRef.current;
-    if (!base || !documentId || base.id !== documentId) return false;
-    const fields = { ...base.fields, ...partial };
-    const patch = contentJson === undefined ? { fields } : { fields, contentJson };
-    const draft = { ...base, ...patch };
-    docRef.current = draft;
-    setDoc(draft);
+    if (!base || !documentId || base.id !== documentId || !imageScope.active) return false;
+    const expectedFields = Object.fromEntries(Object.keys(partial).map((key) => [key, base.fields[key]]));
+    const draft = { ...base, fields: { ...base.fields, ...partial }, ...(contentJson !== undefined && { contentJson }) };
+    if (rosterVersion === undefined) {
+      docRef.current = draft;
+      setDoc(draft);
+    }
     try {
-      const u = await saveFields(documentId, patch);
-      if (docRef.current === draft) {
-        setDoc(u);
-        docRef.current = u;
+      const updated = await saveFields(documentId, {
+        fields: partial, expectedUpdatedAt: rosterVersion ?? base.updatedAt,
+        ...(rosterVersion === undefined && { expectedFields }),
+        ...(contentJson !== undefined && { contentJson }),
+      });
+      if (docRef.current === (rosterVersion === undefined ? draft : base) && imageScope.active) {
+        docRef.current = updated;
+        setDoc(updated);
       }
       return true;
-    } catch {
-      if (docRef.current === draft) {
-        docRef.current = base;
-        setDoc(base);
+    } catch (error) {
+      if (!imageScope.active) return false;
+      const stale = error && typeof error === "object" && "status" in error && error.status === 409;
+      if (stale && "combat" in partial && rosterVersion === undefined) {
+        conflictRef.current = true;
+        setConflict({ combat: docRef.current?.fields.combat });
+      } else {
+        if (docRef.current === draft) {
+          docRef.current = base;
+          setDoc(base);
+        }
+        showToast(stale ? "Сессия изменилась в другом окне. Обновите данные и повторите действие." :
+          "Не удалось сохранить сессию. Повторите изменение.");
       }
-      showToast("Не удалось сохранить сессию. Повторите изменение.");
       return false;
     }
-  }, [documentId, showToast]);
+  }, [documentId, imageScope, showToast]);
+
+  async function resolveCombat(keep: boolean) {
+    if (!documentId || !conflict || resolving) return;
+    setResolving(true);
+    try {
+      const latest = await loadAfterSave(documentId);
+      if (!imageScope.active) return;
+      docRef.current = latest;
+      setDoc(latest);
+      if (keep && !await patchFields({ combat: conflict.combat })) return;
+      setConflict(null);
+      conflictRef.current = false;
+    } catch {
+      showToast("Не удалось загрузить бой. Проверьте соединение и повторите выбор.");
+    } finally {
+      setResolving(false);
+    }
+  }
 
   const refreshImages = useCallback(async () => {
     if (!imageScope.active || imageScopeRef.current !== imageScope) return;
@@ -185,23 +222,20 @@ export function PlaySession() {
     const version = ++imageRefreshVersion.current;
     setImagesRevision((value) => value + 1);
     try {
-      const updated = await api.listCampaignDocuments(campaignId);
+      const base = docRef.current;
+      const [updated, freshCampaign] = await Promise.all([
+        api.listCampaignDocuments(campaignId), api.getCampaign(campaignId).catch(() => undefined),
+      ]);
       if (!imageScope.active || imageScopeRef.current !== imageScope || version !== imageRefreshVersion.current || docRef.current?.id !== sessionId || docRef.current.campaignId !== campaignId) return;
       setDocs(updated);
+      if (freshCampaign) setCampaign(freshCampaign);
       const session = updated.find((item) => item.id === sessionId);
-      if (session) {
-        setDoc((current) => {
-          if (current?.id !== sessionId) return current;
-          const fields = { ...current.fields };
-          delete fields.avatarImageId;
-          if (typeof session.fields?.avatarImageId === "string") fields.avatarImageId = session.fields.avatarImageId;
-          const next = { ...current, fields, avatar: session.avatar };
-          docRef.current = next;
-          return next;
-        });
+      if (session && base === docRef.current && !waitForFields(sessionId) && !conflict) {
+        docRef.current = session;
+        setDoc(session);
       }
     } catch { if (imageScope.active && imageScopeRef.current === imageScope && version === imageRefreshVersion.current) showToast("Не удалось обновить изображения сущностей"); }
-  }, [campaignId, documentId, imageScope, showToast]);
+  }, [campaignId, conflict, documentId, imageScope, showToast]);
 
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") void refreshImages(); };
@@ -319,9 +353,12 @@ export function PlaySession() {
   // Собрать участников боя из чата ИИ-мастера + текста сессии через ИИ.
   async function aiFillCombat() {
     if (!doc || !documentId || combatAiBusy) return;
+    const request = new AbortController();
+    rosterRequest.current = request;
     setCombatAiBusy(true);
     try {
       const conv = await api.getDocumentConversation(documentId).catch(() => []);
+      if (request.signal.aborted) return;
       const chat2 = conv.map((m) => `${m.role === "user" ? "Мастер" : "ИИ"}: ${m.content}`).join("\n");
       let out = "";
       await streamComplete(
@@ -330,18 +367,25 @@ export function PlaySession() {
           messages: [{ role: "user", content: `Текст сессии:\n${pmText(doc.contentJson).trim()}\n\nЛог за столом:\n${gameLogText(chat.messages, liveEvents) || "(пусто)"}\n\nЧат с ИИ-мастером:\n${chat2 || "(пусто)"}` }],
           campaignId,
         },
-        (c) => { out += c; },
+        (c) => {
+          if (out.length + c.length > MAX_COMBAT_REPLY) {
+            request.abort();
+            showToast("Слишком большой состав боя. Добавьте участников вручную.");
+          } else out += c;
+        },
+        request.signal,
       );
-      if (!imageScope.active || docRef.current?.id !== documentId) return;
+      if (request.signal.aborted || !imageScope.active || docRef.current?.id !== documentId ||
+          JSON.stringify(docRef.current.fields.combat) !== JSON.stringify(doc.fields.combat)) return;
       const cur = parseCombat(docRef.current.fields.combat, system);
       const { found, added, next } = addFromChat(cur, out, characters, system);
       if (!found) { showToast("ИИ не нашёл участников боя"); return; }
       if (!added) { showToast("Все участники уже в списке"); return; }
-      if (await patchFields({ combat: next })) showToast(`Добавлено участников: ${added}`);
+      if (await patchFields({ combat: next }, undefined, doc.updatedAt)) showToast(`Добавлено участников: ${added}`);
     } catch {
-      showToast("Не удалось собрать участников боя");
+      if (!request.signal.aborted) showToast("Не удалось собрать участников боя");
     } finally {
-      setCombatAiBusy(false);
+      if (rosterRequest.current === request) setCombatAiBusy(false);
     }
   }
 
@@ -377,10 +421,19 @@ export function PlaySession() {
   // Завершить сессию: ИИ подводит итоги и создаёт следующую сессию с готовым пересказом.
   async function endAndCreateNext() {
     if (!documentId || nextBusy) return;
+    rosterRequest.current?.abort();
     setNextBusy(true);
     showToast("Подводим итоги сессии и готовим следующую — это может занять до минуты…");
     try {
+      await waitForFields(documentId);
       const next = await api.nextSession(documentId);
+      await waitForFields(documentId);
+      if (!imageScope.active) return;
+      if (conflictRef.current) {
+        setNextBusy(false);
+        showToast("Следующая сессия готова. Разрешите конфликт боя перед переходом.");
+        return;
+      }
       showToast(`Создана «${next.title}» — итоги и пересказ готовы`);
       navigate(`/campaigns/${campaignId}/documents/${next.id}`, { replace: true });
     } catch {
@@ -411,7 +464,7 @@ export function PlaySession() {
           <button type="button" className={`btn-ghost play-playerview${playerView ? " active" : ""}`} onClick={() => { if (tab === "combat") setTab("scenario"); setPlayerView((v) => !v); }} title="Показ игрокам: скрыть секции «только мастер»">
             {playerView ? <Eye size={15} /> : <EyeOff size={15} />} {playerView ? "Показ игрокам" : "Всё видно"}
           </button>
-          <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy} title="Завершить сессию: ИИ подведёт итоги и создаст следующую">
+          <button type="button" className="btn-ghost play-next" onClick={endAndCreateNext} disabled={nextBusy || !!conflict} title="Завершить сессию: ИИ подведёт итоги и создаст следующую">
             {nextBusy ? "Создаём…" : <>Следующая сессия <ArrowRight size={15} /></>}
           </button>
           <button type="button" className="btn-ghost play-exit" onClick={exit}><X size={16} /> Выйти</button>
@@ -449,7 +502,7 @@ export function PlaySession() {
 
         <aside className="play-side">
           {!playerView && (
-            <GameLogPanel messages={chat.messages} onJump={jumpToMessage} onToggleImportant={(id) => void chat.toggleImportant(id)}
+            <GameLogPanel key={doc.id} messages={chat.messages} onJump={jumpToMessage} onToggleImportant={(id) => void chat.toggleImportant(id)}
               events={liveEvents} onEvents={setLiveEvents} />
           )}
           <div className="live-host" ref={setVoicePanel} />
@@ -554,12 +607,21 @@ export function PlaySession() {
                   key={doc.id}
                   system={system}
                   campaignId={campaignId}
+                  sessionId={doc.id}
                   combat={doc.fields?.combat}
-                  onChange={(c) => void patchFields({ combat: c })}
+                  onBeginEnd={() => rosterRequest.current?.abort()}
+                  onChange={(c) => {
+                    if (!c && JSON.stringify(doc.fields.combat) !== JSON.stringify(docRef.current?.fields.combat)) {
+                      showToast("Состав боя изменился. Проверьте его перед завершением.");
+                      return;
+                    }
+                    if (!c || !c.combatants.length) rosterRequest.current?.abort();
+                    void patchFields({ combat: c?.combatants.length ? c : null });
+                  }}
                   candidates={characters}
                   onSaved={(saved) => setDocs((current) => current.map((d) => saved.find((s) => s.id === d.id) ?? d))}
                   onAiFill={aiFillCombat}
-                  aiBusy={combatAiBusy}
+                  aiBusy={combatAiBusy || nextBusy}
                 />}
             </div>
 
@@ -569,6 +631,16 @@ export function PlaySession() {
           </div>
         </aside>
       </div>
+      {conflict && !playerView && <div className="modal-backdrop">
+        <div role="alertdialog" aria-modal="true" aria-label="Бой изменился" className="modal">
+          <h3 className="modal-title">Бой изменился в другом окне</h3>
+          <p>Если оставить свои значения, они заменят весь бой из другого окна.</p>
+          <div className="modal-actions">
+            <button type="button" className="btn-ghost" autoFocus disabled={resolving} onClick={() => void resolveCombat(false)}>Взять свежие</button>
+            <button type="button" className="btn-ghost" disabled={resolving} onClick={() => void resolveCombat(true)}>Оставить мои</button>
+          </div>
+        </div>
+      </div>}
       {editDialog}
     </div>
   );

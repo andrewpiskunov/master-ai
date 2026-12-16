@@ -2,6 +2,7 @@ import type {
   Campaign,
   NewCampaign,
   CampaignPatch,
+  SheetPreview,
   Document,
   NewDocument,
   DocumentTypeDef,
@@ -48,7 +49,12 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-type DocumentPatch = Partial<Pick<Document, "type" | "title" | "status" | "contentJson" | "fields">> & { expectedUpdatedAt?: string };
+type DocumentPatch = Partial<Pick<Document, "type" | "title" | "status" | "contentJson" | "fields">> & {
+  expectedUpdatedAt?: string;
+  expectedFields?: Document["fields"];
+  expectedSystemId?: string;
+  combatSource?: { sessionId: string; combatantId: string };
+};
 
 export const api = {
   llmConfig: () => request<LlmRuntimeConfig>("/api/llm/config"),
@@ -58,6 +64,8 @@ export const api = {
   createCampaign: (input: NewCampaign) =>
     request<Campaign>("/api/campaigns", { method: "POST", body: JSON.stringify(input) }),
   getCampaign: (id: string) => request<Campaign>(`/api/campaigns/${id}`),
+  sheetPreview: (id: string, sourceId: string, targetId: string) =>
+    request<SheetPreview>(`/api/campaigns/${id}/sheet-preview?${new URLSearchParams({ sourceId, targetId })}`),
   updateCampaign: (id: string, patch: CampaignPatch) =>
     request<Campaign>(`/api/campaigns/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteCampaign: (id: string) =>
@@ -125,10 +133,10 @@ export const api = {
     request<Document>(`/api/documents/${docId}/next-session`, { method: "POST" }),
   getDocumentConversation: (docId: string) =>
     request<ConversationMessage[]>(`/api/documents/${docId}/conversation`),
-  addDocumentMessage: (docId: string, role: "user" | "assistant", content: string) =>
+  addDocumentMessage: (docId: string, role: "user" | "assistant", content: string, journal = false) =>
     request<ConversationMessage>(`/api/documents/${docId}/conversation/messages`, {
       method: "POST",
-      body: JSON.stringify({ role, content }),
+      body: JSON.stringify({ role, content, ...(journal && { journal }) }),
     }),
   // Серверная генерация помощника документа: старт / статус / остановка.
   // opts.mode="game" + opts.meta — игровой чат режима игры (актор действия).

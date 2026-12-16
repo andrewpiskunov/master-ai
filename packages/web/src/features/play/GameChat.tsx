@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { BookOpen, Crown, Lock, Plus, Send, Shield, Square, Star, Trash2, User } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Check, Crown, Lock, Pencil, Plus, Send, Shield, Square, Star, Trash2, User, X } from "lucide-react";
 import { dedupeGameTail, extractLogBlock, mergeGameLog, parseGameSections, stripChoicePrompts, type LiveEvent, type MessageMeta, type ImageAttachment } from "@master-ai/shared";
+import "./GameChat.css";
 import { liveApi } from "../../api/live.js";
 import type { UpdateEvents } from "../live/useVoice.js";
 import { ImageAttachments } from "../images/ImageAttachments.js";
@@ -20,7 +21,7 @@ export interface Actor { kind: "pc" | "npc" | "master"; id: string | null; name:
 export interface GameMsg { id?: string; role: "user" | "assistant"; content: string; createdAt?: string; meta?: MessageMeta }
 
 const MASTER: Actor = { kind: "master", id: null, name: "Мастер" };
-// У маршрута добавления сообщения нет метаданных. Метка остаётся после перезагрузки.
+// Старые записи журнала помечены префиксом в тексте.
 const voiceNote = "Подсказка мастеру · голос\n\n";
 const voiceLog = "Запись журнала · голос\n\n";
 
@@ -134,12 +135,12 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
     if (busy || sendingRef.current) return false;
     sendingRef.current = true;
     try {
-      const note = await api.addDocumentMessage(docId, "user", (logTitle ? voiceLog : voiceNote) + text);
       const saved = logTitle
-        ? await api.updateMessageMeta(note.id, { log: { title: logTitle, important: false } })
-        : note;
+        ? await api.addDocumentMessage(docId, "user", logTitle, true)
+        : await api.addDocumentMessage(docId, "user", voiceNote + text);
       if (!scope.alive) return false;
-      setMessages((prev) => [...prev, saved]);
+      const note = logTitle ? { ...saved, meta: { log: { title: logTitle, important: false } } } : saved;
+      setMessages((prev) => [...prev, note]);
       return true;
     } catch {
       return false;
@@ -267,7 +268,7 @@ export function GameChat({
           <p className="chat-empty">Выберите персонажа и опишите его действие — ИИ-мастер ответит. Чип «Мастер» — для вопросов без привязки к персонажу.</p>
         )}
         {chat.messages.map((m, i) => m.role === "user" ? (
-          m.content.startsWith(voiceLog) || (playerView && m.content.startsWith(voiceNote)) ? null :
+          (m.role === "user" && m.meta?.log) || m.content.startsWith(voiceLog) || (playerView && m.content.startsWith(voiceNote)) ? null :
           <div key={m.id ?? `i${i}`} className="msg gmsg-user" data-msg-id={m.id}>
             <div className="msg-role">{m.meta?.actorName ?? "Мастер"}</div>
             <Markdown mentions={feedMentions}>{m.content}</Markdown>
@@ -404,11 +405,41 @@ export function GameLogPanel({ messages, onJump, onToggleImportant, events = [],
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
-  const entries = mergeGameLog(messages.filter((m) => m.id), events).map((entry) => ({
-    ...entry,
-    event: entry.source === "live" ? events.find((e) => e.id === entry.id) : undefined,
-    note: messages.some((m) => m.id === entry.id && m.role === "user"),
-  }));
+  const [offset, setOffset] = useState(0);
+  const [edit, setEdit] = useState<{ id: string; title: string }>();
+  const [saving, setSaving] = useState(false);
+  const { entries, eventIndex } = useMemo(() => {
+    const byId = new Map(events.map((e) => [e.id, e]));
+    const notes = new Set(messages.filter((m) => m.role === "user").map((m) => m.id));
+    const eventIndex = new Map<string, number>();
+    const entries = mergeGameLog(messages.filter((m) => m.id), events).map((entry, index) => {
+      if (entry.source === "live") eventIndex.set(entry.id, index);
+      return { ...entry, event: entry.source === "live" ? byId.get(entry.id) : undefined, note: notes.has(entry.id) };
+    });
+    return { entries, eventIndex };
+  }, [messages, events]);
+  const size = 100;
+  // Новое событие не должно вытолкнуть редактируемую строку за край страницы.
+  const editingIndex = edit && eventIndex.get(edit.id);
+  const pageEnd = Math.max(1, entries.length - offset);
+  const end = editingIndex === undefined ? pageEnd : Math.min(editingIndex + size, Math.max(pageEnd, editingIndex + 1));
+  useEffect(() => {
+    if (edit && editingIndex === undefined) setEdit(undefined);
+  }, [edit, editingIndex]);
+  const start = Math.max(0, end - size);
+
+  async function rename(event: LiveEvent) {
+    const title = edit?.title.trim().replace(/\s+/g, " ");
+    if (saving || !title) return;
+    setSaving(true);
+    setError(false);
+    try {
+      await liveApi.renameEvent(event.sessionId, event.id, title);
+      onEvents?.((prev) => prev.map((e) => e.id === event.id ? { ...e, title } : e));
+      setEdit(undefined);
+    } catch { setError(true); }
+    finally { setSaving(false); }
+  }
 
   async function update(event: LiveEvent, remove = false) {
     setError(false);
@@ -425,23 +456,36 @@ export function GameLogPanel({ messages, onJump, onToggleImportant, events = [],
   }
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries.length]);
+    if (el && !edit) el.scrollTop = el.scrollHeight;
+  }, [entries.length, offset]);
   return (
     <div className="game-log">
-      <div className="game-log-head">Лог событий</div>
+      <div className="game-log-head">Лог событий
+        {start > 0 && <button type="button" className="btn-ghost" disabled={!!edit} onClick={() => setOffset(offset + size)}>Раньше</button>}
+        {offset > 0 && <button type="button" className="btn-ghost" disabled={!!edit} onClick={() => setOffset(offset - size)}>Позже</button>}
+      </div>
       {error && <span role="alert">Не удалось изменить событие. Повторите попытку.</span>}
       <div className="game-log-list" ref={listRef}>
         {entries.length === 0 && <p className="muted game-log-empty">Действия персонажей будут появляться здесь.</p>}
-        {entries.map(({ id, title, important, event, note }) => (
+        {entries.slice(start, end).map(({ id, title, important, event, note }) => (
           <div key={id} className={`game-log-item${important ? " important" : ""}`}>
             <button type="button" className="game-log-star" onClick={() => event ? void update(event) : onToggleImportant(id)}
               title={important ? "Снять пометку важного" : "Пометить важным"}>
               <Star size={13} fill={important ? "currentColor" : "none"} />
             </button>
-            {event || note ? <div className="game-log-title"><small className="muted">{event ? "Речь" : "Подсказка"} · </small>{title}</div> :
+            {event && edit?.id === id ? <form className="game-log-edit"
+              onSubmit={(e) => { e.preventDefault(); void rename(event); }}
+              onKeyDown={(e) => { if (!saving && e.key === "Escape") { setEdit(undefined); setError(false); } }}>
+              <input autoFocus aria-label="Заголовок события" maxLength={200} disabled={saving} value={edit.title}
+                onChange={(e) => setEdit({ id, title: e.target.value })} />
+              <button type="submit" className="game-log-star" disabled={saving || !edit.title.trim()} aria-label="Сохранить заголовок"><Check size={14} /></button>
+              <button type="button" className="game-log-star" disabled={saving} aria-label="Отменить правку"
+                onClick={() => { setEdit(undefined); setError(false); }}><X size={14} /></button>
+            </form> : event || note ? <div className="game-log-title"><small className="muted">{event ? "Речь" : "Подсказка"} · </small>{title}</div> :
               <button type="button" className="game-log-title" onClick={() => onJump(id)} title="Показать в чате">{title}</button>}
-            {event && <button type="button" className="game-log-star" onClick={() => void update(event, true)}
+            {event && !edit && <button type="button" className="game-log-star" onClick={() => setEdit({ id, title })}
+              aria-label={`Изменить событие «${title}»`}><Pencil size={13} /></button>}
+            {event && !edit && <button type="button" className="game-log-star" onClick={() => void update(event, true)}
               aria-label={`Удалить событие «${title}»`}><Trash2 size={13} /></button>}
           </div>
         ))}

@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { llmOrigin, readSheet, sheetTransfer, withSheet, type SheetPreview } from "@master-ai/shared";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { Campaign, CampaignPatch, ImageAttachment, LlmProviderKind, LlmSettings, NewCampaign } from "@master-ai/shared";
 import { campaigns, documents, images, links, proposals, conversations, messages } from "../db/schema.js";
+import { DocumentConflictError, DocumentService } from "./documents.js";
 import { GameSystemService } from "./game-systems.js";
 
 export class InvalidSystemError extends Error {}
@@ -82,7 +84,50 @@ export class CampaignService {
     return rows.map((row) => toCampaign(row.campaign, row.cover as ImageAttachment | null, row.updatedAt));
   }
 
+  sheetPreview(id: string, sourceId: string, targetId: string): SheetPreview {
+    return this.planTransfer(id, sourceId, targetId).preview;
+  }
+
+  private planTransfer(id: string, sourceId: string, targetId: string) {
+    if (this.get(id)?.systemId !== sourceId) throw new DocumentConflictError("Система изменилась. Обновите страницу.");
+    const source = this.systems.ready(sourceId);
+    const target = this.systems.ready(targetId);
+    if (!source || !target || sourceId === targetId) throw new InvalidSystemError("Проверьте выбранные системы.");
+    const rows = this.db.select({
+      id: documents.id, title: documents.title, type: documents.type, fields: documents.fields, updatedAt: documents.updatedAt,
+    }).from(documents).where(and(eq(documents.campaignId, id), inArray(documents.type, ["pc", "npc"]))).all();
+    const changes = new Map<string, { updatedAt: string; fields: Record<string, unknown> }>();
+    const cards = rows.flatMap(({ id, type, title, fields: raw, updatedAt }) => {
+      const fields = JSON.parse(raw);
+      if (!Object.keys(readSheet(fields, sourceId)).length) return [];
+      const { pairs, skipped, values } = sheetTransfer({ type, fields },
+        { id: sourceId, definition: source }, { id: targetId, definition: target });
+      if (pairs.length) changes.set(id, { updatedAt, fields: withSheet(fields, targetId, values) });
+      return [{ id, title, updatedAt, pairs, skipped }];
+    });
+    const revision = createHash("sha256").update(JSON.stringify([sourceId, targetId, source, target, cards])).digest("hex");
+    return { preview: { sourceId, targetId, revision, cards }, changes };
+  }
+
   update(id: string, patch: CampaignPatch): Campaign | undefined {
+    if (patch.sheetTransfer) {
+      const { sheetTransfer: transfer, ...changes } = patch;
+      const targetId = changes.systemId;
+      if (!targetId) throw new InvalidSystemError("Выберите новую систему.");
+      return this.db.transaction(() => {
+        const { sourceId, revision, selected } = transfer;
+        const plan = this.planTransfer(id, sourceId, targetId);
+        if (revision !== plan.preview.revision || selected.some((key) => !plan.changes.has(key))) {
+          throw new DocumentConflictError("Листы изменились. Выберите систему заново и проверьте перенос.");
+        }
+        const docs = new DocumentService(this.db);
+        for (const key of new Set(selected)) {
+          const { fields, updatedAt } = plan.changes.get(key)!;
+          docs.update(key, { fields }, updatedAt);
+        }
+        return this.update(id, changes);
+      });
+    }
     const campaign = this.get(id);
     if (!campaign) return undefined;
     const updates: Partial<CampaignRow> = {};
@@ -94,8 +139,10 @@ export class CampaignService {
     if (patch.realism !== undefined) updates.realism = patch.realism;
     if (patch.llmProvider !== undefined) updates.llmProvider = patch.llmProvider;
     if (patch.llmSettings !== undefined) {
-      // Клиент не знает сохранённый ключ, поэтому его отсутствие в патче — не удаление.
-      const { apiKey = this.llmConfig(id)?.llmSettings.apiKey, ...settings } = patch.llmSettings;
+      const previous = this.llmConfig(id)?.llmSettings;
+      const origin = llmOrigin(patch.llmSettings.baseUrl);
+      const keepKey = origin && origin === llmOrigin(previous?.baseUrl);
+      const { apiKey = keepKey ? previous?.apiKey : undefined, ...settings } = patch.llmSettings;
       updates.llmSettings = JSON.stringify({ ...settings, ...(apiKey?.trim() ? { apiKey: apiKey.trim() } : {}) });
     }
     if (Object.keys(updates).length) {
