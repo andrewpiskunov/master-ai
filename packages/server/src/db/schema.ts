@@ -60,9 +60,9 @@ export const audioTracks = sqliteTable("audio_tracks", {
 
 export const audioLinks = sqliteTable("audio_links", {
   id: text("id").primaryKey(),
-  campaignId: text("campaign_id").notNull(),
-  trackId: text("track_id").notNull(),
-  documentId: text("document_id"),
+  campaignId: text("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+  trackId: text("track_id").notNull().references(() => audioTracks.id, { onDelete: "cascade" }),
+  documentId: text("document_id").references(() => documents.id, { onDelete: "cascade" }),
   relation: text("relation").notNull(),
 });
 

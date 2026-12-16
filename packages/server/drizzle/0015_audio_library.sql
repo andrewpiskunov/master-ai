@@ -19,9 +19,9 @@ CREATE TABLE `audio_tracks` (
 --> statement-breakpoint
 CREATE TABLE `audio_links` (
   `id` text PRIMARY KEY NOT NULL,
-  `campaign_id` text NOT NULL,
-  `track_id` text NOT NULL,
-  `document_id` text,
+  `campaign_id` text NOT NULL REFERENCES `campaigns` (`id`) ON DELETE CASCADE,
+  `track_id` text NOT NULL REFERENCES `audio_tracks` (`id`) ON DELETE CASCADE,
+  `document_id` text REFERENCES `documents` (`id`) ON DELETE CASCADE,
   `relation` text NOT NULL
 );
 --> statement-breakpoint

@@ -1,0 +1,66 @@
+import {
+  AUDIO_GENRES, AUDIO_MOODS, AUDIO_SCENES,
+  type AudioLink, type AudioSceneRequest, type AudioTrack,
+} from "../schemas/audio.js";
+
+export type AudioPick = { track: AudioTrack; score: number; reason: string };
+export type AudioSuggestion = { scene: AudioSceneRequest; tracks: AudioPick[] };
+
+// Связи относятся к одной кампании. Первым в истории идёт текущий трек.
+export function pickAudio(
+  query: Partial<AudioSceneRequest>,
+  tracks: AudioTrack[],
+  links: AudioLink[] = [],
+  history: string[] = [],
+): AudioPick[] {
+  const excluded = new Set(links.filter((l) => l.relation === "excluded").map((l) => l.trackId));
+  const pinned = new Map<string, AudioLink>();
+  for (const link of links) {
+    if (link.relation === "pinned" && (!link.documentId || !pinned.has(link.trackId))) pinned.set(link.trackId, link);
+  }
+  const wantedMoods = new Set(query.moods);
+  const wantedGenres = new Set(query.genres);
+  const result: AudioPick[] = [];
+  for (const track of tracks) {
+    if (excluded.has(track.id)) continue;
+    const { scenes, moods, genres, energy, vocals } = track.tags;
+    let score = 0;
+    const matches: string[] = [];
+    const notes: string[] = [];
+    if (query.scene && scenes.includes(query.scene)) {
+      matches.push(AUDIO_SCENES[query.scene]);
+      score += 8;
+    }
+    for (const mood of wantedMoods) {
+      if (!moods.includes(mood)) continue;
+      matches.push(AUDIO_MOODS[mood]);
+      score += 3;
+    }
+    for (const genre of wantedGenres) {
+      if (!genres.includes(genre)) continue;
+      matches.push(AUDIO_GENRES[genre]);
+      score += 2;
+    }
+    if (query.energy != null && energy != null) {
+      score += 2 - Math.abs(query.energy - energy);
+      matches.push(`энергия ${energy}/5`);
+    }
+    if (matches.length) notes.push(matches.join(", ").toLowerCase());
+    const link = pinned.get(track.id);
+    if (link) {
+      notes.push(link.documentId ? "закреплён за карточкой" : "закреплён за кампанией");
+      score += 4;
+    }
+    const last = history.indexOf(track.id);
+    if (last >= 0 && last < 5) {
+      notes.push("недавно играл");
+      score -= 2 * (5 - last);
+    }
+    if (vocals) {
+      notes.push("есть вокал");
+      score--;
+    }
+    result.push({ track, score, reason: notes.join("; ") || "без совпадений" });
+  }
+  return result.sort((a, b) => b.score - a.score || a.track.id.localeCompare(b.track.id, "en"));
+}
