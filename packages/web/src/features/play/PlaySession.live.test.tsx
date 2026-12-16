@@ -10,6 +10,7 @@ import { PlaySession } from "./PlaySession.js";
 
 vi.mock("../../api/client.js");
 vi.mock("../../api/live.js");
+vi.mock("../../api/speech.js", () => ({ speechApi: { get: async () => ({ settings: null, hasApiKey: false, local: false, fingerprint: null }) } }));
 vi.mock("../../api/stream.js");
 
 it("использует общий журнал для сбора участников без передачи расшифровки", async () => {

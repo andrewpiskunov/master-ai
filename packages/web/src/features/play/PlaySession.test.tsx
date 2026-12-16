@@ -10,6 +10,7 @@ import { ToastProvider } from "../../ui/toast.js";
 
 vi.mock("../../api/client.js");
 vi.mock("../../api/systems.js");
+vi.mock("../../api/speech.js", () => ({ speechApi: { get: async () => ({ settings: null, hasApiKey: false, local: false, fingerprint: null }) } }));
 vi.mock("../../api/stream.js");
 const playerScreen = vi.hoisted(() => ({ image: null, captionVisible: false, error: "", open: vi.fn(), show: vi.fn(), clear: vi.fn() }));
 vi.mock("./usePlayerScreen.js", () => ({ usePlayerScreen: () => playerScreen }));
