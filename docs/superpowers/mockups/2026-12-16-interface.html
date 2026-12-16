@@ -1,0 +1,1920 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MasterAI · Макет интерфейса</title>
+<style>
+:root {
+  color-scheme:dark;
+  --bg:#0b0e14; --bg-2:#0e131c; --surface:#141a24; --surface-2:#1b2230; --surface-3:#222b3b;
+  --border:#273043; --border-soft:#1e2636; --text:#e7eaf0; --text-strong:#f6f8fb; --muted:#a1acc0;
+  --accent:#3b82f6; --accent-soft:#172943; --link:#87b9ff; --accent-fg:#030b18;
+  --success:#63dcad; --warning:#f7c36e; --error:#ff939d;
+  --pc:#a3e635; --npc:#34d399; --location:#f59e0b;
+  --radius:12px; --radius-sm:8px; --control:32px; --primary:36px; --header-h:56px;
+  --body:14px; --small:13px; --section:16px; --title:22px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s6:24px; --s8:32px; --motion:150ms;
+}
+* {box-sizing:border-box;min-width:0;scrollbar-width:thin;scrollbar-color:#394457 transparent}
+body {font:400 var(--body)/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  margin:0;color:var(--text);background:#08090c;height:100dvh;display:flex;overflow:hidden;overflow-wrap:anywhere}
+h1,h2,h3,p,ul {margin:0}
+h1,h2,h3,b,strong {font-weight:600;color:var(--text-strong)}
+h1 {font-size:var(--title);line-height:1.28;letter-spacing:-.02em}
+h2 {font-size:var(--section);line-height:1.4;letter-spacing:-.01em}
+h3 {font-size:var(--body)}
+small,.small,time {font-size:var(--small);line-height:1.45}
+small,.muted,time {color:var(--muted)}
+small {display:block}
+time,.num {font-variant-numeric:tabular-nums}
+svg {display:block;flex:none}
+button,input,textarea {font:inherit;color:inherit;margin:0}
+button {border:0;background:none;cursor:pointer;min-height:var(--control);padding:4px 12px;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:var(--radius-sm);
+  max-width:100%;font-weight:500;line-height:1.35;transition:background var(--motion),color var(--motion),opacity var(--motion)}
+button:hover:not(:disabled),button[aria-expanded=true] {background:var(--surface-3);color:var(--text-strong)}
+button:disabled {cursor:default;color:var(--muted)}
+button.icon {padding:0;width:32px;height:32px;flex:none;color:var(--muted)}
+button.icon:hover {color:var(--text)}
+.outline,.select {box-shadow:inset 0 0 0 1px #344054;background:var(--surface-2)}
+.select {justify-content:space-between;text-align:left;gap:12px;font-weight:400}
+.select svg {color:var(--muted)}
+.primary,.primary:hover:not(:disabled) {background:var(--accent);min-height:var(--primary);padding:4px 16px;
+  color:var(--accent-fg);font-weight:600}
+.primary:hover:not(:disabled) {background:#65a0ff}
+.primary:disabled {background:var(--surface-3);color:var(--muted)}
+.link,.blue,button.blue {color:var(--link)}
+button.link {padding:4px 8px}
+.success,button.success {color:var(--success)}
+.warning,button.warning {color:var(--warning)}
+.error,button.error,button.error:hover:not(:disabled) {color:var(--error)}
+button.error:hover:not(:disabled) {background:#3a212c}
+:focus-visible {outline:2px solid var(--link);outline-offset:2px}
+.field,input:not([type=range]),textarea {background:var(--surface-2);border:1px solid #344054;border-radius:var(--radius-sm);
+  width:100%;min-height:var(--control);padding:4px 12px;line-height:20px}
+textarea {resize:vertical;display:block}
+input::placeholder,textarea::placeholder {color:var(--muted);opacity:1}
+input[type=range] {appearance:none;height:24px;cursor:pointer;flex:1;background:transparent}
+input[type=range]::-webkit-slider-runnable-track {height:4px;border-radius:8px;background:linear-gradient(to right,var(--accent) var(--filled),#414e64 var(--filled))}
+input[type=range]::-webkit-slider-thumb {appearance:none;background:var(--text);width:12px;height:12px;border-radius:50%;margin-top:-4px}
+input[type=range]::-moz-range-track {height:4px;background:#414e64}
+input[type=range]::-moz-range-progress {background:var(--accent)}
+.search {display:flex;align-items:center;gap:12px;color:var(--muted);min-height:40px;padding:4px 12px}
+.search input:not([type=range]) {border:0;outline:0;background:none;color:var(--text);padding:0;flex:1;min-height:24px}
+.search:focus-within,.composer:focus-within {border-color:var(--link)}
+.search .icon {margin:-4px -8px -4px 0}
+input[type=search]::-webkit-search-cancel-button {display:none}
+[hidden] {display:none!important}
+.stack,.page,.col {display:flex;flex-direction:column}
+.stack {gap:var(--s4)}
+.col {gap:var(--s1)}
+.line,.between,.row,.wrap,.bar,.inline,.head,.titlebar {display:flex;align-items:center;gap:8px}
+.inline {display:inline-flex;vertical-align:middle}
+.between,.titlebar {justify-content:space-between;gap:16px}
+.titlebar,.wrap {flex-wrap:wrap}
+.g4 {gap:var(--s1)}.g12 {gap:var(--s3)}.g16 {gap:var(--s4)}.g24 {gap:var(--s6)}.g32 {gap:var(--s8)}
+.flex {flex:1}.full {width:100%}.push {margin-left:auto}.start {align-items:flex-start}
+.grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.rule {height:1px;background:var(--border);flex:none}
+.panel {background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
+.pad {padding:var(--s6)}
+.row {padding:var(--s3) var(--s4);min-height:56px;gap:var(--s3)}
+.row+.row,.split {border-top:1px solid var(--border)}
+.panel>.row:first-child {border-radius:12px 12px 0 0}
+.panel>.row:last-child {border-radius:0 0 12px 12px}
+.panel>.row:only-child {border-radius:12px}
+button.row,.item {width:100%;justify-content:flex-start;text-align:left;font-weight:400;border-radius:0}
+.row.current,.current {background:var(--accent-soft)}
+.label {display:inline-flex;gap:4px;align-items:center;font-size:13px;line-height:20px;
+  padding:0 8px;min-height:24px;background:var(--surface-3);border-radius:8px}
+.label.success {background:#14332e}.label.warning {background:#352c20}.label.blue {background:var(--accent-soft)}
+.dot {width:8px;height:8px;flex:none;border-radius:50%;display:inline-block;background:currentColor}
+.pc {color:var(--pc)}.npc {color:var(--npc)}.location {color:var(--location)}
+.segment {padding:4px;border-radius:var(--radius-sm);background:#10151e;box-shadow:inset 0 0 0 1px var(--border);
+  display:inline-flex;max-width:100%;align-items:stretch;width:fit-content}
+.segment button {min-height:24px;padding:0 12px;color:var(--muted);font-size:13px;flex:auto;border-radius:var(--radius-sm)}
+.segment button[aria-pressed=true] {background:#303b50;color:var(--text-strong)}
+.switch {flex:none;padding:0;width:36px}
+.switch:before {content:"";width:36px;height:20px;border-radius:20px;box-shadow:inset 0 0 0 1px #74819a;
+  background:#384458;transition:background var(--motion)}
+.switch:after {content:"";width:14px;height:14px;background:white;border-radius:50%;position:absolute;
+  transform:translateX(-8px);transition:transform var(--motion)}
+.switch[aria-checked=true]:before {background:var(--accent);box-shadow:none}
+.switch[aria-checked=true]:after {transform:translateX(8px)}
+button.switch:hover:not(:disabled) {background:none;filter:brightness(1.15)}
+.tabs {display:flex;border-bottom:1px solid var(--border);gap:24px;flex-wrap:wrap}
+.tabs button {border-radius:0;min-height:44px;padding:4px;color:var(--muted)}
+.tabs button[aria-pressed=true] {color:var(--text-strong);box-shadow:inset 0 -2px var(--accent)}
+.tabs button:hover:not(:disabled) {background:none}
+.empty {padding:32px 16px;text-align:center;align-items:center;gap:12px}
+.empty>svg {color:var(--muted)}
+.trackbar {height:5px;border-radius:8px;background:#364053;overflow:hidden}
+.trackbar i {display:block;height:100%;background:var(--accent);border-radius:8px;transition:width var(--motion)}
+.skeleton {height:12px;border-radius:8px;background:var(--surface-3)}
+.action {color:var(--muted)}
+@media(hover:hover) and (pointer:fine) {
+  .reveal {opacity:0}
+  .row:hover .reveal,.row:focus-within .reveal,.line:hover>.reveal,.line:focus-within>.reveal {opacity:1}
+}
+/* Навигатор макета */
+#guide {width:224px;flex:none;border-right:1px solid #393942;background:#1a1b20;color:#e3e3e8;
+  padding:24px 12px;overflow:auto;gap:24px;display:flex;flex-direction:column;font-size:13px}
+#guide .kicker {letter-spacing:.1em;color:#c0c0cc;text-transform:uppercase;font-weight:600;padding:0 8px}
+#guide button {text-align:left;font-weight:400;color:#c9c9d2;justify-content:flex-start;gap:12px;padding:4px 8px}
+#guide button:hover {background:#2c2d33}
+#guide button[aria-pressed=true] {background:#3a3b44;color:white}
+#guide .segment {background:#121216;width:100%;box-shadow:none}
+#guide .segment button {justify-content:center;padding:0 8px}
+#guide nav {display:grid;gap:4px}
+#guide .hint-states button {padding:4px;line-height:16px}
+#guide .notice {color:#b4b5c1;line-height:1.5}
+#guide .num {color:#adaeba}
+#notes {margin-top:auto;border-top:1px solid #3a3b45;padding:16px 8px 0;line-height:1.55;color:#c6c7d0}
+#notes ul {padding-left:16px}
+#notes li+li {margin-top:8px}
+#stage {flex:1;display:flex;justify-content:center;align-items:flex-start}
+#frame {position:relative}
+#device {container:device / inline-size;background:var(--bg);transform-origin:top left;position:absolute;inset:0 auto auto 0}
+#app {height:100%;overflow:auto}
+#app:focus {outline:none}
+#compact {display:none}
+@media(max-width:850px) {
+  body:not(.solo) {flex-direction:column}
+  #guide {width:100%;padding:8px 12px;gap:8px;max-height:70dvh;border-bottom:1px solid #393942}
+  #guide .kicker {display:none}
+  #guide .segment {width:auto}
+  #compact {display:flex}
+  #guide:not(.open) nav,#guide:not(.open) #notes {display:none}
+  #guide .controls {display:flex;align-items:center;justify-content:space-between}
+  #stage {min-height:0}
+}
+/* Каркас приложения */
+.head {height:var(--header-h);padding:0 32px;gap:24px;background:var(--bg-2);border-bottom:1px solid var(--border)}
+.brand {display:flex;align-items:center;gap:8px;font-size:16px;letter-spacing:-.02em;font-weight:600;padding:0}
+button.brand:hover:not(:disabled) {background:transparent}
+.head nav button {color:var(--muted)}
+.head button.active {color:var(--text-strong);background:var(--surface-3)}
+.page {width:100%;max-width:1104px;margin:auto;padding:32px 32px 64px;gap:24px}
+.narrow {max-width:864px}
+.back {align-self:flex-start;padding:0;min-height:24px;color:var(--muted);font-weight:400;font-size:13px}
+.back:hover:not(:disabled) {background:none;color:var(--link)}
+#veil {position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:rgba(3,6,12,.72)}
+#dialog,.flyout,#toast {background:var(--surface);border:1px solid #354258;box-shadow:0 12px 40px #0006;
+  border-radius:var(--radius);animation:appear var(--motion) ease-out}
+#dialog {width:min(496px,100% - 32px);max-height:calc(100% - 32px);overflow:auto;padding:24px}
+#dialog.large {width:min(660px,100% - 32px)}
+#dialog:focus,.flyout:focus {outline:none}
+.flyout {position:absolute;z-index:8;padding:4px;width:max-content;max-width:calc(100% - 24px);overflow:auto;background:var(--surface-2)}
+.flyout button.item {min-height:36px;border-radius:8px;padding:4px 12px;gap:12px}
+.flyout button.item:hover,.flyout button.item:focus-visible {background:#303c51}
+.flyout[role=group] {min-width:192px}
+.flyout[role=dialog] {width:392px;padding:16px}
+.scene-control {position:relative}
+.scene-control .select {width:176px}
+#sceneChoices {right:0;bottom:calc(100% + 8px);width:100%;max-width:100%;display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(6,auto);grid-auto-flow:column;column-gap:4px}
+#sceneChoices button {padding-inline:8px;gap:8px}
+.voice-tools .meter {width:112px}
+.voice-tools .rule,.player .rule {background:#324056}
+.voice-tools .caption {font-size:13px;font-weight:400}
+.voice-tools button.muted {color:var(--muted)}
+.voice-off {padding:4px 8px}
+#toast {position:absolute;bottom:24px;left:50%;transform:translateX(-50%);z-index:10;
+  width:max-content;max-width:calc(100% - 32px);padding:12px 16px;pointer-events:none}
+@keyframes appear {from {opacity:0}}
+@media(prefers-reduced-motion:reduce) {* ,*:before,*:after {transition:none!important;animation:none!important}}
+
+/* Листы и таблицы */
+.g8 {gap:var(--s2)}
+.speech {padding-top:var(--s8);gap:var(--s8)}
+.row.model {display:grid;grid-template-columns:minmax(0,1fr) 120px 64px 160px;gap:12px;padding:16px 20px;min-height:76px}
+.cloud .model {grid-template-columns:minmax(0,1fr) 144px 176px}
+.model.current {background:#192941;box-shadow:inset 3px 0 var(--accent)}
+.model.tablehead {min-height:44px;padding-block:12px}
+.modelaction {display:flex;justify-content:flex-end}
+.modelaction .line .reveal {order:-1}
+.modelaction button.outline {min-width:116px}
+.langrow {padding:16px 20px;min-height:80px}
+.voicepage {max-width:784px}
+.voice section+section {border-top:1px solid var(--border);padding-top:16px}
+.step,.avatar {display:grid;place-items:center;flex:none;width:24px;height:24px;color:var(--link);
+  background:var(--accent-soft);border-radius:8px;font-size:13px;font-weight:600}
+.indent {margin-left:36px}
+.inputrow {display:grid;grid-template-columns:1fr 112px 208px 32px;gap:12px;align-items:center;padding:4px 0 4px 36px}
+.inputrow:hover .reveal,.inputrow:focus-within .reveal {opacity:1}
+.meter,.wave {display:inline-flex;gap:2px;align-items:center}
+.meter i,.wave i {height:12px;border-radius:4px;flex:auto;background:#354256}
+.meter i {transition:background var(--motion)}
+.meter i.lit {background:var(--success)}
+.wave i {background:currentColor;width:2px}
+.librarypage {max-width:1040px}
+.library .search {min-height:48px;flex:1;background:var(--surface);padding-inline:16px}
+.library button.outline {height:32px}
+.row.tune {display:grid;grid-template-columns:32px 1fr 1.15fr 48px 32px;gap:16px;min-height:76px;padding:12px 20px}
+.tune time {text-align:right}
+.tune:has(.playing) {background:#16233a}
+.row.tune:hover,.row.tune:focus-within {background:#18202e}
+button.play {background:var(--surface-3);color:var(--text);border-radius:50%}
+button.play:hover:not(:disabled),button.play.playing {background:var(--accent-soft);color:var(--link)}
+.row.tune.picker {grid-template-columns:32px 1fr 40px auto;min-height:64px}
+.cardpage {max-width:1040px}
+.cardbody {display:grid;grid-template-columns:1.55fr 1fr;gap:48px}
+.avatar {width:48px;height:48px;border-radius:12px;background:var(--surface)}
+.avatar.pc {color:var(--pc)}.avatar.npc {color:var(--npc)}.avatar.location {color:var(--location)}
+.prose {line-height:1.7;color:#d4dbea}
+.sheet .row {min-height:44px;padding-block:8px}
+.sheet .num {text-align:right;width:32px}
+.person {padding:4px 8px;color:var(--text);font-weight:400;background:var(--surface-2)}
+.row .person {padding-inline:0;background:none}
+.theme .primary {flex:none}
+.home {max-width:920px}
+.next {border-color:#314261}
+.systems {display:grid;grid-template-columns:244px 1fr;gap:32px}
+.sysnav .row {padding:16px}
+.systempage .search {max-width:100%}
+.systempage .row>span.muted {text-align:right}
+.review {max-width:1184px;padding-bottom:0}
+.reviewgrid {display:grid;grid-template-columns:2fr 3fr;gap:24px}
+.reviewgrid section>div:first-child {min-height:40px}
+.reviewgrid .search {min-height:32px;max-width:200px}
+.reviewgrid .row {min-height:76px}
+.reviewgrid .row .eventbtn time {text-align:left}
+.reviewgrid [data-event] {scroll-margin-bottom:88px}
+.eventbtn {text-align:left;justify-content:flex-start;padding:0;line-height:1.5;font-weight:400}
+.eventbtn:hover:not(:disabled) {background:transparent;color:var(--link)}
+.reviewbar {position:sticky;bottom:0;padding:16px 0 24px;border-top:1px solid var(--border);background:var(--bg)}
+.starred svg {fill:currentColor}
+.kit {gap:0 40px}
+.kit section {padding:20px 0;border-bottom:1px solid var(--border)}
+.kit .flex {flex:1 1 152px}
+.kit section:nth-child(3)>.wrap {align-items:end}
+.colors {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
+.colors i {width:32px;height:32px;border-radius:8px;border:1px solid #ffffff30}
+/* Игра */
+.session {height:100%;display:flex;flex-direction:column}
+.gamehead {display:grid;grid-template-columns:1fr auto 1fr;gap:16px;padding:0 24px;align-items:center;
+  height:var(--header-h);flex:none;border-bottom:1px solid var(--border);background:var(--bg-2)}
+.tools {justify-content:flex-end}
+.song {gap:12px;padding:4px 12px;text-align:left;line-height:20px}
+.song b {font-weight:500;display:block}
+.song small,.gamehead small {line-height:16px;font-weight:400}
+.song>span:last-child {width:148px}
+.transport>.icon {color:var(--text)}
+.listening {border-radius:8px;background:var(--surface-2)}
+.listening.on {color:var(--success);background:#102a25}
+.listening .icon {color:inherit}
+.listening .icon svg {width:14px}
+.listening button:first-child {padding-right:4px}
+.work {display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1fr) clamp(440px,37%,580px)}
+.right {background:var(--bg-2);border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.journal {padding:20px 24px;flex:none;border-bottom:1px solid var(--border)}
+.journal time {width:36px}
+.journal .icon {width:28px;min-height:28px;height:28px}
+.journal .col {gap:8px}
+.resources {display:flex;min-height:0;flex-direction:column;flex:1}
+.resources .tabs {justify-content:space-between;padding:0 20px;gap:4px;flex:none}
+.resources .tabs button {font-size:13px;min-height:48px}
+.side {padding:24px;overflow:auto;flex:1}
+.chat {display:flex;min-height:0;flex-direction:column;gap:24px;padding:0 32px 24px}
+.scrollchat {flex:1;display:flex;flex-direction:column;overflow:auto}
+.conversation {padding:32px 4px;width:100%;max-width:656px;margin:auto;line-height:1.65}
+.conversation p {white-space:pre-wrap}
+.welcome {width:100%;max-width:480px;margin:auto}
+.welcome button.row {gap:16px;min-height:56px;padding-inline:20px}
+.welcome button svg {color:var(--muted)}
+.welcome button:hover svg {color:var(--link)}
+.composer {padding:16px;width:100%;max-width:720px;align-self:center;border-color:#323e52}
+.composer textarea {background:transparent;border:0;outline:0;resize:none;padding:0}
+.send {padding:0;width:36px;height:36px}
+.hint.panel {padding:16px 24px 20px;border-color:#364964}
+.hint .link {padding:0 4px;font-size:13px}
+.outcomes {padding-top:8px}
+.outcomes button {padding:4px 0}
+.outcomes span {width:68px;flex:none}
+.combat .row {padding:12px;gap:8px}
+.combat .row.current {box-shadow:inset 3px 0 var(--accent)}
+.combat .row>.col {align-items:end}
+.combat .col button.small {font-weight:400;padding:4px}
+.combat .icon {background:#ffffff08}
+.phoneOnly {display:none}
+@container device (max-width:1100px){
+  .head,.gamehead {padding-inline:20px}
+  .page {padding-inline:24px}
+  .cardbody {gap:32px}
+  .work {grid-template-columns:minmax(0,1fr) 436px}
+  .chat {padding:0 20px 20px;gap:12px}
+  .side,.journal {padding:16px}
+  .journal .col {gap:var(--s1)}
+  .resources .tabs {padding:0 12px}
+  .gamehead {gap:12px}
+  .tools {gap:4px}
+  .kit {column-gap:24px}
+}
+@container device (max-width:799px){
+  .head {padding:0 12px;gap:8px}
+  .head .brand span,.wide {display:none}
+  .head nav {gap:0}
+  .head nav button {font-size:13px;padding:4px 8px}
+  .page {padding:24px 16px 40px;gap:20px}
+  .titlebar {gap:12px}
+  .grid,.cardbody,.systems,.reviewgrid {grid-template-columns:1fr}
+  .pad,#dialog {padding:16px}
+  .row {gap:8px;padding:12px}
+  .row>.link,.row>.outline {padding:4px 8px}
+  .tabs {justify-content:space-between;gap:0}
+  .tabs button {font-size:13px}
+  .speech .model.tablehead {display:none}
+  .speech .model.tablehead+.row {border-top:0;border-radius:11px 11px 0 0}
+  .speech .model {grid-template-columns:1fr auto;gap:8px 12px;padding:16px}
+  .model>:first-child {grid-column:1/-1}
+  .quality:before {content:"Качество · ";color:var(--muted)}
+  .modelaction {grid-area:2/2/4/3;align-self:center}
+  .model .size {grid-area:3/1}
+  .modelaction:has([role=status]) {width:140px}
+  .langrow {align-items:flex-start;flex-direction:column;padding:16px}
+  .voicepage .voice {gap:12px}
+  .voicepage .voice section+section {padding-top:12px}
+  .voicepage .voice section.g12 {gap:8px}
+  .voicepage .voice .inputrow {padding:4px 0}
+  .voicepage .voice .wrap {gap:4px}
+  .voicepage .voice .wrap .link {padding-inline:4px}
+  .voicepage {gap:16px;padding-block:16px}
+  .voicepage .inputrow .reveal {opacity:1}
+  .voicepage .inputrow .meter {max-width:76px}
+  .indent {margin:0}
+  .inputrow {grid-template-columns:1fr 76px 32px;gap:8px;padding:8px 0}
+  .inputrow .select {grid-area:2/1/3/4}
+  .voice .titlebar {gap:4px}
+  .voice .titlebar button {font-size:13px;padding:4px}
+  .voice .titlebar .line {gap:8px}
+  .voice .titlebar button svg {display:none}
+  .voicepage .primary,.theme .primary {width:100%}
+  .librarypage .titlebar>.line,.reviewbar .primary {width:100%;justify-content:space-between;gap:4px}
+  .librarypage .titlebar .blue {padding:4px 0}
+  .library {display:grid;gap:8px}
+  .library .outline {justify-self:start}
+  .library .search {min-height:44px;padding:4px 12px;position:relative}
+  .library .search:has(input:placeholder-shown) {min-height:60px}
+  .library .search input::placeholder {color:transparent}
+  .library .search:has(input:placeholder-shown)::after {content:"Название или описание сцены, например „пьяный бой в таверне“";pointer-events:none;position:absolute;left:44px;right:12px;line-height:20px}
+  .row.tune {grid-template-columns:32px 1fr 36px 32px;gap:8px;padding:12px}
+  .tune .meta {grid-area:2/2/3/5}
+  .row.tune.picker {grid-template-columns:32px 1fr auto;gap:8px}
+  .picker time {grid-area:2/2;text-align:left}
+  .row.tune.picker {row-gap:0}
+  .picker .link {grid-area:1/3/3/4}
+  .theme {align-items:start;flex-direction:column;gap:12px}
+  .cardpage>.between:first-child {align-items:start;flex-direction:column;gap:8px}
+  .cardpage .avatar {display:none}
+  .cardpage>.between .outline {font-size:13px;padding-inline:8px}
+  .home .row>small {max-width:42%;text-align:right}
+  .home .row .line {gap:8px}
+  .home .row .small {padding:4px;flex:none}
+  .systems {gap:24px}
+  .sysnav .panel {display:flex;flex-wrap:wrap;gap:4px;background:none;border:0}
+  .sysnav button.row {padding:4px 8px;width:auto;min-height:32px;border:none!important;border-radius:8px!important}
+  .sysnav button.row small,.sysnav button.row svg {display:none}
+  .sysnav .blue {align-self:flex-start;padding:4px}
+  .sysnav {gap:4px}
+  .systems .row>span.muted {max-width:52%}
+  .review {padding-bottom:0}
+  .reviewgrid .row {min-height:64px}
+  .reviewgrid .search {max-width:176px}
+  .reviewbar {gap:8px;padding:12px 0}
+  .reviewgrid section:first-child .panel {max-height:306px;overflow:auto}
+  .reviewbar .primary {justify-content:center}
+  .reviewgrid [data-event] {scroll-margin-bottom:112px}
+  .kit section:first-child>.wrap {gap:4px}
+  .kit section:first-child>.wrap button:not(.icon) {padding-inline:8px}
+  .gamehead {grid-template-columns:auto minmax(0,1fr) auto;gap:4px;padding:0 8px;font-size:13px}
+  .gamehead .brand,.gamehead .wave {display:none}
+  .voice-off {padding:4px;gap:4px}
+  .voice-off svg {display:none}
+  .session .song .wave {display:inline-flex}
+  .transport {justify-content:center}
+  .song {padding:4px 8px;gap:4px;line-height:16px}
+  .song>span:last-child {width:auto}
+  .song .wave i:nth-child(n+5) {display:none}
+  .listening button:first-child {padding:4px 8px;gap:4px}
+  .listening button:first-child svg {width:14px}
+  .session>.phoneOnly {display:flex;align-self:center;margin:12px auto;width:calc(100% - 32px)}
+  .work {display:flex}
+  .mobile0 .right,.mobile1 .chat,.mobile2 .chat,.mobile2 .journal,.mobile1 .resources {display:none}
+  .right {width:100%;border:0;overflow:auto}
+  .resources .tabs {gap:0;padding:0 8px}
+  .resources .tabs button {padding:4px 3px;min-height:40px}
+  .chat {width:100%;padding:0 12px 16px;gap:8px}
+  .conversation {padding:12px 4px;gap:16px}
+  .hint.panel {padding:12px;gap:12px}
+  .composer {padding:12px;gap:4px}
+  .composer .line {gap:0}
+  .welcome {gap:16px}
+  .welcome button.row {padding-inline:12px}
+  .combat .row .line {flex-wrap:wrap}
+  .side {padding:16px 12px}
+  .combat .trackbar {min-width:32px}
+}
+@media print {
+  #guide,.head,button {display:none}
+  body,#app,#device,#frame {height:auto!important;overflow:visible}
+  #device {transform:none!important;position:static;width:100%!important}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<!-- Lucide React
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+—
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<symbol id="logo" viewBox="0 0 100 100">
+  <polygon points="50,5 11.03,27.5 11.03,72.5 50,95 88.97,72.5 88.97,27.5" fill="#4f46e5"/>
+  <polygon points="50,5 11.03,72.5 88.97,72.5" fill="#6366f1"/>
+  <g stroke="#c7d2fe" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <polygon points="50,5 11.03,27.5 11.03,72.5 50,95 88.97,72.5 88.97,27.5"/>
+    <polygon points="50,5 11.03,72.5 88.97,72.5"/>
+    <line x1="30.5" y1="38.75" x2="11.03" y2="27.5"/>
+    <line x1="69.5" y1="38.75" x2="88.97" y2="27.5"/>
+    <line x1="50" y1="72.5" x2="50" y2="95"/>
+  </g>
+  <text x="50" y="59" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif" font-size="24" font-weight="600" fill="#ffffff">20</text>
+</symbol>
+<symbol id="i-X" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+
+<symbol id="i-Ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+<symbol id="i-Search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+<symbol id="i-ChevronsUpDown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+<symbol id="i-ArrowLeft" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+<symbol id="i-Menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="i-Check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-Settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-AudioLines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+<symbol id="i-Phone" viewBox="0 0 24 24"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/></symbol>
+<symbol id="i-Mic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+<symbol id="i-Plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="i-ChevronUp" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+<symbol id="i-ChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-Trash2" viewBox="0 0 24 24"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+<symbol id="i-Download" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol>
+<symbol id="i-Pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol>
+<symbol id="i-Play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+<symbol id="i-Tags" viewBox="0 0 24 24"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z"/><path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193"/><circle cx="10.5" cy="6.5" r=".5" fill="currentColor"/></symbol>
+<symbol id="i-SlidersHorizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol>
+<symbol id="i-Upload" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+<symbol id="i-Pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
+<symbol id="i-Heart" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></symbol>
+<symbol id="i-Shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+<symbol id="i-User" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="i-MapPin" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></symbol>
+<symbol id="i-BookOpen" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="i-CalendarDays" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+<symbol id="i-CircleAlert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol>
+<symbol id="i-CircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-ChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-Music2" viewBox="0 0 24 24"><circle cx="8" cy="18" r="4"/><path d="M12 18V2l7 4"/></symbol>
+<symbol id="i-Unlink" viewBox="0 0 24 24"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/></symbol>
+<symbol id="i-Eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-Printer" viewBox="0 0 24 24"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></symbol>
+<symbol id="i-MessageCircle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol>
+<symbol id="i-SkipForward" viewBox="0 0 24 24"><path d="M21 4v16"/><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/></symbol>
+<symbol id="i-MicOff" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M16.95 16.95A7 7 0 0 1 5 12v-2"/><path d="M18.89 13.23A7 7 0 0 0 19 12v-2"/><path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/></symbol>
+<symbol id="i-Monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+<symbol id="i-ListMusic" viewBox="0 0 24 24"><path d="M16 5H3"/><path d="M11 12H3"/><path d="M11 19H3"/><path d="M21 16V5"/><circle cx="18" cy="16" r="3"/></symbol>
+<symbol id="i-Volume2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+<symbol id="i-Star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></symbol>
+<symbol id="i-Sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></symbol>
+<symbol id="i-Dices" viewBox="0 0 24 24"><rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/></symbol>
+<symbol id="i-ArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+<symbol id="i-AtSign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+<symbol id="i-ImagePlus" viewBox="0 0 24 24"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></symbol>
+<symbol id="i-ArrowUp" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="i-Minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-ArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+<symbol id="i-Image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="i-EyeOff" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+<symbol id="i-LogOut" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
+<symbol id="i-Copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<symbol id="i-LockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol>
+<symbol id="i-Music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+<symbol id="i-PanelTop" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/></symbol>
+<symbol id="i-Bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+<symbol id="i-ArrowDown" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+</svg>
+<aside id="guide"></aside>
+<div id="stage"><div id="frame"><div id="device">
+  <div id="app" tabindex="-1"></div>
+  <div id="veil" hidden><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1"></div></div>
+  <div id="popup" tabindex="-1" hidden></div>
+  <div id="toast" role="status" hidden></div>
+</div></div></div>
+<script>
+
+
+'use strict'
+const $ = (s, scope=document) => scope.querySelector(s)
+const $$ = (s, scope=document) => Array.from(scope.querySelectorAll(s))
+const app=$('#app'), device=$('#device'), veil=$('#veil'), dialog=$('#dialog'), popup=$('#popup')
+const screens = {
+  game:['Игра','Музыка и голос показывают своё состояние в одной шапке. Быстрые вопросы помогают начать сцену, журнал и сценарий остаются рядом.'],
+  hint:['Подсказка и бой','Проверка, правило и последствия видны вместе. В бою выделены текущий участник и переход к следующему ходу.'],
+  voice:['Включение голоса','Три шага показывают, что осталось до начала. Уровень звука виден у каждого источника, редкие настройки собраны под «Ещё».'],
+  speech:['Речевая модель','Качество, размер и действие легко сравнить по столбцам. Загрузка идёт в той же строке, где выбирают модель.'],
+  music:['Музыка','Сначала можно описать сцену и послушать результат. У каждого совпадения есть причина, проверка меток вынесена в отдельный режим.'],
+  card:['Карточка','Текст и лист героя видны рядом. Тема персонажа выбирается прямо в карточке, у локаций она на том же месте.'],
+  system:['Игровая система','Вкладки разделяют чтение правил и работу с книгами. Встроенную систему можно скопировать для своих изменений.'],
+  review:['После игры','Событие ведёт к реплике в расшифровке. До сохранения можно сравнить обе версии и выбрать правки.'],
+  home:['Обзор кампании','Следующая сессия стоит первой. Список готовности раскрывает только то, что мешает начать.'],
+  kit:['Детали','У элементов общие размеры, цвета и состояния. Примеры можно переключать и проверять с клавиатуры.']
+}
+const campaign='Маяк на краю бурь'
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const ico=(name,size=16)=>name?`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${name}"/></svg>`:''
+const logo='<svg width="28" height="28" aria-hidden="true"><use href="#logo"/></svg>'
+const btn=(a,html,cls='',attrs='')=>`<button data-a="${esc(a)}" class="${cls}" ${attrs}>${html}</button>`
+const icon=(a,i,title,cls='')=>btn(a,ico(i),'icon '+cls,`aria-label="${esc(title)}" title="${esc(title)}"`)
+const more=(a,label='Ещё')=>icon(a,'Ellipsis',label)
+const primary=(a,t,i='',disabled=false)=>btn(a,ico(i)+t,'primary',disabled?'disabled':'')
+const link=(a,t,i='')=>btn(a,ico(i)+t,'link')
+const tag=(t,c='')=>`<span class="label ${c}">${t}</span>`
+const dot=c=>`<i class="dot ${c}" aria-hidden="true"></i>`
+const row=(l,r='',c='')=>`<div class="row ${c}"><div class="flex">${l}</div>${r}</div>`
+const label=(t,sub='')=>`<span class="col"><b>${t}</b>${sub?`<small>${sub}</small>`:''}</span>`
+const field=(key,title,val='',type='text',ph='')=>`<label class="col">${title}<input autocomplete="off" type="${type}" data-field="${key}" value="${esc(val)}" placeholder="${esc(ph)}"></label>`
+const search=(key,ph,v='')=>`<div class="field search">${ico('Search',18)}<input data-field="${key}" type="search" aria-label="${esc(ph)}" placeholder="${esc(ph)}" value="${esc(v)}">${btn('clear:'+key,ico('X'),'icon',`aria-label="Очистить поиск" ${v?'':'hidden'}`)}</div>`
+const empty=(text,action='',i='Search')=>`<div class="stack empty">${ico(i,24)}<span>${text}</span>${action}</div>`
+const head=(t,a='')=>`<div class="titlebar"><h1>${t}</h1>${a}</div>`
+const actions=(a,cancel='Закрыть',back='close')=>`<div class="wrap split" style="padding-top:16px;justify-content:flex-end">${btn(back,cancel,'muted')}${a}</div>`
+const s={hints:true,journal:true,consent:true,auto:true,duck:true,repeat:false,lang:0,interval:1,kitSwitch:true,kitSeg:0,kitList:0,visible:true}
+const sw=(key,t,checked=s[key])=>btn('toggle:'+key,'','switch',`role="switch" aria-label="${esc(t)}" aria-checked="${!!checked}"`)
+const toggleRow=(k,t,sub)=>row(sub?label(t,sub):t,sw(k,t))
+const segments=(a,names,val,cls='segment')=>`<div class="${cls}">${names.map((n,j)=>btn(a+':'+j,n,'',`aria-pressed="${j===val}"`)).join('')}</div>`
+const select=(a,t,name='')=>btn(a,`<span>${esc(t)}</span>`+ico('ChevronsUpDown',14),'select',`aria-haspopup="true" ${name?`aria-label="${esc(name+' · '+t)}"`:''}`)
+const meter=(v,c='var(--accent)')=>`<div class="trackbar"><i style="width:${v}%;background:${c}"></i></div>`
+const back=(a,t)=>btn(a,ico('ArrowLeft',14)+t,'back')
+const buttons='button:not(:disabled),input:not(:disabled),textarea:not(:disabled),[tabindex="0"]'
+const widths=[1440,1024,390], param=Number(new URLSearchParams(location.search).get('w'))
+const solo=widths.includes(param)
+let width=solo?param:innerWidth<700?390:innerWidth<1250?1024:1440, zoom=1, route='', modal='', popAction='', popAnchor, modalAnchor, toastTimer
+function guide(){
+  $('#guide').hidden=solo
+  document.body.classList.toggle('solo',solo)
+  $('#guide').innerHTML=`<div class="controls"><div class="stack g12"><div class="kicker">Макет · MasterAI</div>
+    ${segments('width',widths,widths.indexOf(width))}</div>${btn('compact',ico('Menu')+screens[route][0],'','id="compact"')}</div>
+    <nav aria-label="Экраны макета">${Object.entries(screens).map(([k,[t]],j)=>btn('go:'+k,`<span class="num">`+String(j+1).padStart(2,'0')+'</span>'+t,'',`aria-pressed="${k===route}"`)+
+      (k==='hint'&&route===k?segments('hintState',['До ответа ИИ','Ответ готов'],pending?0:1,'segment hint-states'):'')).join('')}</nav>
+    <div id="notes" class="stack g12"><b>Почему так</b><ul>${screens[route][1].split('. ').map(x=>`<li>${x.replace(/\.$/,'')}.</li>`).join('')}</ul>
+      <small class="notice">В макете всё вымышлено, ничего не отправляется</small></div>`
+}
+function fit(){
+  const stage=$('#stage'), frame=$('#frame')
+  zoom=Math.min(1,stage.clientWidth/width)
+  Object.assign(frame.style,{width:width*zoom+'px',height:stage.clientHeight+'px'})
+  Object.assign(device.style,{width:width+'px',height:stage.clientHeight/zoom+'px',transform:`scale(${zoom})`})
+  if(popAction) position()
+}
+function toast(t){
+  const el=$('#toast')
+  clearTimeout(toastTimer)
+  el.textContent=t
+  el.hidden=false
+  toastTimer=setTimeout(()=>el.hidden=true,2600)
+}
+function restore(el){if(el?.isConnected)el.focus({preventScroll:true})}
+let playerTimer
+function hidePop(focus=true){
+  if(!popAction)return
+  clearInterval(playerTimer)
+  popAction=''
+  popup.hidden=true
+  popup.innerHTML=''
+  popAnchor?.removeAttribute('aria-expanded')
+  if(focus)restore(popAnchor)
+}
+function position(){
+  const a=popAnchor.getBoundingClientRect(), d=device.getBoundingClientRect()
+  const x=(a.left-d.left)/zoom, y=(a.top-d.top)/zoom, bottom=(a.bottom-d.top)/zoom
+  const w=device.clientWidth,h=device.clientHeight
+  const below=h-bottom-20, above=y-20
+  popup.style.maxHeight=Math.max(100,below,above)+'px'
+  const left=popup.classList.contains('player')?x+a.width/zoom/2-popup.offsetWidth/2:x
+  popup.style.left=Math.max(12,Math.min(w-popup.offsetWidth-12,left))+'px'
+  popup.style.top=Math.max(12,Math.min(h-popup.offsetHeight-12,below<popup.offsetHeight&&above>below?y-popup.offsetHeight-8:bottom+8))+'px'
+}
+function pop(el,html,tool=false){
+  if(popAction===el.dataset.a){hidePop();return}
+  hidePop(false)
+  popAnchor=el
+  popAction=el.dataset.a
+  el.setAttribute('aria-expanded','true')
+  popup.setAttribute('aria-label',el.getAttribute('aria-label')||el.textContent.trim())
+  popup.setAttribute('role',tool?'dialog':'group')
+  popup.className='flyout'+(tool?' '+popAction:'')
+  popup.innerHTML=html
+  popup.hidden=false
+  if(popAction==='player')playerTimer=setInterval(tickPlayer,1000)
+  position()
+  ;($(buttons,popup)||popup).focus({preventScroll:true})
+}
+function menuItems(items){
+  return items.map(([a,t,i,cls])=>btn(a,ico(i)+`<span>${esc(t)}</span>`,'item '+(cls||''))).join('')
+}
+function menu(el,items){
+  pop(el,menuItems(items))
+}
+function options(el,a,list,val){
+  menu(el,list.map((n,i)=>[a+':'+i,n,val===i?'Check':'',val===i?'blue':'']))
+}
+function show(id,title,html,large=false){
+  hidePop()
+  if(!modal)modalAnchor=document.activeElement
+  const same=modal===id, y=same?dialog.scrollTop:0
+  modal=id
+  veil.hidden=false
+  app.inert=true
+  dialog.className='stack g24'+(large?' large':'')
+  dialog.innerHTML=`<div class="between"><h2 id="modal-title">${title}</h2>${icon('close','X','Закрыть')}</div>${html}`
+  dialog.scrollTop=y
+  dialog.focus({preventScroll:true})
+}
+function cancelDialog(){
+  if(modal==='picker')stopPreview()
+  closeDialog()
+  refreshPlay()
+}
+function closeDialog(){
+  hidePop(false)
+  veil.hidden=true
+  dialog.innerHTML=''
+  modal=''
+  app.inert=false
+  restore(modalAnchor)
+}
+function confirmBox(title,body,act,text){
+  show('confirm',title,`<p>${body}</p>${actions(btn(act,text,'outline error'),'Отмена')}`)
+}
+function shell(content,classes=''){
+  return `<header class="head"><button data-a="go:home" class="brand" aria-label="MasterAI · Кампания">${logo}<span>MasterAI</span></button>
+    <nav class="line g4">${['home','system','music'].map((k,j)=>btn('go:'+k,['Кампания','Системы','Музыка'][j],route===k||(!j&&['card','review'].includes(route))?'active':'')).join('')}</nav>
+    ${icon('go:speech','Settings','Настройки','push '+(route==='speech'?'active':''))}</header>
+    <main class="page ${classes}">${content}</main>`
+}
+function render(){
+  const positions=$$('[data-scroll]',app).map(el=>el.scrollTop), y=app.scrollTop
+  const el=document.activeElement, key=el?.dataset.a, tab=el?.dataset.field
+  const keyIndex=key?$$('[data-a]',app).filter(b=>b.dataset.a===key).indexOf(el):-1
+  const start=tab?el.selectionStart:null
+  if(route==='hint')$$('.hint-states button').forEach((el,i)=>el.setAttribute('aria-pressed',i===Number(!pending)))
+  app.innerHTML=({game,hint:game,voice,speech,music,card,system,review,home,kit})[route]()
+  app.scrollTop=y
+  $$('[data-scroll]',app).forEach((el,i)=>el.scrollTop=positions[i]||0)
+  if(keyIndex>=0)restore($$('[data-a]',app).filter(b=>b.dataset.a===key)[keyIndex])
+  if(popAction){
+    const newAnchor=$(`[data-a="${popAction}"]`,modal?dialog:app)
+    if(newAnchor){popAnchor=newAnchor;popAnchor.setAttribute('aria-expanded','true');position()}
+    else hidePop(false)
+  }
+  if(tab&&!modal){
+    const input=$(`[data-field="${tab}"]`,app)
+    restore(input)
+    if(input&&start!=null)input.setSelectionRange(start,start)
+  }
+}
+function go(k){if(location.hash==='#'+k)navigate();else location.hash=k}
+function navigate(){
+  hidePop(false)
+  if(modal)closeDialog()
+  stopPreview()
+  $('#toast').hidden=true
+  const k=location.hash.slice(1)
+  route=Object.hasOwn(screens,k)?k:'game'
+  document.title=screens[route][0]+' · MasterAI'
+  $('#guide').classList.remove('open')
+  if(route==='game'||route==='hint')initGame()
+  if(route==='music')checking=false
+  guide()
+  fit()
+  app.innerHTML=''
+  render()
+  app.scrollTop=0
+  app.focus({preventScroll:true})
+}
+
+
+// Распознавание речи
+const models=[
+  ['GigaAM v4','Быстрая. Точнее всех на русском.','Отлично','247 МБ'],
+  ['Parakeet TDT v3','Быстрая. 25 европейских языков.','Очень хорошо','672 МБ'],
+  ['Whisper Large v3 Turbo','Больше всего языков. На процессоре заметно медленнее.','Очень хорошо','1 ГБ'],
+  ['OpenAI','Отправляет звук в OpenAI.','Не измерено'],
+  ['Совместимый сервис','Отправляет звук в выбранный сервис.','Не измерено']
+]
+const languages=['Автоопределение','Русский','Английский','Немецкий','Французский']
+const sources=['Мой микрофон','Общий микрофон','Микрофон игрока','Звук звонка']
+const devices=['Не выбран','Гарнитура','Микрофон ноутбука','USB-микрофон']
+const times=['30 секунд','1 минута','2 минуты']
+const captures=[1,2,-1,-1], ready=[100,0,100,0,0]
+let model=0, cloud=0, fromVoice=false, micTest=false, micTimer, voiceMore=false, listening=true, setup=3
+function levels(n,active=true){
+  return `<span class="meter" role="meter" aria-label="Уровень звука" aria-valuenow="${active?n:0}" aria-valuemin="0" aria-valuemax="10">${Array.from({length:10},(_,i)=>`<i class="${active&&i<n?'lit':''}"></i>`).join('')}</span>`
+}
+function voice(){
+  const any=captures.some(x=>x>0), ok=any&&!captures.includes(0)
+  const status=micTest?'Проверяем звук…':!ok?captures[3]===0&&!captures.slice(0,3).includes(0)?'Звонок не выбран':'Микрофон не выбран':model<0?'Выберите модель':!s.consent?'Нужно согласие':'Всё готово'
+  const step=(j,t)=>`<div class="line g12"><span class="step">${j}</span><h2>${t}</h2></div>`
+  return shell(`<div class="stack g12">${back('go:game','Сессия 2 · '+campaign)}${head('Включение голоса',`<span role="status" class="inline ${status==='Всё готово'?'success':micTest?'blue':'warning'}">${dot('')}${status}</span>`)}</div>
+    <div class="stack g24 panel pad voice">
+      <section class="stack g12">
+        <div class="titlebar">${step(1,'Микрофоны')}${btn('test',ico('AudioLines')+(micTest?'Проверяем…':'Проверить звук'),'link',!any||micTest?'disabled':'')}</div>
+        <div>${captures.map((d,i)=>d<0?'':`<div class="inputrow">
+          <div class="line">${ico(i===3?'Phone':'Mic')}<span>${sources[i]}</span></div>
+          ${levels(micTest?4+i:i===0?7:5,d>0)}${select('device:'+i,i===3?(d?'Вкладка звонка':'Не выбран'):devices[d],sources[i])}
+          ${icon('removeMic:'+i,'X','Убрать · '+sources[i],'reveal')}</div>`).join('')}</div>
+        ${captures.includes(-1)?`<div class="wrap">${captures.map((d,i)=>d<0?link('addMic:'+i,sources[i],'Plus'):'').join('')}</div>`:''}
+      </section>
+      <section class="stack g12">${step(2,'Речевая модель')}
+        <div class="between indent"><span>${model<0?'Модель не выбрана':esc(models[model][0])+` <span class="muted">· ${model<3?'на этом компьютере':'в облаке'}</span>`}</span>${link('chooseModel','Сменить')}</div>
+      </section>
+      <section class="stack g12">${step(3,'Согласие участников')}
+        <div class="between indent"><div class="col">Все согласны на распознавание речи
+        <small>${model<3?'Звук остаётся на компьютере.':'Звук получит '+models[model][0]+'.'} Текст анализирует ИИ кампании.</small></div>${sw('consent','Все участники согласны')}</div>
+      </section>
+      <section class="stack g4">
+        <div class="between">Показывать подсказки${sw('hints','Показывать подсказки')}</div>
+        <div class="between">Записывать события в журнал${sw('journal','Записывать события в журнал')}</div>
+        <div class="between">${btn('voiceMore','Ещё'+ico(voiceMore?'ChevronUp':'ChevronDown'),'muted',`aria-expanded="${voiceMore}"`)}</div>
+        ${voiceMore?`<div class="between">Как часто разбирать речь${select('interval',times[s.interval])}</div><small>Запись звука не сохраняется.</small>`:''}
+      </section>
+      <div class="wrap" style="justify-content:flex-end">${primary('startVoice','Начать слушать','Mic',status!=='Всё готово')}</div>
+    </div>`,'narrow voicepage')
+}
+function speech(){
+  const list=models.map(([name,desc,quality,size],i)=>{
+    if((i>=3)!==!!cloud)return ''
+    const used=model===i, loaded=ready[i]===100
+    const action=loaded?`<div class="line g4">
+       ${used?`<span class="inline small success">${ico('Check',14)}Используется</span>`:btn('use:'+i,'Использовать','outline small')}
+       ${i<3?icon('trashModel:'+i,'Trash2','Удалить '+name,used?'':'reveal'):icon('setup:'+i,'Settings','Настроить '+name)}</div>`:
+      cloud?btn('setup:'+i,i===3?'Добавить API-ключ':'Настроить','outline small'):
+      ready[i]?`<div class="line full" role="status"><div class="flex">${meter(ready[i])}</div><span class="num small">${ready[i]}%</span>${icon('cancelLoad:'+i,'X','Отменить загрузку')}</div>`:
+      btn('download:'+i,ico('Download',14)+'Скачать','outline small')
+    return `<div class="row model ${used?'current':''}">${label(name,desc)}
+      <span class="quality small">${quality}</span>${size?`<span class="size num muted small">${size}</span>`:''}
+      <div class="modelaction">${action}</div></div>`
+  }).join('')
+  return shell(`<div class="stack g12">${fromVoice?back('go:voice','К микрофонам'):''}${head('Настройки')}</div>
+    <section class="stack g12"><div class="titlebar"><h2>Речевая модель</h2>${segments('cloud',['На этом компьютере','Облако'],cloud)}</div>
+    <div class="panel ${cloud?'cloud':''}">
+      <div class="row model tablehead muted small"><span>Модель</span><span>Качество</span>${!cloud?'<span>Размер</span>':''}<span></span></div>
+      ${list}
+      ${row(label('Язык',s.lang?languages[s.lang]+' для распознавания речи.':'Модель сама определит язык речи.'),select('lang',languages[s.lang],'Язык'),'langrow')}
+    </div></section>`,'narrow speech')
+}
+function download(i){
+  ready[i]=1
+  render()
+  const run=setInterval(()=>{
+    if(!ready[i])return clearInterval(run)
+    ready[i]=Math.min(100,ready[i]+9)
+    if(route==='speech')render()
+    if(ready[i]===100){
+      clearInterval(run)
+      toast(models[i][0]+' загружена')
+      if(route==='speech')restore($(`[data-a="use:${i}"]`))
+    }
+  },300)
+}
+const openAIModels=['gpt-4o-transcribe','gpt-4o-mini-transcribe','whisper-1']
+let openAIModel=0, selectedModel=0
+let service={address:'',path:'/v1/audio/transcriptions',remote:''}
+function serviceDialog(n){
+  setup=n
+  selectedModel=openAIModel
+  const saved=ready[n]===100
+  const key=field('api','API-ключ','','password',saved?'Ключ сохранён':'Введите ключ')
+  const remote=field('address','Адрес сервиса',service.address,'url','https://speech.example.com')
+    +field('path','Путь',service.path)+field('remote','Модель',service.remote,'text','whisper-1')
+  const openAI=`<div class="col">Модель${select('apiModel',openAIModels[selectedModel],'Модель')}</div>`
+  show('setup',models[n][0],`<div class="stack">
+    ${n===4?remote+key:key+openAI}
+    ${n===4&&saved?`<div>${btn('removeKey',ico('Trash2')+'Удалить сохранённый ключ','error small')}</div>`:''}
+    <span class="error" id="issue" role="alert" hidden></span></div>${actions(primary('saveService','Использовать'),'Отмена')}`)
+}
+function saveService(){
+  const input=k=>$(`[data-field="${k}"]`,dialog)
+  const invalid=$$('input',dialog).find(el=>{
+    if(el.dataset.field==='api'&&ready[setup]===100)return false
+    return !el.value.trim()||!el.validity.valid||(el.dataset.field==='path'&&!el.value.trim().startsWith('/'))
+  })
+  if(invalid){
+    const issue=$('#issue')
+    issue.hidden=false
+    issue.textContent=invalid.dataset.field==='path'?'Начните путь с «/».':'Заполните поле и проверьте значение.'
+    invalid.focus()
+    return
+  }
+  if(setup===4)service={address:input('address').value.trim(),path:input('path').value.trim(),remote:input('remote').value.trim()}
+  else openAIModel=selectedModel
+  // Для макета достаточно признака подключения. Сам ключ не сохраняем.
+  model=setup;ready[setup]=100
+  closeDialog();render();toast('Сервис подключён')
+}
+function voiceAction(a,n,el){
+  switch(a){
+    case 'device':return options(el,'input'+n,n===3?['Не выбран','Вкладка звонка']:devices,captures[n])
+    case 'input0':case 'input1':case 'input2':case 'input3':captures[Number(a.slice(-1))]=n;if(!n)listening=false;break
+    case 'addMic':captures[n]=0;listening=false;break
+    case 'removeMic':captures[n]=-1;if(!captures.some(x=>x>0))listening=false;break
+    case 'test':
+      micTest=true
+      let levelTick=0
+      const testTimer=setInterval(()=>{
+        levelTick++
+        if(!micTest||route!=='voice'||levelTick>6){clearInterval(testTimer);return}
+        $$('.meter').forEach((el,i)=>{
+          if(el.getAttribute('aria-valuenow')==='0')return
+          const v=3+(levelTick*3+i*2)%7
+          el.setAttribute('aria-valuenow',v)
+          $$('i',el).forEach((bar,j)=>bar.classList.toggle('lit',j<v))
+        })
+      },250)
+      clearTimeout(micTimer)
+      micTimer=setTimeout(()=>{micTest=false;if(route==='voice')render()},1800)
+      break
+    case 'voiceMore':voiceMore=!voiceMore;break
+    case 'interval':return options(el,'setInterval',times,s.interval)
+    case 'setInterval':s.interval=n;break
+    case 'startVoice':listening=true;voicePaused=false;return go('game')
+    case 'chooseModel':fromVoice=true;cloud=Number(model>2);return go('speech')
+    case 'cloud':cloud=n;break
+    case 'lang':return options(el,'language',languages,s.lang)
+    case 'language':s.lang=n;break
+    case 'download':return download(n)
+    case 'cancelLoad':ready[n]=0;break
+    case 'use':
+      model=n
+      toast('Выбрана модель · '+models[n][0])
+      break
+    case 'trashModel':return confirmBox('Удалить '+models[n][0]+'?',model===n?'Голос остановится. Чтобы снова слушать, выберите другую модель.':'Модель можно скачать снова.','deleteModel:'+n,'Удалить')
+    case 'deleteModel':
+      closeDialog()
+      ready[n]=0
+      if(model===n){model=-1;listening=false}
+      break
+    case 'setup':return serviceDialog(n)
+    case 'apiModel':return options(el,'selectApiModel',openAIModels,selectedModel)
+    case 'selectApiModel':{
+      selectedModel=n
+      const control=$('[data-a="apiModel"]',dialog)
+      $('span',control).textContent=openAIModels[n]
+      control.setAttribute('aria-label','Модель · '+openAIModels[n])
+      return restore(control)
+    }
+    case 'removeKey':{
+      ready[setup]=0
+      if(model===setup){model=-1;listening=false}
+      const key=$('[data-field="api"]',dialog)
+      key.value='';key.placeholder='Введите ключ'
+      el.parentElement.remove()
+      render();key.focus();toast('Сохранённый ключ удалён')
+      return
+    }
+    case 'saveService':return saveService()
+    default:return false
+  }
+  render()
+}
+
+
+// Общая фонотека и темы карточек
+const example='пьяный бой в таверне', placeholder='Название или описание сцены, например „пьяный бой в таверне“'
+const tracks=[
+  ['Пляска у очага','Северный ветер','Таверна','Веселье',4,'2:48','Таверна и веселье, энергия 4'],
+  ['Battle Theme','Wolfgang','Бой','Напряжение',5,'3:21','Бой в быстром темпе, энергия 5'],
+  ['Последняя кружка','Лисья артель','Таверна','Веселье',3,'2:36','Шумная таверна, энергия 3'],
+  ['Вдребезги','Андрей Лис','Бой','Веселье',4,'3:04','Бой и веселье, энергия 4'],
+  ['Три цапли','Лисья артель','Таверна','Спокойствие',2,'4:17','Музыка для таверны, энергия 2'],
+  ['Погоня на пристани','Марк Берег','Погоня','Напряжение',4,'2:57','Быстрый ритм погони, энергия 4'],
+  ['Линия берега','Ольга Сивер','Дорога','Спокойствие',2,'3:44','Море и дальняя дорога'],
+  ['Зелёный огонь','Марк Берег','Тайна','Тревога',3,'3:50','Таинственный свет маяка'],
+  ['Перед рассветом','Северный ветер','Дорога','Спокойствие',1,'4:05','Тихая дорога в тумане'],
+  ['За порогом','Андрей Лис','Погоня','Тревога',4,'2:34','Бег по узким улицам'],
+  ['Над морем','Ольга Сивер','Дорога','Спокойствие',2,'3:02','Путешествие по морю'],
+  ['Голоса в тумане','Северный ветер','Тайна','Тревога',2,'2:50','Туман и шёпот на берегу'],
+  ['Морские волны','Пётр Шум','Дорога','Спокойствие',1,'0:45','Берег моря'],
+  ['Костёр','Пётр Шум','Таверна','Спокойствие',1,'0:35','Треск поленьев']
+].map(([title,author,scene,mood,energy,duration,reason],id)=>({title,author,scene,mood,energy,duration,reason,id,kind:id>=12?'Фон':'Музыка',pending:id<12}))
+const tags={kind:['Вид','Музыка','Фон'],scene:['Сцена','Таверна','Бой','Погоня','Тайна','Дорога'],mood:['Настроение','Веселье','Напряжение','Тревога','Спокойствие'],energy:['Энергия',1,2,3,4,5]}
+let query=example, filters={}, temp={}, checking=false, pick='', playerPick=false, draft, addMode=0
+let preview=-1, audio, pulse, gain, elapsed=0, stopTimer
+const track=i=>tracks.find(t=>t.id===i)
+const visibleTracks=()=>tracks.filter(t=>!t.removed)
+function stopPreview(){
+  clearInterval(pulse)
+  clearTimeout(stopTimer)
+  if(gain){gain.gain.setTargetAtTime(0,audio.currentTime,.04);gain=null}
+  preview=-1
+}
+function previewTrack(i){
+  const was=preview
+  stopPreview()
+  if(was!==i){
+    preview=i
+    // Короткое автономное прослушивание. У каждой темы свой темп и тональность.
+    const Ctx=window.AudioContext||window.webkitAudioContext
+    if(Ctx){
+      audio??=new Ctx()
+      audio.resume().catch(()=>{})
+      gain=audio.createGain()
+      gain.gain.value=.14
+      gain.connect(audio.destination)
+      let tick=0
+      const play=()=>{
+        const t=audio.currentTime, root=130.81*Math.pow(2,((i*5)%12)/12)
+        const melody=[0,7,12,15,14,7,10,5]
+        for(const offset of tick%4===0?[melody[tick%8],-12,7]:[melody[tick%8]]){
+          const osc=audio.createOscillator(), env=audio.createGain()
+          osc.frequency.value=root*Math.pow(2,offset/12)
+          env.gain.setValueAtTime(0,t)
+          env.gain.linearRampToValueAtTime(.42,t+.04)
+          env.gain.exponentialRampToValueAtTime(.001,t+1.6)
+          osc.connect(env).connect(gain)
+          osc.start(t);osc.stop(t+1.7)
+        }
+        tick++
+      }
+      play()
+      pulse=setInterval(play,630-track(i).energy*72)
+    }
+    stopTimer=setTimeout(()=>{stopPreview();refreshPlay()},20000)
+  }
+  refreshPlay()
+}
+function playButton(t){
+  const yes=preview===t.id, name=(yes?'Пауза · ':'Слушать · ')+t.title
+  return btn('preview:'+t.id,ico(yes?'Pause':'Play'),`icon play ${yes?'playing':''}`,`title="${esc(name)}" aria-label="${esc(name)}"`)
+}
+function refreshPlay(){
+  $$('button.play').forEach(el=>{
+    const t=track(Number(el.dataset.a.split(':')[1])), focus=el===document.activeElement
+    const parent=el.parentElement
+    el.outerHTML=playButton(t)
+    if(focus)restore($('.play',parent))
+  })
+}
+function findTracks(q,filter={}){
+  const phrase=q.toLowerCase().trim()
+  const all=visibleTracks().filter(t=>Object.entries(filter).every(([k,v])=>!v||t[k]===v))
+  const exact=phrase?all.filter(t=>[t.title,t.author,t.scene,t.mood,t.kind].some(x=>x.toLowerCase().includes(phrase))):all
+  if(exact.length)return [exact,false]
+  const words=phrase.split(/\s+/).filter(x=>x.length>2).map(x=>x.slice(0,Math.min(x.length,4)))
+  const similar=all.filter(t=>phrase===example?t.id<6:words.some(x=>[t.title,t.scene,t.mood,t.reason].join(' ').toLowerCase().includes(x)))
+  return [similar,true]
+}
+function trackRow(t,reason=false,picker=false){
+  return `<div class="row tune ${picker?'picker':''}">${playButton(t)}
+    <div class="col name"><b>${esc(t.title)}</b><small>${esc(t.author)}</small>
+      ${picker&&reason?`<small class="blue">${esc(typeof reason==='string'?reason:t.reason)}</small>`:''}</div>
+    ${picker?'':`<div class="col meta"><div class="wrap g4">${tag(t.scene)}${tag(t.mood)}${t.kind==='Фон'?tag('Фон'):''}</div>
+      ${reason?`<small>${esc(t.reason)}</small>`:''}</div>`}
+    <time>${t.duration}</time>
+    ${picker?link('bind:'+t.id,'Выбрать'):more('trackmenu:'+t.id,'Действия · '+t.title)}
+  </div>`
+}
+const themeMatches=[
+  ['Руне Ветер',[6,'Морской мотив для картографа'],[10,'Напоминает о плавании с Ильвой'],[7,'Тайна круга на карте Руны']],
+  ['Борину Камнеруку',[8,'Тихий напев для молитвы'],[7,'Отголоски колокола у маяка']],
+  ['Ильве Соль',[6,'Знакомый лоцману берег'],[10,'Спокойный ритм морского пути']],
+  ['Ладе',[4,'Тема её таверны'],[0,'Весёлый вечер у стойки']],
+  ['Гаррету Клину',[1,'Напряжение перед схваткой'],[9,'Погоня за картой']],
+  ['Пепельной Гавани',[12,'Волны у причала'],[5,'Погоня по набережной']],
+  ['Старому маяку',[7,'Загадочный луч над морем'],[11,'Туман у подножия башни']]
+]
+function themeGroups(list){
+  const [name,...matches]=themeMatches[who]
+  const top=matches.filter(([id])=>list.some(t=>t.id===id))
+  const rest=list.filter(t=>!top.some(([id])=>id===t.id))
+  const group=(title,rows)=>rows.length?`<section class="stack g12"><h2>${title}</h2><div class="panel">${rows.join('')}</div></section>`:''
+  return `<div class="stack g24">
+    ${group('Подходит к '+name,top.map(([id,why])=>trackRow(track(id),why,true)))}
+    ${group('Остальные треки',rest.map(t=>trackRow(t,false,true)))}
+  </div>`
+}
+function results(picker=false){
+  const [list,similar]=findTracks(picker?pick:query,picker?{}:filters)
+  if(!list.length)return `<div class="panel">${empty('Ничего не нашли. Попробуйте другую сцену.',btn(picker?'clear:pick':'resetMusic','Сбросить поиск','outline'))}</div>`
+  if(picker&&!playerPick&&!pick.trim())return themeGroups(list)
+  return `<div class="stack g12">${similar?'<small>Точных совпадений нет.</small><h2>Самые похожие</h2>':picker?'':`<h2>${query.trim()||Object.keys(filters).length?'Результаты':'Все треки'} <span class="muted small">· ${list.length}</span></h2>`}
+    <div class="panel">${list.map(t=>trackRow(t,similar,picker)).join('')}</div></div>`
+}
+function music(){
+  const todo=visibleTracks().filter(t=>t.pending)
+  if(checking){
+    const t=todo[0]
+    return shell(`${back('leaveCheck','Фонотека')}${head('Проверить метки'+(t?' · '+todo.length:''))}
+      ${t?`<div class="panel">${trackRow(t,true)}
+        ${row(label('Метки от ИИ',`${t.kind} · ${t.scene} · ${t.mood} · Энергия ${t.energy} из 5`))}
+        <div class="row wrap">${btn('editTrack:'+t.id,'Исправить','outline')}${primary('acceptTags:'+t.id,'Подтвердить и дальше','Check')}</div></div>`:empty('Все метки проверены',primary('leaveCheck','К трекам'),'Check')}`,'narrow')
+  }
+  return shell(`${head('Фонотека',`<div class="line g12">${todo.length?btn('checkTags',ico('Tags')+'Проверить метки · '+todo.length,'blue'):''}${primary('addMusic','Добавить','Plus')}</div>`)}
+    <div class="stack g12"><div class="line g12 library">${search('query',placeholder,query)}${btn('filter',ico('SlidersHorizontal')+'Фильтры','outline')}</div>
+    ${Object.keys(filters).length?`<div class="wrap">${Object.entries(filters).map(([k,v])=>btn('dropFilter:'+k,(k==='energy'?'Энергия ':'')+v+ico('X',14),'label blue')).join('')}${link('resetFilter','Сбросить')}</div>`:''}</div>
+    <div id="results">${results()}</div>`,'librarypage')
+}
+function picker(game=false){
+  playerPick=game
+  pick=''
+  show('picker','Выбрать '+(game?'трек':'тему'),`${search('pick','Название или описание сцены')}<div id="picked">${results(true)}</div>`,true)
+  restore($('input',dialog))
+}
+function tagFields(obj,filter){
+  return `<div class="grid">${Object.entries(tags).map(([k,[name]])=>`<div class="col"><small>${name}</small>${select((filter?'filterMenu:':'editMenu:')+k,obj[k]||'Все',name)}</div>`).join('')}</div>`
+}
+function filterDialog(){show('filter','Фильтры',tagFields(temp,true)+actions(primary('applyFilter','Показать треки'),'Сбросить','resetFilter'))}
+function editTrack(){
+  const where=people.filter(p=>p.theme===draft.id)
+  show('edit','Изменить трек',`<div class="grid">${field('title','Название',draft.title)}${field('author','Исполнитель',draft.author)}</div>
+    ${tagFields(draft,false)}
+    <div class="stack g12"><h2>Где звучит</h2><div class="panel">
+    ${row('Карточки',`<div class="col">${where.map(p=>link('openCard:'+people.indexOf(p),esc(p.name))).join('')||'<small>Нет привязок</small>'}</div>`)}
+    ${row('Кампании',where.length||[0,1,4,12,13].includes(draft.id)?link('go:home',campaign):'<small>Не используется</small>')}
+    </div><small>${draft.pending?'При сохранении метки будут подтверждены. ':''}Лицензия · CC0 1.0</small></div>
+    ${actions(primary('saveTrack','Сохранить'),'Отмена')}`)
+}
+function importTrack(){
+  show('import','Добавить трек',`${segments('importMode',['С компьютера','YouTube'],addMode)}
+    ${addMode?field('url','Ссылка на YouTube','','url','https://youtu.be/…'):`<div class="panel">${empty('Аудиофайл до 300 МБ',btn('file','Выбрать файл','outline'),'Upload')}<input type="file" accept="audio/*" hidden id="audiofile"></div>`}
+    <span id="issue" class="muted" role="status">В макете загрузка имитируется.</span>
+    ${actions(primary('finishImport','Добавить'),'Отмена')}`)
+}
+function musicAction(a,n,el,key){
+  switch(a){
+    case 'preview':return previewTrack(n)
+    case 'filter':temp={...filters};return filterDialog()
+    case 'filterMenu':case 'editMenu':{
+      const list=tags[key].slice(1), filter=a==='filterMenu'
+      if(filter)list.unshift('Все')
+      return options(el,(filter?'f_':'t_')+key,list,list.indexOf((filter?temp:draft)[key]||'Все'))
+    }
+    case 'applyFilter':filters={...temp};closeDialog();break
+    case 'dropFilter':delete filters[key];break
+    case 'resetMusic':query='';filters={};break
+    case 'resetFilter':filters={};if(modal)closeDialog();break
+    case 'trackmenu':return menu(el,[['editTrack:'+n,'Изменить','Pencil'],['delTrack:'+n,'Удалить','Trash2','error']])
+    case 'editTrack':draft={...track(n)};return editTrack()
+    case 'saveTrack':
+      if(!draft.title.trim()||!draft.author.trim())return toast('Укажите название и исполнителя')
+      if(tags.scene.includes(draft.scene)&&(draft.scene!==track(draft.id).scene||draft.mood!==track(draft.id).mood||draft.energy!==track(draft.id).energy))
+        draft.reason=draft.scene+' и '+draft.mood.toLowerCase()+', энергия '+draft.energy
+      Object.assign(track(draft.id),draft,{pending:false});closeDialog();toast('Изменения сохранены');break
+    case 'delTrack':return confirmBox('Удалить трек?',`«${esc(track(n).title)}» исчезнет из фонотеки и связанных карточек.`,'removeTrack:'+n,'Удалить')
+    case 'removeTrack':
+      if(preview===n)stopPreview()
+      track(n).removed=true
+      people.forEach(p=>{if(p.theme===n)p.theme=null})
+      closeDialog();break
+    case 'checkTags':checking=true;stopPreview();break
+    case 'leaveCheck':checking=false;stopPreview();break
+    case 'acceptTags':track(n).pending=false;stopPreview();break
+    case 'addMusic':addMode=0;return importTrack()
+    case 'importMode':addMode=n;return importTrack()
+    case 'file':return $('#audiofile').click()
+    case 'finishImport':{
+      const title=addMode?'Трек с YouTube':$('#audiofile').files[0]?.name
+      if(!title||addMode&&!/^https?:\/\/(www\.)?(youtube\.com\/|youtu\.be\/).+/i.test($('input',dialog).value))
+        return $('#issue').textContent=addMode?'Проверьте ссылку на YouTube.':'Сначала выберите файл.'
+      tracks.unshift({title,id:Math.max(...tracks.map(t=>t.id))+1,scene:'Дорога',mood:'Спокойствие',energy:2,kind:'Музыка',pending:true,duration:'3:02',reason:'Музыка для дороги',author:'Неизвестный исполнитель'})
+      closeDialog();query='';filters={};toast('Трек добавлен');break
+    }
+    case 'bind':
+      stopPreview();closeDialog()
+      if(playerPick)changeSong(n,'Выбрано вручную')
+      else people[who].theme=n
+      break
+    default:
+      if(a.startsWith('f_')||a.startsWith('t_')){
+        const k=a.slice(2)
+        if(a.startsWith('f_')){
+          if(n)temp[k]=tags[k][n];else delete temp[k]
+          return filterDialog()
+        }
+        draft[k]=tags[k][n+1];return editTrack()
+      }
+      return false
+  }
+  render()
+}
+
+
+// Кампания и её карточки
+const people=[
+  {name:'Руна Ветер',role:'Картограф',type:'pc',theme:null,hp:18,ac:14,ability:[10,16,12,15,13,10],
+   bio:'Приехала в Пепельную Гавань, чтобы исправить морские карты. Вокруг Старого маяка на её карте обведён круг без единой подписи.',
+   goal:'Проверить глубину у скал и узнать, почему корабли сбиваются с курса даже в ясную ночь.',
+   tie:'Ильва Соль однажды вывела её судно из шторма. Руна хочет вернуть долг.'},
+  {name:'Борин Камнерук',role:'Жрец',type:'pc',theme:8,hp:24,ac:16,ability:[14,10,16,10,16,12],
+   bio:'Жрец из приморского храма. Узнал в гуле Старого маяка погребальный звон.',
+   goal:'Найти пропавшего лодочника до следующего прилива.',tie:'Лада оставляет для Борина место у огня.'},
+  {name:'Ильва Соль',role:'Лоцман',type:'npc',theme:6,hp:14,ac:12,ability:[11,14,12,12,15,10],
+   bio:'Знает каждый поворот фарватера у Пепельной Гавани.',goal:'Вернуть кораблям безопасный путь.',tie:'Помогла Руне Ветер пережить шторм.'},
+  {name:'Лада',role:'Хозяйка таверны «Три цапли»',type:'npc',hp:9,ac:11,ability:[10,11,12,14,14,16],
+   bio:'Держит таверну на пристани. Из дальнего окна виден Старый маяк.',goal:'Защитить гостей таверны.',tie:'Доверяет Борину Камнеруку.'},
+  {name:'Гаррет Клин',role:'Сборщик',type:'npc',theme:1,hp:16,ac:13,ability:[14,12,14,12,10,14],
+   bio:'Собирает портовую пошлину в Пепельной Гавани.',goal:'Получить карту с отметкой у маяка.',tie:'Требует долг у Лады.'},
+  {name:'Пепельная Гавань',role:'Порт',type:'location',theme:12,bio:'У пристани стоят пустые лодки. С причала тянется цепочка мокрых следов.',goal:'За домами рыбаков уходит в гору тропа к маяку.',tie:'У воды стоит таверна «Три цапли».'},
+  {name:'Старый маяк',role:'Башня на скалах',type:'location',theme:7,bio:'Давно заброшенная башня. По ночам над водой снова виден луч.',goal:'На морской карте Руна заметила круг вокруг башни.',tie:'Тропа ведёт в Пепельную Гавань.'}
+]
+const types={pc:'Герой',npc:'NPC',location:'Локация'}
+const attr=['Сила','Ловкость','Телосложение','Интеллект','Мудрость','Харизма']
+let who=0, attention=false, cardDraft
+function person(i,cls=''){
+  const p=people[i]
+  return btn('openCard:'+i,dot(p.type)+p.name,'person '+cls)
+}
+function cardText(p){
+  return `<div class="stack g24 prose"><p>${esc(p.bio)}</p><section class="stack g8"><h2>${p.hp?'Цель':'Приметы'}</h2><p>${esc(p.goal)}</p></section>
+    <section class="stack g8"><h2>Связи</h2><p>${esc(p.tie)}</p></section>${p.note?`<section class="stack g8"><h2>После встречи</h2><p>${esc(p.note)}</p></section>`:''}</div>`
+}
+function sheet(p){
+  return `<div class="stack g12"><div class="between"><h2>Лист персонажа</h2><small>D&D 5e</small></div>
+    <div class="panel sheet">${row(`<span class="inline">${ico('Heart')}Хиты</span>`,`<b>${p.hp} / ${p.hp}</b>`)}
+    ${row(`<span class="inline">${ico('Shield')}Класс доспеха</span>`,`<b>${p.ac}</b>`)}</div>
+    <div class="panel sheet">${p.ability.map((v,i)=>row(attr[i],`<span class="num muted">${v}</span><b class="num blue">+${Math.floor((v-10)/2)}</b>`)).join('')}</div></div>`
+}
+function card(){
+  const p=people[who],t=track(p.theme)
+  return shell(`<div class="between">${back('go:home',campaign)}${select('cards',types[p.type]+' · '+p.name,'Карточка')}</div>
+    <div class="between"><div class="line g16"><div class="avatar ${p.type}">${ico(p.type==='pc'?'Shield':p.type==='npc'?'User':'MapPin',24)}</div>
+      <div class="col"><h1>${p.name}</h1><span class="line muted">${dot(p.type)}${p.role}</span></div></div>
+      <div class="line">${btn('editCard',ico('Pencil')+'Изменить','outline')}${more('cardMore')}</div></div>
+    <div class="rule"></div>
+    <div class="cardbody">
+      <div class="stack g32">${cardText(p)}
+        <section class="stack g12"><h2>Музыка</h2><div class="panel">
+          ${t?`<div class="row">${playButton(t)}<div class="flex">${label(esc(t.title),esc(t.author))}</div><time>${t.duration}</time>${more('themeMenu','Действия с темой')}</div>`:
+            row(`<span class="muted">${p.hp?'Добавить тему: она заиграет, когда персонаж появится в сцене':'Добавить тему: она заиграет, когда герои окажутся здесь'}</span>`,primary('pickTheme','Добавить тему','Plus'),'theme')}
+        </div></section>
+      </div>
+      ${p.hp?sheet(p):`<div class="stack g12"><h2>Связанные карточки</h2><div class="panel">${[0,2,who===5?6:5].map(i=>row(person(i),tag(types[people[i].type]))).join('')}</div></div>`}
+    </div>`,'cardpage')
+}
+function home(){
+  return shell(`<div class="titlebar">${head(campaign)}${btn('go:system',ico('BookOpen')+'D&D 5e · 2014','muted small')}</div>
+    <section class="panel pad stack g16 next">
+      <div class="line blue">${ico('CalendarDays')}Следующая сессия</div>
+      <div class="titlebar"><div class="stack g8"><h1>Сессия 2 · Следы на воде</h1><div class="muted">Таверна «Три цапли» · Пепельная Гавань</div></div>
+        ${primary('go:game','Начать игру','Play')}</div>
+      <p>Узнать у Лады, кто ищет карту Руны и как добраться до Старого маяка.</p>
+    </section>
+    <div class="panel">${row(`<span class="line g12">${ico(attention?'CircleAlert':'CircleCheck',18)}<b>Готовность к игре</b></span>`,
+      btn('attention',`<span class="${attention?'warning':'success'}">${attention?'Требует внимания':'Всё готово'}</span>`+ico(attention?'ChevronUp':'ChevronDown',14),'small','aria-label="Переключить пример готовности"'))}
+      ${attention?row('Проверьте микрофоны перед игрой.',link('go:voice','Проверить')):''}</div>
+    <section class="stack g12"><h2>В прошлый раз</h2><div class="panel">${row(label('Сессия 1 · Огонь в тумане','9 декабря · Сыграна'),link('go:review','Разобрать запись','AudioLines'))}</div></section>
+    <section class="stack g12"><h2>Карточки кампании</h2><div class="panel">${people.map((p,i)=>btn('openCard:'+i,`${dot(p.type)}<span class="flex">${p.name}</span><small>${p.role}</small>${ico('ChevronRight',14)}`,'row')).join('')}</div></section>`,'home')
+}
+function cardAction(a,n,el){
+  const p=people[who]
+  switch(a){
+    case 'attention':attention=!attention;break
+    case 'cards':return options(el,'openCard',people.map(p=>p.name),who)
+    case 'openCard':
+      who=n
+      if(route!=='card')return go('card')
+      app.scrollTop=0;break
+    case 'pickTheme':return picker()
+    case 'themeMenu':return menu(el,[['pickTheme','Сменить тему','Music2'],['detach','Снять тему','Unlink','error']])
+    case 'detach':p.theme=null;toast('Тема снята');break
+    case 'cardMore':return menu(el,[['visibility','Видимость','Eye'],['print','Печать','Printer']])
+    case 'print':return window.print()
+    case 'visibility':return show('visibility','Видимость карточки',row('Показывать игрокам',sw('cardPublic','Показывать игрокам',p.public)))
+    case 'editCard':
+      cardDraft={...p}
+      return show('editCard',p.name,`<div class="stack">${['bio','goal','tie'].map((k,i)=>`<label class="col">${['Описание',p.hp?'Цель':'Приметы','Связи'][i]}<textarea rows="3" data-field="${k}">${esc(p[k])}</textarea></label>`).join('')}</div>${actions(primary('saveCard','Сохранить'),'Отмена')}`)
+    case 'saveCard':Object.assign(p,cardDraft);closeDialog();toast('Карточка сохранена');break
+    default:return false
+  }
+  render()
+}
+
+
+// Сессия
+const prompts=[
+ ['MessageCircle','Что скажет Лада?','Лада отодвигает кружку и понижает голос. «Если вам нужен лодочник, спросите Гаррета. Вчера они ушли к маяку вдвоём».'],
+ ['MapPin','Описать таверну','В «Трёх цаплях» пахнет смолой и мокрой шерстью. На подоконнике тает соль. Снаружи по стеклу скользит зелёный луч.'],
+ ['BookOpen','Какую проверку предложить?','Чтобы заметить свежие следы на подоконнике, предложите Руне проверку Мудрости (Внимательность) со сложностью 12.']
+]
+const log=[
+ ['19:04','Ильва Соль заметила огонь на маяке',true],
+ ['19:12','Следы привели героев к «Трём цаплям»',false],
+ ['19:16','Лада указала на стол у окна',true],
+ ['19:18','В таверну вошёл Гаррет Клин',false],
+ ['19:21','Гаррет потребовал карту Руны',true],
+ ['19:22','Начался бой за карту',false]
+]
+const panels=['Сценарий','Карточки','Изображения','Бой','Правила']
+const sounds=['Костёр','Гул таверны','Морские волны']
+let panel=0, mobile=0, chat=[], message='', hintOpen=true, roll=null, actor=0, pending=false, questionId=0
+const scenes=[
+  ['Бой',1,3], ['Погоня',5,9], ['Дорога',6,10], ['Таверна',4,0],
+  ['Город',0,2], ['Исследование',10,7], ['Подземелье',11,7], ['Скрытность',9,11],
+  ['Ритуал',7,11], ['Разговор',2,4], ['Отдых',8,6], ['Финал',3,1]
+]
+let scene=3, voicePaused=false
+let turn=0, round=1, paused=false, song=4, why='', volume=48, previous, roster, gameSearch='', extraEvents=[]
+function initGame(){
+  const battle=route==='hint'
+  panel=battle?3:0;mobile=0;message='';hintOpen=true;roll=null;pending=false;questionId++
+  chat=battle?[liveLines().at(-1).slice(1)]:[]
+  actor=0;turn=0;round=1;extraEvents=[]
+  roster=[0,4,1].map((id,i)=>({id,hp:[14,8,22][i],state:i===1?1:0}))
+  scene=battle?0:3
+  song=scenes[scene][1];why=battle?'Бой начался':'Сцена в таверне';paused=false;elapsed=42
+  previous=battle?{song:4,scene:3,why:'Сцена в таверне'}:{song:6,scene:2,why:'Дорога'}
+  if(track(previous.song).removed)previous=null
+}
+const sec=x=>Math.floor(x/60)+':'+String(x%60).padStart(2,'0')
+function currentSong(){return track(song)?.removed?visibleTracks()[0]:track(song)}
+function changeSong(id,reason,nextScene=scene){
+  const current=currentSong()
+  if(current&&id!==current.id)previous={song:current.id,scene,why}
+  song=id;why=reason;scene=nextScene;elapsed=0;paused=false
+}
+function sceneMenu(el){
+  const list=$('#sceneChoices')
+  if(!list.hidden)return closeScenes()
+  list.innerHTML=menuItems(scenes.map(([title],i)=>['setScene:'+i,title,i===scene?'Check':'',i===scene?'blue':'']))
+  list.hidden=false
+  el.setAttribute('aria-expanded','true')
+  const active=$('button.blue',list)
+  active.setAttribute('aria-current','true')
+  restore(active)
+}
+function closeScenes(focus=true){
+  const list=$('#sceneChoices')
+  if(!list||list.hidden)return
+  list.hidden=true
+  const el=$('[data-a="scene"]',popup)
+  el.setAttribute('aria-expanded','false')
+  if(focus)restore(el)
+}
+function range(key,val,max,title){
+  return `<input type="range" min="0" max="${max}" data-field="${key}" aria-label="${title}" style="--filled:${100*val/max}%" value="${val}">`
+}
+function wave(c=''){
+  return `<span class="wave ${c}" aria-hidden="true">${[6,14,9,18,12,6,12].map(h=>`<i style="height:${h}px"></i>`).join('')}</span>`
+}
+const sessionLines=[
+  ['19:04','Мастер','Ильва показывает на зелёный огонь у маяка.'],
+  ['19:12','Борин Камнерук','Следы ведут к таверне «Три цапли».'],
+  ['19:16','Мастер','Лада кивает на стол у окна.'],
+  ['19:17','Борин Камнерук','Я придержу дверь. Кто там идёт?'],
+  ['19:18','Мастер','На пороге появляется Гаррет Клин.'],
+  ['19:18','Руна Ветер','Хочу рассмотреть следы на подоконнике.'],
+  ['19:21','Мастер','Гаррет требует отдать ему карту.'],
+  ['19:22','Борин Камнерук','Встану между Гарретом и дверью.'],
+  ['19:22','Руна Ветер','Скользну по мокрой стойке мимо Гаррета, пока он тянется за картой.']
+]
+function liveLines(){return route==='hint'?sessionLines:sessionLines.slice(0,6)}
+function speechLine([time,name,text]){
+  return `<div class="col"><div class="line"><b>${name}</b><time>${time}</time></div>${text}</div>`
+}
+function voiceTools(){
+  const levelsBySource=captures.map((d,i)=>d>0?`<div class="between">${sources[i]}${levels(i===0?7:5,!voicePaused)}</div>`:'').join('')
+  return `<div class="stack">
+    <div class="between"><b class="inline ${voicePaused?'warning':'success'}">${ico(voicePaused?'MicOff':'Mic')}${voicePaused?'Пауза':'Слушаю'}</b>
+      ${btn('listen',ico(voicePaused?'Play':'Pause')+(voicePaused?'Продолжить':'Пауза'),'outline small')}</div>
+    <div class="stack g8 small">${levelsBySource}</div>
+    ${btn('voiceHint',ico('Sparkles')+'Подсказать сейчас<span class="push caption">Alt+H</span>','outline blue','aria-keyshortcuts="Alt+H"')}
+    <div class="rule"></div>
+    <div class="stack g12 small"><div class="between"><b>Расшифровка</b>${link('allSpeech','Вся расшифровка')}</div>
+      ${liveLines().slice(-3).map(speechLine).join('')}</div>
+    <div class="rule"></div>
+    <div class="between g4 small">${btn('go:voice','Микрофоны и модель','link muted')}${btn('stopVoice','Выключить голос','link muted')}</div>
+  </div>`
+}
+function voiceHint(){
+  if(!listening){toast('Голос выключен');return}
+  hidePop()
+  if(pending&&route!=='hint')return
+  const [,speaker,line]=liveLines().at(-1)
+  mobile=0;roll=null;pending=false
+  ask(line,prompts[2][2],speaker)
+}
+function voiceControl(){
+  if(!listening)return btn('go:voice',ico('MicOff')+'Включить голос','voice-off muted small','title="Голос выключен"')
+  return `<div class="line g4 listening ${voicePaused?'':'on'}">
+    ${btn('voice-tools',ico(voicePaused?'MicOff':'Mic')+`<span>${voicePaused?'Пауза':'Слушаю'}</span>`+(voicePaused?'':wave()),'small','aria-haspopup="dialog" title="Голос и расшифровка"')}
+    ${icon('listen',voicePaused?'Play':'Pause',voicePaused?'Продолжить слушать':'Приостановить голос','wide')}</div>`
+}
+function gameHead(){
+  const t=currentSong()
+  return `<header class="gamehead">
+    <div class="line g12">${btn('go:home',logo,'brand','aria-label="К обзору кампании"')}<div><b>Сессия 2</b><small class="wide">${campaign}</small></div></div>
+    <div class="line g4 transport">
+      ${btn('player',`${wave(paused?'muted':'blue')}<span><b>${esc(t?.title||'Музыка')}</b><small class="song-caption">${paused?'На паузе':why}</small></span>`,'song','aria-label="Управление музыкой"')}
+      ${icon('pause',paused?'Play':'Pause',paused?'Играть':'Пауза','wide')}${icon('next','SkipForward','Следующий трек','wide')}
+    </div>
+    <div class="line tools">
+      ${voiceControl()}
+      ${icon('players','Monitor','Экран игроков','wide')}${more('gameMenu','Меню сессии')}
+    </div>
+  </header>`
+}
+function playerHtml(){
+  const t=currentSong()
+  if(!t)return empty('В фонотеке пока нет треков',link('go:music','Добавить трек'))
+  const duration=t.duration.split(':').reduce((v,x)=>v*60+Number(x),0)
+  return `<div class="stack">
+    <div class="between">${label(esc(t.title),esc(t.author))}<div class="line g4">${icon('pause',paused?'Play':'Pause',paused?'Играть':'Пауза')}${icon('next','SkipForward','Следующий трек')}${icon('pickGame','ListMusic','Выбрать трек')}</div></div>
+    <div class="line"><time id="elapsed">${sec(elapsed)}</time>${range('seek',elapsed,duration,'Позиция')}<time>${t.duration}</time></div>
+    <div class="line">${ico('Volume2')}${range('volume',volume,100,'Громкость')}<time id="volume">${volume}%</time></div>
+    <div class="stack g4"><div class="between">Тише, когда говорят${sw('duck','Тише, когда говорят')}</div>
+      <div class="between">Повторять трек${sw('repeat','Повторять трек')}</div></div>
+    <div class="rule"></div>
+    <div class="stack g12"><div class="between"><b>Подбирать самой</b>${sw('auto','Подбирать самой')}</div>
+    <small>Меняет трек по ходу игры: бой, новая сцена, появление персонажа</small>
+    <div class="between scene-control">Сейчас${select('scene',scenes[scene][0],'Сейчас')}
+      <div id="sceneChoices" class="flyout" role="group" aria-label="Сцена" hidden></div></div>
+    <div class="wrap g4 small" aria-live="polite">${why} → ${esc(t.title)} ${previous!=null?'· '+link('undoSong','Вернуть прежний'):''}</div></div>
+    <div class="rule"></div><div class="stack g12"><b>Звуки окружения</b><div class="wrap">${sounds.map((x,i)=>btn('sound:'+i,ico(s['sound'+i]?'Check':'Plus',14)+x,'label '+(s['sound'+i]?'success':''),`aria-pressed="${!!s['sound'+i]}"`)).join('')}</div></div>
+  </div>`
+}
+function tickPlayer(){
+  const slider=$('[data-field=seek]',popup)
+  if(paused||!slider||slider.matches(':active'))return
+  if(elapsed>=+slider.max){
+    if(!s.repeat)return gameAction('next')
+    elapsed=0
+  }else elapsed++
+  slider.value=elapsed
+  slider.style.setProperty('--filled',elapsed/slider.max*100+'%')
+  $('#elapsed').textContent=sec(elapsed)
+}
+function playerUpdate(a){
+  render()
+  if(popAction!=='player')return
+  popup.innerHTML=playerHtml()
+  position()
+  restore($(`[data-a="${a}"]`,popup)||$('[data-a="scene"]',popup))
+}
+function journal(){
+  const items=log.slice(0,route==='hint'?6:4).concat(extraEvents)
+  return `<section class="journal stack g12"><div class="between"><h2>Журнал событий</h2>${icon('addEvent','Plus','Добавить событие')}</div>
+    <div class="col">${items.map((ev,i)=>[ev,i]).slice(-4).map(([[time,t,star],i])=>`<div class="line g12"><time>${time}</time><span class="flex">${esc(t)}</span>
+      ${icon('star:'+i,'Star',star?'Убрать из важного':'Отметить важное',star?'warning starred':'reveal')}</div>`).join('')}</div></section>`
+}
+function suggestion(){
+  const ok=roll>=12
+  return `<div class="panel hint stack">
+    <div class="between"><span class="inline blue">${ico('Sparkles')}Подсказка ИИ</span>${icon('dismiss','X','Закрыть подсказку')}</div>
+    <div class="stack g8">
+      <div class="titlebar"><h2>Ловкость · Акробатика</h2>${tag('Сложность 12','blue')}</div>
+      <p>Чтобы удержаться на мокрой стойке, нужно сохранить равновесие.</p>
+      <div>${link('source','D&D 5e · SRD 5.1 · Ловкость','BookOpen')}</div>
+    </div>
+    <div class="wrap">${btn('roll',ico('Dices')+'Бросить 1d20 + 3','outline')}<span class="${roll==null?'muted':ok?'success':'error'}">${roll==null?'Руна Ветер · Ловкость 16':`${roll-3} + 3 = ${roll} · ${ok?'Успех':'Провал'}`}</span></div>
+    <div class="col split outcomes">
+      ${btn('outcome:1','<span class="success">Успех</span>Руна уходит от Гаррета.','item')}
+      ${btn('outcome:0','<span class="error">Провал</span>Руна падает со стойки.','item')}
+    </div>
+  </div>`
+}
+function chatHtml(){
+  return `<section class="chat">
+    <div class="scrollchat" data-scroll>
+      <div class="conversation stack g24">
+        ${!chat.length?`<div class="welcome stack g24"><div class="stack g12">
+          <span class="inline blue">${ico('Sparkles',20)}ИИ-мастер</span><h1>Чем помочь в этой сцене?</h1>
+          <div class="line muted">${ico('MapPin')}Таверна «Три цапли» · Пепельная Гавань</div></div>
+          <div class="panel">${prompts.map(([i,t],j)=>btn('prompt:'+j,`${ico(i,18)}<span class="flex">${t}</span>${ico('ArrowUpRight')}`,'row')).join('')}</div></div>`:
+          chat.map(([name,t])=>`<div class="col"><div class="line ${name==='ИИ-мастер'?'blue':'muted'}">${name==='ИИ-мастер'?ico('Sparkles'):dot(name==='Мастер'?'blue':'pc')}${name}</div><p>${esc(t)}</p></div>`).join('')}
+        ${pending?`<div class="stack g12" role="status"><span class="inline muted">${ico('BookOpen')}Возможно подходит · ${chat.at(-1)?.[1]===prompts[0][1]?'Лада':chat.at(-1)?.[1]===prompts[1][1]?'Таверна «Три цапли»':route==='hint'?'Проверка Ловкости':'Внимательность'}</span><div class="skeleton"></div><div class="skeleton" style="width:65%"></div></div>`:''}
+        ${route==='hint'&&hintOpen?suggestion():''}
+      </div>
+    </div>
+    <div class="composer panel stack g12">
+      <textarea data-field="message" rows="2" placeholder="Спросите ИИ-мастера…" aria-label="Сообщение">${esc(message)}</textarea>
+      <div class="between"><div class="line">${btn('actor',dot(actor?'pc':'blue')+['Мастер',people[0].name,people[1].name][actor]+ico('ChevronDown',14),'small')}
+        ${icon('mention','AtSign','Вставить карточку')}${icon('attach','ImagePlus','Добавить изображение')}
+        <input hidden type="file" id="imagefile" accept="image/*"></div>
+        ${btn('send',ico('ArrowUp',18),route==='game'&&panel!==3?'primary send':'outline send','aria-label="Отправить" title="Отправить" '+(pending?'disabled':''))}</div>
+    </div></section>`
+}
+const states=['Без состояний','Сбит с ног','Испуган','Опутан','Оглушён']
+function battlePanel(){
+  return `<div class="stack"><div class="between"><h2>Раунд ${round}</h2><small>По инициативе</small></div>
+   <div class="panel combat">${roster.map((f,i)=>{
+      const p=people[f.id], percent=f.hp/p.hp*100
+      return `<div class="row ${turn===i?'current':''}"><div class="flex stack g8">
+        <div class="line">${dot(p.type)}<b>${p.name}</b>${turn===i?tag('Ходит','blue'):''}</div>
+        <div class="line g12"><span class="num small">${f.hp} / ${p.hp} хитов</span><div class="flex">${meter(percent,percent<=25?'var(--error)':percent<=50?'var(--warning)':'var(--success)')}</div></div>
+        </div><div class="col"><div class="line g4">
+        ${icon('hpDown:'+i,'Minus','Урон · '+p.name,'error')}${icon('hpUp:'+i,'Plus','Лечение · '+p.name,'success')}</div>
+        ${btn('status:'+i,(f.state?states[f.state]:'Состояние')+ico('ChevronDown',14),'small '+(f.state?'warning':'muted'))}</div></div>`
+    }).join('')}</div>
+    <div class="titlebar"><span class="muted small">Далее · ${people[roster[(turn+1)%3].id].name}</span>${primary('turn','Следующий ход','ArrowRight')}</div></div>`
+}
+function sideContent(){
+  switch(panel){
+    case 0:return `<section class="stack g24 prose"><div class="stack g8"><h2>Цель сессии</h2><p>Узнать, зачем Гаррету карта Руны, и найти дорогу к Старому маяку.</p></div>
+      <div class="stack g8"><h2>Что было в прошлый раз</h2><p>К пристани Пепельной Гавани прибило пустую лодку. В свете зелёного луча Руна и Ильва заметили на досках мокрые следы.</p></div>
+      <div class="stack g8"><h2>В этой сцене</h2><p>Лада прячет под стойкой судовой журнал. За столом у окна ждёт сборщик Гаррет Клин.</p>
+      <div class="wrap">${[3,4,6].map(i=>person(i)).join('')}</div></div></section>`
+    case 1:return `<div class="panel">${people.map((p,i)=>row(person(i),tag(types[p.type]))).join('')}</div>`
+    case 2:return empty('Добавьте изображение к сцене.',btn('attach','Выбрать изображение','outline'),'Image')
+    case 3:return battlePanel()
+    case 4:return `<div class="stack"><h2>D&D 5e · SRD 5.1</h2>${search('gameSearch','Поиск по правилам',gameSearch)}<div id="gameResults">${ruleList(gameSearch,true)}</div></div>`
+  }
+}
+function game(){
+  return `<div class="session ${route} mobile${mobile}">${gameHead()}
+    ${segments('mobile',['Чат','Журнал',panel===3?'Бой':'Материалы'],mobile,'segment phoneOnly')}
+    <div class="work">${chatHtml()}<aside class="right">${journal()}<div class="resources">
+      ${segments('panel',panels,panel,'tabs')}
+      <div class="side" data-scroll>${sideContent()}</div>
+    </div></aside></div></div>`
+}
+function ask(q,answer,speaker){
+  if(!q.trim()){restore($('[data-field=message]'));return}
+  if(pending)return
+  const id=++questionId
+  if(!speaker||chat.at(-1)?.[1]!==q)chat.push([speaker||['Мастер',people[0].name,people[1].name][actor],q])
+  if(!speaker)message=''
+  pending=true;hintOpen=false
+  const refresh=()=>{
+    render()
+    const box=$('.scrollchat')
+    box.scrollTop=box.scrollHeight
+  }
+  refresh()
+  setTimeout(()=>{
+    if(id!==questionId||!['game','hint'].includes(route))return
+    pending=false
+    if(route==='hint')hintOpen=true
+    else chat.push(['ИИ-мастер',answer||prompts[2][2]])
+    refresh()
+  },1800)
+}
+function gameAction(a,n,el,key){
+  switch(a){
+    case 'player':return pop(el,playerHtml(),true)
+    case 'scene':return sceneMenu(el)
+    case 'setScene':{
+      const [name,first,second]=scenes[n]
+      const all=visibleTracks().filter(t=>t.kind==='Музыка')
+      const next=[first,second,...all.map(t=>t.id)].find(id=>id!==currentSong()?.id&&all.some(t=>t.id===id))
+      if(next==null){closeScenes();return toast('Нет другого трека для этой сцены')}
+      changeSong(next,n===0?'Бой начался':name,n)
+      return playerUpdate('scene')
+    }
+    case 'pause':paused=!paused;return playerUpdate(a)
+    case 'next':{
+      const all=visibleTracks().filter(t=>t.kind==='Музыка')
+      if(!all.length)return toast('В фонотеке нет музыки')
+      changeSong(all[(all.indexOf(currentSong())+1)%all.length].id,'Следующий трек')
+      return playerUpdate(a)
+    }
+    case 'sound':s['sound'+n]=!s['sound'+n];return playerUpdate(el.dataset.a)
+    case 'undoSong':
+      if(!previous)return
+      ;({song,scene,why}=previous)
+      previous=null;elapsed=0;paused=false
+      return playerUpdate(a)
+    case 'pickGame':return picker(true)
+    case 'voice-tools':return pop(el,voiceTools(),true)
+    case 'allSpeech':return show('allSpeech','Вся расшифровка',`<div class="panel">${liveLines().map(item=>row(speechLine(item))).join('')}</div>`,true)
+    case 'voiceHint':return voiceHint()
+    case 'stopVoice':
+      hidePop(false);listening=false;voicePaused=false
+      render();restore($('[data-a="go:voice"]',app));return toast('Голос выключен')
+    case 'listen':
+      voicePaused=!voicePaused
+      render()
+      if(popAction==='voice-tools'){
+        popup.innerHTML=voiceTools()
+        position()
+        restore($('[data-a="listen"]',popup))
+      }
+      return
+    case 'hintState':
+      questionId++;pending=n===0;hintOpen=!pending;mobile=0;roll=null
+      $('#guide').classList.remove('open')
+      fit();render()
+      $('.scrollchat').scrollTop=$('.scrollchat').scrollHeight
+      return
+    case 'gameMenu':return menu(el,[
+      ...(width<800?[['players','Экран игроков','Monitor']]:[]),
+      ...(width<800&&listening?[['listen',voicePaused?'Продолжить слушать':'Приостановить голос','Mic']]:[]),
+      ['nextSession','Следующая сессия','ArrowRight'],['showAll',s.visible?'Всё видно · Скрыть':'Скрыто · Показать',s.visible?'Eye':'EyeOff'],['go:home','Выйти из игры','LogOut','error']])
+    case 'nextSession':return show('nextSession','Следующая сессия',`<p>Завершить встречу и подготовить пересказ для следующей игры?</p>${actions(primary('finishSession','Завершить встречу'),'Отмена')}`)
+    case 'finishSession':listening=false;return show('summary','Сессия 3 · Старый маяк',`<p>В «Трёх цаплях» герои узнали, зачем Гаррету карта. След ведёт из Пепельной Гавани к башне на скалах.</p>${actions(primary('go:home','К кампании'))}`)
+    case 'showAll':s.visible=!s.visible;return toast(s.visible?'Всё видно':'Экран игроков скрыт')
+    case 'players':return show('players','Экран игроков',s.visible?`<div class="stack"><h1>Таверна «Три цапли»</h1><p>${campaign} · Сессия 2</p><div class="wrap">${person(0)}${person(1)}</div></div>`:empty('Экран скрыт',btn('revealScreen','Показать','outline'),'EyeOff'))
+    case 'revealScreen':s.visible=true;closeDialog();return gameAction('players')
+    case 'mobile':mobile=n;break
+    case 'panel':panel=n;render();$('.side').scrollTop=0;return
+    case 'star':{
+      const count=route==='hint'?6:4
+      const item=n<count?log[n]:extraEvents[n-count]
+      item[2]=!item[2]
+      break
+    }
+    case 'addEvent':return show('event','Добавить событие',field('event','Что произошло?')+actions(primary('saveEvent','Добавить'),'Отмена'))
+    case 'saveEvent':{
+      const v=$('input',dialog).value.trim()
+      if(!v)return toast('Опишите событие')
+      extraEvents.push(['19:24',v,false]);closeDialog();break
+    }
+    case 'dismiss':hintOpen=false;break
+    case 'source':return ruleDialog(0)
+    case 'roll':roll=4+Math.floor(Math.random()*20);break
+    case 'outcome':hintOpen=false;extraEvents.push(['19:24',n?'Руна ушла от Гаррета':'Руна упала со стойки',false]);toast('Исход добавлен в журнал');break
+    case 'turn':turn=(turn+1)%3;if(!turn)round++;break
+    case 'status':return options(el,'condition'+n,states,roster[n].state)
+    case 'condition0':case 'condition1':case 'condition2':roster[Number(a.slice(-1))].state=n;break
+    case 'hpDown':case 'hpUp':{
+      const f=roster[n], max=people[f.id].hp
+      f.hp=Math.min(max,Math.max(0,f.hp+(a==='hpUp'?1:-1)))
+      break
+    }
+    case 'prompt':return ask(prompts[n][1],prompts[n][2])
+    case 'actor':return options(el,'setActor',['Мастер',people[0].name,people[1].name],actor)
+    case 'setActor':actor=n;break
+    case 'send':return ask(message)
+    case 'mention':return options(el,'insert',people.map(p=>p.name),-1)
+    case 'insert':message+='@'+people[n].name+' ';render();return restore($('[data-field=message]'))
+    case 'attach':return $('#imagefile').click()
+    default:return false
+  }
+  render()
+}
+
+
+// Системы, книги и правила
+const systems=[
+  {name:'D&D 5e',built:true,note:'2014 · SRD 5.1',books:['Основные правила · SRD 5.1'],order:'По убыванию инициативы'},
+  {name:'Универсальная',built:true,note:'Без привязки к жанру',books:[],order:'По убыванию инициативы'},
+  {name:'Стужа',built:false,note:'Северное фэнтези',books:['Стужа · Базовые правила'],order:'По убыванию инициативы'}
+]
+const rules=[
+  ['Ловкость · Акробатика','Проверка Ловкости (Акробатика) помогает удержать равновесие на скользкой или неустойчивой поверхности.','Использование характеристик'],
+  ['Инициатива','В начале боя каждый участник совершает проверку Ловкости. Первым ходит тот, у кого выше результат.','Порядок боя'],
+  ['Проверка характеристики','Бросьте 1d20 и прибавьте модификатор характеристики. Если итог не ниже сложности, проверка успешна.','Использование характеристик'],
+  ['Лечение','Персонаж восстанавливает хиты в пределах своего максимума.','Урон и лечение']
+]
+let systemId=0, sysTab=0, ruleQuery='ловкость', bookName='', verifyTimer
+function ruleList(q,game=false){
+  const sys=systems[game?0:systemId]
+  const found=rules.map(([t,d,chapter],i)=>[t,d,chapter,i]).filter(rule=>rule.join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+  return !sys.books.length?empty('В системе нет книг правил.',link('sysTab:2','Открыть книги'),'BookOpen'):
+    found.length?`<div class="stack g12"><small>Найдено · ${found.length}</small><div class="panel">${found.map(([t,d,chapter,i])=>btn('rule:'+i,
+      `<span class="flex stack g8"><b>${t}</b>${game?'':`<span>${d}</span>`}<small>${chapter} · ${esc(sys.books[0])}</small></span>${ico('ChevronRight')}`,'row')).join('')}</div></div>`:empty('Правило не найдено.',link('clear:'+(game?'gameSearch':'ruleQuery'),'Показать все правила'))
+}
+function ruleDialog(i){
+  const sys=systems[route==='system'?systemId:0]
+  show('rule',rules[i][0],`<p>${rules[i][1]}</p><small>${rules[i][2]} · ${esc(sys.books[0])}</small>`)
+}
+function quickRules(){
+  return systems[systemId].books.length
+    ? '<div class="wrap">'+link('rule:1','Инициатива','BookOpen')+link('rule:0','Ловкость','BookOpen')+'</div>'
+    : '<small>В этой системе пока нет правил.</small>'
+}
+function system(){
+  const sys=systems[systemId]
+  const copy=primary('copy','Создать копию','Copy')
+  let content
+  switch(sysTab){
+    case 0:
+      content=`<div class="stack g12"><h2>О системе</h2><div class="panel">
+        ${row('Описание',`<span>${esc(sys.note)}</span>`)}
+        ${row('Книги',link('sysTab:2',sys.books.length?'Открыть · '+sys.books.length:'Нет книг','BookOpen'))}
+        ${row('Порядок ходов',`<span>${sys.order}</span>`)}
+        ${row('Кампания',systemId===0?link('go:home',campaign):'Не выбрана')}
+        </div></div>
+        <div class="stack g12"><h2>Правила</h2>${search('overview','Найти правило, например «ловкость»')}
+         <div id="overviewResults">${quickRules()}</div></div>`
+      break
+    case 1:content=`${search('ruleQuery','Поиск по правилам',ruleQuery)}<div id="rules">${ruleList(ruleQuery)}</div>`;break
+    case 2:content=`<div class="titlebar"><h2>Книги правил</h2>${sys.built?'':primary('addBook','Добавить книгу','Plus')}</div>
+      ${sys.books.length?`<div class="panel">${sys.books.map((t,i)=>row(label(esc(t),'<span class="success">Проверена</span>'),btn('verify:'+i,'Проверить','outline'))).join('')}</div>`:
+        empty('Правила можно найти после добавления книги.',sys.built?link('copy','Скопировать систему'):link('addBook','Добавить книгу'),'BookOpen')}
+        <small>${sys.built?'Чтобы добавить книгу, создайте копию системы.':'Книги хранятся на этом компьютере.'}</small>`;break
+    case 3:content=`<div class="stack g12"><h2>Лист персонажа</h2><div class="panel">${row('Характеристики',`<span class="muted">${attr.join(', ')}</span>`)}
+       ${row('Показатели','Хиты и класс доспеха')}</div></div><div class="stack g12"><h2>Бой</h2>
+       <div class="panel">${row('Порядок ходов',sys.order)}${row('Когда хиты на нуле','Исход определяет мастер')}</div></div>`
+  }
+  return shell(`${head('Игровые системы')}
+    <div class="systems"><div class="stack g12 sysnav"><div class="panel">${systems.map((s,i)=>btn('sys:'+i,`<div class="flex">${label(esc(s.name),s.built?'Встроенная':'Своя система')}</div>${i===systemId?ico('Check'):''}`,'row '+(i===systemId?'current':''),`aria-pressed="${i===systemId}"`)).join('')}</div>
+       ${btn('newSystem',ico('Plus')+'Создать систему','blue')}</div>
+       <div class="stack g24">
+        <div class="titlebar"><div class="stack g8"><h1>${esc(sys.name)}</h1>
+          ${sys.built?`<small class="inline">${ico('LockKeyhole',14)}Встроенная · Только чтение</small>`:'<small>Своя система</small>'}</div>
+          ${sys.built?copy:sysTab===2?more('sysMenu'):primary('editSystem','Изменить','Pencil')}</div>
+        ${segments('sysTab',['Обзор','Правила','Книги','Лист и бой'],sysTab,'tabs')}
+        ${content}
+       </div>
+    </div>`,'systempage')
+}
+function verifyBook(adding){
+  clearTimeout(verifyTimer)
+  const info=(loading)=>`<div class="stack"><b>${esc(bookName)}</b><div style="min-height:80px" class="stack g12" role="status">${loading?`Проверяем разделы…${meter(64)}`:`<span class="inline success">${ico('CircleCheck')}Книга проверена</span><small>Текст читается, заголовки и разделы найдены.</small>`}</div></div>`
+  const draw=loading=>show('verify','Проверка книги',info(loading)+actions(primary(adding?'finishBook':'close',adding?'Добавить в систему':'Готово','',loading),'Отмена'))
+  draw(true)
+  verifyTimer=setTimeout(()=>{if(modal==='verify')draw(false)},1600)
+}
+function systemAction(a,n,el){
+  const sys=systems[systemId]
+  switch(a){
+    case 'sys':systemId=n;sysTab=0;break
+    case 'sysTab':sysTab=n;break
+    case 'rule':return ruleDialog(n)
+    case 'sysMenu':return menu(el,[['editSystem','Изменить','Pencil'],['copy','Создать копию','Copy']])
+    case 'copy':
+      systems.push({...sys,built:false,books:sys.books.slice(),name:sys.name+' · Копия'})
+      systemId=systems.length-1;sysTab=2;toast('Копия создана. Теперь можно добавлять книги.');break
+    case 'newSystem':case 'editSystem':
+      return show('system',a==='newSystem'?'Новая система':'Изменить систему',field('sysName','Название',a==='newSystem'?'':sys.name)+field('sysNote','Описание',a==='newSystem'?'':sys.note)+actions(primary('saveSystem:'+(a==='newSystem'?1:0),'Сохранить'),'Отмена'))
+    case 'saveSystem':{
+      const [name,note]=$$('input',dialog).map(x=>x.value.trim())
+      if(!name)return toast('Укажите название')
+      if(n){
+        systems.push({name,note,books:[],order:'По убыванию инициативы'})
+        systemId=systems.length-1;sysTab=0
+      }else if(!sys.built)Object.assign(sys,{name,note})
+      closeDialog();break
+    }
+    case 'addBook':return show('addBook','Добавить книгу',`<div class="stack">${field('book','Название','Пепельная Гавань · Правила плавания')}
+      <div class="line"><input type="file" id="bookfile" accept=".pdf,.md,.txt" hidden>${btn('pickBook','Выбрать файл','outline')}<small id="bookName">PDF, Markdown или TXT</small></div>
+      <small>Без файла проверим пример книги.</small></div>${actions(primary('bookTest','Проверить книгу'),'Отмена')}`)
+    case 'pickBook':return $('#bookfile').click()
+    case 'bookTest':
+      bookName=$('[data-field=book]').value.trim()
+      if(!bookName)return toast('Укажите название книги')
+      return verifyBook(true)
+    case 'verify':bookName=sys.books[n];return verifyBook(false)
+    case 'finishBook':if(!sys.built)sys.books.push(bookName);closeDialog();toast('Книга добавлена');break
+    default:return false
+  }
+  render()
+}
+
+
+// Сессия 1
+const events=[
+ ['18:07','К пристани прибило пустую лодку','Мастер','Из тумана выплывает лодка. Она пуста, даже вёсел нет.',5,'У пристани нашли пустую лодку без вёсел.'],
+ ['18:11','Руна развернула морскую карту','Руна Ветер','Сверяю курс по карте. Что за круг здесь, вокруг маяка?',0,'Руна обратила внимание на круг вокруг маяка.'],
+ ['18:18','Борин узнал погребальный звон','Борин Камнерук','Я слышал такой колокол в храме. Так провожают погибших моряков.',1,'Узнал в звоне маяка погребальный колокол.'],
+ ['18:26','Старый маяк вспыхнул зелёным','Мастер','Зелёный луч ложится поперёк причала. Ильва замолкает на полуслове.',6,'Маяк снова горит. Его зелёный луч доходит до причала.'],
+ ['18:31','Ильва заметила следы на досках','Мастер','Ильва Соль наклоняется и показывает Руне цепочку мокрых следов.',2,'Ильва первой заметила мокрые следы у пустой лодки.'],
+ ['18:34','Руна отправилась по следу','Руна Ветер','Пойду за следами. Кажется, они ведут к «Трём цаплям».',0,'Проследила путь от причала к таверне «Три цапли».']
+]
+const previousNotes=[
+  'У пристани ждут возвращения лодочника.',
+  'Морская карта ещё не проверена.',
+  'Слышал у маяка странный звон.',
+  'Огонь в башне не зажигали много лет.',
+  'Осматривает причал вместе с Руной.',
+  'Путь от причала пока неизвестен.'
+]
+const marked=new Set([0,3,4])
+let phase=0, focusEvent=3, transcript='', changes=[], accepted=new Set(), onlyStars=false, reviewTimer
+const starButton=i=>icon('mark:'+i,'Star',(marked.has(i)?'Убрать из важного':'Отметить важное')+' · '+events[i][1],marked.has(i)?'warning starred':'')
+function transcriptRows(){
+  const rows=events.map(([time,,speaker,t],i)=>[time,speaker,t,i]).filter(arr=>arr.join(' ').toLowerCase().includes(transcript.toLowerCase()))
+  return rows.map(([time,speaker,t,i])=>`<div class="row start ${i===focusEvent?'current':''}" data-event="${i}"><div class="col flex"><div class="line"><b>${speaker}</b><time>${time}</time></div>${t}</div>${starButton(i)}</div>`).join('')||empty('Нет таких реплик.',link('clear:transcript','Очистить поиск'))
+}
+function review(){
+  const lines=`<div class="reviewgrid"><section class="stack g12">
+    <div class="between"><h2>Журнал событий</h2><span class="line small muted">Только важное${sw('only','Только важное',onlyStars)}</span></div>
+    <div class="panel" data-scroll>${events.map(([time,t],i)=>onlyStars&&!marked.has(i)?'':`<div class="row ${i===focusEvent?'current':''}">${starButton(i)}${btn('focusEvent:'+i,`<div class="col"><time>${time}</time>${t}</div>`,'eventbtn flex')}</div>`).join('')||empty('Отметьте важные события звездой.',link('allEvents','Показать все'),'Star')}</div>
+    </section>
+    <section class="stack g12"><div class="titlebar"><h2>Расшифровка</h2>${search('transcript','Найти реплику',transcript)}</div>
+      <div class="panel" id="transcript">${transcriptRows()}</div>
+    </section></div>`
+  const patches=`<div class="stack g12"><h2>Правки карточек</h2>
+    <div class="panel">${changes.map(i=>{
+      const p=people[events[i][4]]
+      return `<div class="row stack start"><div class="between full"><span class="inline">${dot(p.type)}<b>${p.name}</b> · После встречи</span>${sw('change'+i,'Применить · '+p.name,accepted.has(i))}</div>
+        <div class="grid full"><div class="col"><small>Было</small>${esc(p.note||previousNotes[i])}</div>
+        <div class="col"><small class="success">Станет</small>${events[i][5]}</div></div></div>`
+    }).join('')}</div></div>`
+  return shell(`<div class="stack g12">${back('go:home',campaign)}${head('Разбор записи')}<div class="muted">Сессия 1 · Огонь в тумане</div></div>
+    ${phase===2?patches:phase===3?empty('Карточки обновлены',primary('go:home','К кампании'),'CircleCheck'):lines}
+    ${phase===3?'':`<div class="reviewbar titlebar">${phase===2?btn('returnReview',ico('ArrowLeft')+'К событиям','muted'):''}
+      <b>Отмечено · ${phase===2?accepted.size:marked.size}</b>
+      ${phase===2?primary('apply','Применить правки','Check',!accepted.size):primary('suggest',phase===1?'Готовим правки…':'Предложить правки карточек','Sparkles',!marked.size||phase===1)}</div>`}`,'review')
+}
+function reviewAction(a,n){
+  switch(a){
+    case 'mark':if(phase===1)return;marked.has(n)?marked.delete(n):marked.add(n);break
+    case 'allEvents':onlyStars=false;break
+    case 'focusEvent':
+      focusEvent=n;transcript='';render()
+      $(`[data-event="${n}"]`).scrollIntoView({block:'nearest'});return
+    case 'suggest':
+      phase=1;changes=Array.from(marked);accepted=new Set(changes)
+      clearTimeout(reviewTimer)
+      reviewTimer=setTimeout(()=>{phase=2;if(route==='review'){render();app.scrollTop=0}},1200);break
+    case 'returnReview':phase=0;break
+    case 'apply':{
+      const used=new Set()
+      for(const i of accepted){
+        const p=people[events[i][4]]
+        p.note=(used.has(p)?p.note+' ':'')+events[i][5]
+        used.add(p)
+      }
+      phase=3;break
+    }
+    default:return false
+  }
+  render()
+}
+
+
+// Справочник компонентов
+const kitOptions=['Все сцены','Таверна','Бой','Дорога','Погоня']
+function kit(){
+  const example=(t,vars,body)=>`<section class="stack g12"><div class="col"><h2>${t}</h2><small class="num">${vars}</small></div><div class="wrap g12">${body}</div></section>`
+  return shell(`${head('Детали интерфейса')}
+    <div class="grid kit">
+      ${example('Кнопки','--primary 36 · --control 32 · --radius-sm 8',primary('kitToast','Сохранить','Check')+btn('kitDialog','Открыть окно','outline')+link('kitToast','Тихая')+more('kitMenu'))}
+      ${example('Тумблер и сегменты','36 × 20 · --control 32 · --motion 150 мс',sw('kitSwitch','Пример')+segments('kitSeg',['Все','Герои','NPC'],s.kitSeg))}
+      ${example('Поле и список','--control 32 · --surface-2 · --border',`<span class="flex">${field('kitInput','Название сцены','Три цапли')}</span>${select('kitList',kitOptions[s.kitList])}`)}
+      ${example('Меню, окно и уведомление','--radius 12 · --s4 16 · --s6 24',btn('kitMenu','Меню'+ico('ChevronDown'),'outline')+btn('kitDialog','Окно','outline')+link('kitToast','Уведомление'))}
+      ${example('Строка','от 56 · --s3 12 · --s4 16 · --surface',`<div class="panel full">${row(label('Руна Ветер','Картограф'),tag('Герой'))}${row('Ильва Соль',tag('NPC'))}</div>`)}
+      ${example('Метки','24 · --radius-sm 8 · --small 13',`<div class="wrap">${tag('Готово','success')}${tag('Нужно согласие','warning')}${tag('Выбрано','blue')}</div><div class="wrap full">${['pc','npc','location'].map(t=>`<span class="line">${dot(t)}${types[t]}</span>`).join('')}</div>`)}
+      ${example('Пустое состояние','--s8 32 · --muted · --body 14',`<div class="panel full">${empty('Добавьте музыкальную тему.',btn('go:music','К фонотеке','outline'),'Music')}</div>`)}
+      ${example('Ошибка и ожидание','--error · --surface-3 · --accent',`<div class="stack full"><div class="line error">${ico('CircleAlert')}Не удалось проверить звук.</div><div class="panel pad stack" role="status">Ищем треки…<div class="skeleton"></div><div class="skeleton" style="width:66%"></div></div></div>`)}
+      ${example('Типографика','Системный шрифт · 400 / 500 / 600',`<div class="col"><h1>Страница · --title 22</h1><h2>Раздел · --section 16</h2>Текст · --body 14<small>Пояснение · --small 13</small></div>`)}
+      ${example('Отступы','--s1 / --s2 / --s3 / --s4 / --s6 / --s8',[4,8,12,16,24,32].map(x=>`<span class="col"><i style="width:${x}px;height:16px;background:var(--accent)"></i>${x}</span>`).join(''))}
+    </div>
+    <h2>Цвет</h2><div class="colors">${['bg','bg-2','surface','surface-2','surface-3','border','accent','accent-fg','text','muted','link','success','warning','error','pc','npc','location'].map(c=>
+      `<span class="line"><i style="background:var(--${c})"></i>--${c}<small>${getComputedStyle(device).getPropertyValue('--'+c)}</small></span>`).join('')}</div>`)
+}
+function toggle(k,el){
+  if(k==='only'){onlyStars=!onlyStars;render();return}
+  if(k.startsWith('change')){
+    const i=+k.slice(6)
+    if(accepted.has(i))accepted.delete(i);else accepted.add(i)
+    render();return
+  }
+  if(k==='cardPublic'){
+    const p=people[who];p.public=!p.public;el.setAttribute('aria-checked',p.public);return
+  }
+  s[k]=!s[k]
+  if(k==='consent'&&!s[k])listening=false
+  if(k==='kitSwitch'||popAction==='player'){el.setAttribute('aria-checked',s[k]);return}
+  render()
+}
+function run(el){
+  const [a,k]=el.dataset.a.split(':'),n=Number(k)
+  if(popup.contains(el)&&popup.getAttribute('role')==='group')hidePop()
+  switch(a){
+    case 'go':
+      if(k==='speech')fromVoice=false
+      if(k==='review'&&phase===3)phase=0
+      return go(k)
+    case 'compact':$('#guide').classList.toggle('open');return fit()
+    case 'width':width=widths[n];guide();fit();render();return restore($(`[data-a="width:${n}"]`))
+    case 'close':return cancelDialog()
+    case 'toggle':return toggle(k,el)
+    case 'clear':{
+      const input=$(`[data-field="${k}"]`,modal?dialog:app)
+      if(input){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()}
+      return
+    }
+    case 'kitMenu':return menu(el,[['kitDialog','Открыть окно','PanelTop'],['kitToast','Уведомление','Bell'],['kitDanger','Удалить','Trash2','error']])
+    case 'kitDanger':return confirmBox('Удалить запись?','Это пример подтверждения.','close','Удалить')
+    case 'kitDialog':return show('kit','Изменить название',field('kitTitle','Название','Три цапли')+actions(primary('kitToast','Сохранить'),'Отмена'))
+    case 'kitToast':if(modal)closeDialog();return toast('Изменения сохранены')
+    case 'kitSeg':s.kitSeg=n;return render()
+    case 'kitList':return options(el,'kitChoice',kitOptions,s.kitList)
+    case 'kitChoice':s.kitList=n;return render()
+  }
+  for(const handle of [voiceAction,musicAction,cardAction,gameAction,systemAction,reviewAction]){
+    if(handle(a,n,el,k)!==false)return
+  }
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-a]')
+  if(popAction==='player'&&!e.target.closest('.scene-control'))closeScenes(false)
+  if(popAction&&!popup.contains(e.target)&&button!==popAnchor)hidePop(false)
+  if(e.target===veil){cancelDialog();return}
+  if(button&&!button.disabled)run(button)
+})
+document.addEventListener('input',e=>{
+  const el=e.target,k=el.dataset.field,v=el.value
+  if(el.type==='search')$('button',el.parentElement).hidden=!v
+  if(el.type==='range')el.style.setProperty('--filled',v/el.max*100+'%')
+  switch(k){
+    case 'query':query=v;$('#results').innerHTML=results();break
+    case 'pick':pick=v;$('#picked').innerHTML=results(true);break
+    case 'message':message=v;break
+    case 'seek':elapsed=+v;$('#elapsed').textContent=sec(elapsed);break
+    case 'volume':volume=+v;$('#volume').textContent=volume+'%';break
+    case 'title':case 'author':draft[k]=v;break
+    case 'bio':case 'goal':case 'tie':cardDraft[k]=v;break
+    case 'transcript':transcript=v;$('#transcript').innerHTML=transcriptRows();break
+    case 'ruleQuery':ruleQuery=v;$('#rules').innerHTML=ruleList(v);break
+    case 'gameSearch':gameSearch=v;$('#gameResults').innerHTML=ruleList(v,true);break
+    case 'overview':
+      ruleQuery=v
+      $('#overviewResults').innerHTML=v.trim()?ruleList(v):quickRules()
+      break
+  }
+})
+document.addEventListener('change',e=>{
+  const file=e.target.files?.[0]
+  if(!file)return
+  if(e.target.id==='audiofile')$('#issue').textContent=file.name
+  if(e.target.id==='bookfile')$('#bookName').textContent=file.name
+  if(e.target.id==='imagefile')toast('Выбрано изображение · '+file.name)
+})
+document.addEventListener('keydown',e=>{
+  const active=document.activeElement
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&e.code==='KeyH'&&!modal&&['game','hint'].includes(route)){
+    e.preventDefault()
+    if(!e.repeat)voiceHint()
+    return
+  }
+  if(e.key==='Escape'){
+    if($('#sceneChoices:not([hidden])'))closeScenes()
+    else if(popAction)hidePop()
+    else if(modal)cancelDialog()
+    else if(route==='hint'&&hintOpen){hintOpen=false;render()}
+    return
+  }
+  if(e.key==='Enter'&&active.dataset.field==='message'&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault();ask(message);return
+  }
+  if(e.key==='Enter'&&modal&&active.tagName==='INPUT'&&!popAction){$('.primary',dialog)?.click();return}
+  const scope=$('#sceneChoices:not([hidden])')||(popAction?popup:modal?dialog:null)
+  if(scope&&e.key==='Tab'){
+    const targets=$$(buttons,scope).filter(x=>x.getClientRects().length)
+    const first=targets[0],last=targets.at(-1)
+    if((e.shiftKey&&active===first)||(!e.shiftKey&&active===last)||!targets.includes(active)){
+      e.preventDefault();restore(e.shiftKey?last:first)
+    }
+  }
+  const group=active.closest('.segment,.tabs,.flyout[role="group"]')
+  if(group&&['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(e.key)){
+    e.preventDefault()
+    const targets=$$('button',group)
+    const across=group.id==='sceneChoices'&&['ArrowLeft','ArrowRight'].includes(e.key)
+    const step=across?targets.length/2:['ArrowDown','ArrowRight'].includes(e.key)?1:-1
+    const next=targets[(targets.indexOf(active)+step+targets.length)%targets.length]
+    next.focus()
+    if(!group.classList.contains('flyout'))next.click()
+  }
+})
+document.addEventListener('scroll',e=>{
+  if(popAction&&e.target!==popup&&!popup.contains(e.target))hidePop(false)
+},true)
+window.addEventListener('hashchange',navigate)
+window.addEventListener('resize',fit)
+navigate()
+
+</script>
+</body>
+</html>
