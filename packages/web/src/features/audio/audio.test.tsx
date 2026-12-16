@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../api/client.js";
 import { AudioTagsSchema, LiveSceneSchema, type AudioScene, type AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { AudioPlayer } from "./AudioPlayer.js";
