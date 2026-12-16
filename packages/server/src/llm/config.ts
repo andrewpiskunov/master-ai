@@ -11,11 +11,14 @@ export function getCliProviderInfo(env: NodeJS.ProcessEnv = process.env): CliPro
   return { name, command, supportsModel: cliSupportsModel(command), supportsFastMode: executable === "codex" };
 }
 
+// Аргументы, с которыми клиент отвечает текстом и ничего не меняет на диске.
+const codexArgs = "exec --skip-git-repo-check --sandbox read-only --ephemeral --color never -";
+
 export function loadProvider(env: NodeJS.ProcessEnv = process.env): LLMProvider {
   const kind = env.MASTER_AI_LLM ?? "cli";
   if (kind === "cli") {
     const command = env.MASTER_AI_LLM_CMD ?? "claude";
-    const args = (env.MASTER_AI_LLM_ARGS ?? "-p").split(" ").filter(Boolean);
+    const args = (env.MASTER_AI_LLM_ARGS ?? (cliExecutable(command) === "codex" ? codexArgs : "-p")).split(" ").filter(Boolean);
     const launch = { command, args };
     return new CliProvider(env.MASTER_AI_LLM_PLUGINS === "on" ? launch : withoutPlugins(launch));
   }

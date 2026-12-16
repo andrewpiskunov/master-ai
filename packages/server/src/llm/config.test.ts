@@ -25,6 +25,14 @@ describe("loadProvider", () => {
     expect(launchOf({ MASTER_AI_LLM_PLUGINS: "on" }).env).toBeUndefined();
   });
 
+  it("без аргументов запускает Codex его командой, а не ключом Claude Code", () => {
+    const { args } = launchOf({ MASTER_AI_LLM_CMD: "C:\\bin\\codex.exe", MASTER_AI_LLM_PLUGINS: "on" });
+    expect(args[0]).toBe("exec");
+    expect(args.at(-1)).toBe("-");
+    expect(args).not.toContain("-p");
+    expect(launchOf({}).args).toEqual(["-p"]);
+  });
+
   it("бросает на неизвестном провайдере", () => {
     expect(() => loadProvider({ MASTER_AI_LLM: "telepathy" })).toThrow();
   });
