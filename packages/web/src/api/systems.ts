@@ -1,17 +1,20 @@
 import type {
-  BookDetails, GameSystem, GameSystemDetails, GameSystemSummary, RuleHit, SystemDraft, SystemRule,
+  BookDetails, BookReview, SystemTemplate, GameSystem, GameSystemDetails, GameSystemSummary, RuleHit, SystemDraft, SystemRule,
 } from "@master-ai/shared";
 import { ApiError, request } from "./client.js";
 
 const path = (id: string) => `/api/systems/${encodeURIComponent(id)}`;
 const bookPath = (id: string, bookId: string) => `${path(id)}/books/${encodeURIComponent(bookId)}`;
 
+const citationPath = (campaignId: string, prefix: string) =>
+  `/api/campaigns/${encodeURIComponent(campaignId)}/rules/${encodeURIComponent(prefix)}`;
+
 export const systemsApi = {
   list: () => request<GameSystemSummary[]>("/api/systems"),
   get: (id: string) => request<GameSystemDetails>(path(id)),
   definition: (id: string) => request<GameSystem>(`${path(id)}/definition`),
-  create: (name: string, edition: string) =>
-    request<GameSystemDetails>("/api/systems", { method: "POST", body: JSON.stringify({ name, edition }) }),
+  create: (name: string, edition: string, template?: SystemTemplate) =>
+    request<GameSystemDetails>("/api/systems", { method: "POST", body: JSON.stringify({ name, edition, template }) }),
   update: (id: string, definition: GameSystem) =>
     request<GameSystemDetails>(path(id), { method: "PUT", body: JSON.stringify(definition) }),
   copy: (id: string) => request<GameSystemDetails>(path(id) + "/copy", { method: "POST" }),
@@ -32,8 +35,18 @@ export const systemsApi = {
       method: "POST", body: file, signal, headers: { "content-type": "application/octet-stream" },
     }),
   book: (id: string, bookId: string) => request<BookDetails>(bookPath(id, bookId)),
-  saveBook: (id: string, bookId: string, title: string, excluded: string[]) =>
-    request<BookDetails>(bookPath(id, bookId), { method: "PUT", body: JSON.stringify({ title, excluded }) }),
+  reviewBook: (id: string, bookId: string, review: BookReview) => {
+    const body = JSON.stringify(review);
+    return request<{ revision: number; book?: BookDetails }>(bookPath(id, bookId), {
+      method: "PATCH", body, keepalive: new TextEncoder().encode(body).length < 64 * 1024,
+    });
+  },
+  hasCitation: async (campaignId: string, prefix: string) =>
+    (await fetch(citationPath(campaignId, prefix), { method: "HEAD" })).ok,
+  citation: (campaignId: string, prefix: string) =>
+    request<SystemRule>(citationPath(campaignId, prefix)),
+  saveBook: (id: string, bookId: string, title: string, excluded: string[], revision?: number) =>
+    request<BookDetails>(bookPath(id, bookId), { method: "PUT", body: JSON.stringify({ title, excluded, revision }) }),
   deleteBook: (id: string, bookId: string) =>
     request<{ deleted: boolean }>(bookPath(id, bookId), { method: "DELETE" }),
   search: (id: string, q: string) => request<RuleHit[]>(`${path(id)}/rules?q=${encodeURIComponent(q)}`),

@@ -56,6 +56,16 @@ describe("Вёрстка PDF", () => {
     expect(rules[0].text.match(/луна/g)).toHaveLength(2);
   });
 
+  it("указывает печатную страницу начала каждого фрагмента, включая разрывы внутри абзаца", () => {
+    const words = ["север", "восток", "запад", "южный"];
+    const pages = words.map((word, i) => page(i + 1, item(String(i + 21), 290, 20),
+      ...Array.from({ length: 42 }, (_, j) => item((word + " ").repeat(16).trim(), 40, 690 - 10 * j))));
+    const rules = parseLayout(pages, [], "Карта");
+    expect(rules.length).toBeGreaterThan(words.length);
+    for (const part of rules) expect(part.page).toBe(21 + words.indexOf(part.text.split(" ")[0]));
+    expect(rules.at(-1)?.page).toBe(24);
+  });
+
   it("оставляет действия и читаемую таблицу в разделе существа, не склеивает соседей", () => {
     const rules = parseLayout([page(1, item("Звери", 40, 700, 20), item("Серпик", 40, 650, 15),
       item("Класс доспеха 17", 40, 635), item("Сила", 40, 610), item("Вес", 130, 610),

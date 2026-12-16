@@ -27,7 +27,7 @@ function answer(...messages: unknown[]) {
 function book(sections = [section]) {
   const systems = campaigns.systems;
   const draft = systems.addDraft(id, info, sections);
-  systems.saveBook(id, draft.id, info.title, []);
+  return systems.saveBook(id, draft.id, info.title, []);
 }
 const post = (payload = {}, headers = {}) => app.inject({ method: "POST", url: "/api/systems/" + id + "/draft", payload, headers });
 
@@ -45,7 +45,7 @@ afterEach(async () => {
 });
 
 it("выбирает разделы по заголовкам, учитывает оба запроса и отдаёт исправленный черновик без записи", async () => {
-  book([section, { ...section, path: ["Бестиарий", "Тритон"], text: "Хвост." }]);
+  await book([section, { ...section, path: ["Бестиарий", "Тритон"], text: "Хвост." }]);
   campaigns.systems.addDraft(id, info, [{ ...section, path: ["Черновик"] }]);
   const original = campaigns.systems.get(id);
   const campaign = campaigns.create({ name: "Восток" });
@@ -80,7 +80,7 @@ it("выбирает разделы по заголовкам, учитывае�
 });
 
 it("ограничивает оглавление и текст, сообщает о втором шаге и повторяет неразборчивый ответ", async () => {
-  book(Array.from({ length: 600 }, (_, i) => ({ ...section, path: ["Правила", "Проверки и другие важные правила " + i], text: "а".repeat(1800) })));
+  await book(Array.from({ length: 600 }, (_, i) => ({ ...section, path: ["Правила", "Проверки и другие важные правила " + i], text: "а".repeat(1800) })));
   answer([1], "???", 'Ответ: {"core":"Шаг"}');
   const response = await post({}, { accept: "application/x-ndjson" });
   const lines = response.body.trim().split("\n").map((line) => JSON.parse(line));
@@ -91,7 +91,7 @@ it("ограничивает оглавление и текст, сообщае�
 });
 
 it("восстанавливает ссылки диапазонов и пропускает отдельную проверку с неверной границей", async () => {
-  book();
+  await book();
   const check = {
     name: "Прыжок", kind: "bands", dice: "2d6",
     outcomes: [{ id: "Да", name: "Успех" }, { name: "Провал" }],
@@ -104,7 +104,7 @@ it("восстанавливает ссылки диапазонов и проп
 });
 
 it("отказывается от выдуманных номеров и пустого описания после одного повтора", async () => {
-  book();
+  await book();
   answer([55], "не JSON");
   expect((await post()).statusCode).toBe(502);
   expect(complete).toHaveBeenCalledTimes(2);
@@ -117,7 +117,7 @@ it("не обращается к ИИ для встроенной системы
   expect((await post()).statusCode).toBe(400);
   campaigns.systems.addDraft(id, info, [section]);
   expect((await post()).statusCode).toBe(400);
-  book();
+  await book();
   expect((await post({ campaignId: 7 })).statusCode).toBe(400);
   expect((await post({ campaignId: "нет" })).statusCode).toBe(404);
   campaigns.systems.syncBuiltin(fileURLToPath(new URL("../../systems", import.meta.url)));
@@ -127,7 +127,7 @@ it("не обращается к ИИ для встроенной системы
 });
 
 it("передаёт отмену провайдеру и не повторяет прерванный запрос", async () => {
-  book();
+  await book();
   const controller = new AbortController();
   const llmFor = vi.fn(() => llm);
   answer([1]);

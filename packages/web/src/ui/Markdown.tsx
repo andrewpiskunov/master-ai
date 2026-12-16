@@ -5,12 +5,19 @@ import remarkGfm from "remark-gfm";
 import { rehypeMentions } from "./rehype-mentions.js";
 import type { MentionItem } from "../lib/mentions.js";
 import { ImagePreview } from "../features/images/ImageViewer.js";
+import { RuleCitation } from "../features/systems/RuleCitation.js";
 import { ThumbnailImage } from "../features/images/ThumbnailImage.js";
 
 const InsideLink = createContext(false);
 
 // Внутренние ссылки (упоминания сущностей) — SPA-переход; внешние — обычная ссылка.
 function MdLink({ href, className, children }: ComponentProps<"a">) {
+  if (href?.startsWith("#rule-")) {
+    const prefix = /^#rule-([0-9a-f]{8}(?:-[0-9a-f]{3}|[0-9a-f]{4}))$/.exec(href)?.[1];
+    return <InsideLink.Provider value={true}>{prefix
+      ? <RuleCitation key={prefix} prefix={prefix}>{children}</RuleCitation>
+      : children}</InsideLink.Provider>;
+  }
   return <InsideLink.Provider value={true}>{href?.startsWith("/")
     ? <Link to={href} className={className}>{children}</Link>
     : <a href={href} className={className} target="_blank" rel="noopener noreferrer">{children}</a>

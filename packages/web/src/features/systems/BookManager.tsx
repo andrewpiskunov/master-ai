@@ -1,40 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { BookDetails, RuleHeading, SystemBook } from "@master-ai/shared";
+import type { BookDetails, SystemBook } from "@master-ai/shared";
 import { systemsApi } from "../../api/systems.js";
 import { plural } from "../../lib/format.js";
 import { Modal } from "../../ui/Modal.js";
-import { Chapters } from "./RuleTree.js";
-
-function Review({ draft, busy, onSave, onDelete, onClose }: {
-  draft: BookDetails; busy: boolean;
-  onSave: (title: string, excluded: string[]) => void; onDelete: () => void; onClose: () => void;
-}) {
-  const [title, setTitle] = useState(draft.title);
-  const [excluded, setExcluded] = useState(() => new Set(draft.toc.filter((r) => r.suggestedExclude).map((r) => r.id)));
-  const count = draft.toc.length - excluded.size;
-  function toggle(rules: RuleHeading[], checked: boolean) {
-    const next = new Set(excluded);
-    for (const rule of rules) {
-      if (checked) next.delete(rule.id);
-      else next.add(rule.id);
-    }
-    setExcluded(next);
-  }
-  return <section className="book-review">
-    <h4>Проверьте разделы</h4>
-    <label>Название книги<input value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} /></label>
-    <p className="muted">Снимите флажки с лишних разделов. Служебные разделы могут быть уже сняты. Нажмите на раздел, чтобы прочитать текст.</p>
-    <div className="book-toc">
-      <Chapters items={draft.toc} selection={{ excluded, toggle }} />
-    </div>
-    <p aria-live="polite">Выбрано разделов {count} из {draft.toc.length}</p>
-    <div className="book-actions">
-      <button disabled={busy || !title.trim() || !count} onClick={() => onSave(title.trim(), [...excluded])}>Добавить в систему</button>
-      <button className="btn-ghost" disabled={busy} onClick={onClose}>Проверить позже</button>
-      <button className="btn-ghost" disabled={busy} onClick={onDelete}>Удалить черновик</button>
-    </div>
-  </section>;
-}
+import { Review } from "./BookReview.js";
 
 export function BookManager({ id, books, refresh }: { id: string; books: SystemBook[]; refresh: () => void }) {
   const picker = useRef<HTMLInputElement>(null);
@@ -84,9 +53,9 @@ export function BookManager({ id, books, refresh }: { id: string; books: SystemB
     });
   }
 
-  function save(book: SystemBook, value: string, excluded: string[]) {
+  function save(book: SystemBook, value: string, excluded: string[], revision?: number) {
     void perform(async () => {
-      await systemsApi.saveBook(id, book.id, value, excluded);
+      await systemsApi.saveBook(id, book.id, value, excluded, revision);
       setEditing(undefined);
       setDraft(undefined);
       refresh();
@@ -150,8 +119,9 @@ export function BookManager({ id, books, refresh }: { id: string; books: SystemB
         <button disabled={busy || !pasteTitle.trim() || !text.trim()}>Найти разделы</button>
       </form>}
     </>}
-    {draft && <Review draft={draft} busy={busy} onSave={(value, excluded) => save(draft, value, excluded)}
-      onDelete={() => { setDeleting(draft); setError(""); }} onClose={() => { setDraft(undefined); setError(""); }} />}
+    {draft && <Review key={draft.review?.revision ?? 0} draft={draft} busy={busy} onReload={setDraft}
+      onSave={(value, excluded, revision) => save(draft, value, excluded, revision)}
+      onDelete={() => { setDeleting(draft); setError(""); }} onClose={() => { setDraft(undefined); setError(""); refresh(); }} />}
     {busy && !uploading && <p role="status">Обрабатываем книгу…</p>}
     {error && !editing && !deleting && <p role="alert">{error}</p>}
     {editing && <Modal title="Переименовать книгу" onClose={closeModal}>

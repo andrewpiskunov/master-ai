@@ -129,3 +129,14 @@ it("отменяет генерацию и подставляет новый р�
   await waitFor(() => expect(screen.getByLabelText(/Выжимка для ИИ/)).toHaveValue("Новое"));
   expect(systemsApi.update).not.toHaveBeenCalled();
 });
+
+it("меняет редакцию, лицензию и авторство своей системы", async () => {
+  open(initial);
+  fireEvent.change(screen.getByLabelText("Редакция"), { target: { value: "Летняя" } });
+  fireEvent.change(screen.getByLabelText("Лицензия"), { target: { value: "CC BY 4.0" } });
+  fireEvent.change(screen.getByLabelText("Авторство"), { target: { value: "Группа «Остров»" } });
+  await userEvent.click(screen.getByText("Сохранить"));
+  expect(systemsApi.update).toHaveBeenCalledWith("s", {
+    ...initial, meta: { ...initial.meta, edition: "Летняя", license: "CC BY 4.0", attribution: "Группа «Остров»" },
+  });
+});

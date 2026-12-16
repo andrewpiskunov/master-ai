@@ -1,5 +1,5 @@
 import { measure, readingOrder, type Bookmark, type BookPage, type Line } from "./book-lines.js";
-import { splitSection, type Section } from "./system-rules.js";
+import { sectionParts, type Section } from "./system-rules.js";
 
 function clean(value: string) {
   return value.replace(/[\x00-\x1f\u00ad\u200b-\u200f\ufeff]+/g, " ").replace(/\s+/g, " ").trim();
@@ -46,11 +46,22 @@ function table(lines: Line[], body: number) {
   return rows.map((row) => "| " + row + " |").join("\n");
 }
 
-function paragraphs(lines: Line[], body: number) {
+type PrintedLine = Line & { printed: number };
+
+function paragraphs(lines: PrintedLine[], body: number) {
   const blocks: string[] = [];
+  const starts: { offset: number; page: number }[] = [];
+  let length = 0;
+  function add(text: string) {
+    blocks.push(text);
+    length += text.length + 2;
+  }
+  function mark(line: PrintedLine, offset: number) {
+    if (line.printed !== starts.at(-1)?.page) starts.push({ offset, page: line.printed });
+  }
   let paragraph = "";
   function flush() {
-    if (paragraph) blocks.push(paragraph);
+    if (paragraph) add(paragraph);
     paragraph = "";
   }
   for (let i = 0; i < lines.length; i++) {
@@ -58,9 +69,10 @@ function paragraphs(lines: Line[], body: number) {
     const prev = lines[i - 1];
     if (line.cells.length > 1) {
       flush();
+      mark(line, length);
       const start = i;
       while (lines[i + 1]?.cells.length > 1 && lines[i + 1].column === line.column) i++;
-      blocks.push(table(lines.slice(start, i + 1), body));
+      add(table(lines.slice(start, i + 1), body));
       continue;
     }
     const [first, next] = line.items;
@@ -74,9 +86,11 @@ function paragraphs(lines: Line[], body: number) {
     const value = bold ? "**" + escapeMarkdown(lead) + "** " + escapeMarkdown(line.str.slice(lead.length).trim())
       : escapeMarkdown(line.str);
     paragraph = joinLine(paragraph, value);
+    // После склейки переноса пробел и дефис могут исчезнуть.
+    mark(line, length + paragraph.length - value.length);
   }
   flush();
-  return blocks.join("\n\n");
+  return { text: blocks.join("\n\n"), starts };
 }
 
 function heading(line: Line, body: number) {
@@ -139,15 +153,17 @@ export function parseLayout(pages: BookPage[], outline: Bookmark[], title: strin
   const marks = outline.map((m) => ({ ...m, title: clean(m.title) })).filter((m) => m.page && m.title);
   const sections: Section[] = [];
   const stack: Heading[] = [];
-  let lines: Line[] = [];
-  let start = 1;
+  let lines: PrintedLine[] = [];
   let creatureSize = 0;
 
   function flush() {
     if (!lines.length) return;
     const path = stack.length ? stack.map((h) => h.title) : [title];
-    for (const text of splitSection(paragraphs(lines, body))) {
-      if (text) sections.push({ path, page: start, text });
+    const { text, starts } = paragraphs(lines, body);
+    let at = 0;
+    for (const part of sectionParts(text)) {
+      while (starts[at + 1]?.offset <= part.offset) at++;
+      if (part.text) sections.push({ path, page: starts[at].page, text: part.text });
     }
     lines = [];
   }
@@ -169,7 +185,6 @@ export function parseLayout(pages: BookPage[], outline: Bookmark[], title: strin
       const match = here.some((m) => key(m.title) === key(line.str));
       if (!inside && (here.length || isTitle)) {
         flush();
-        start = printed;
         for (const mark of here) {
           while (stack.length && (stack.at(-1)!.level ?? Infinity) >= mark.level) stack.pop();
           const printedTitle = isTitle && mark === here.at(-1) && mark.level > 1 &&
@@ -194,8 +209,7 @@ export function parseLayout(pages: BookPage[], outline: Bookmark[], title: strin
           continue;
         }
       }
-      if (!lines.length && !stack.length) start = printed;
-      lines.push(line);
+      lines.push({ ...line, printed });
     }
   }
   flush();

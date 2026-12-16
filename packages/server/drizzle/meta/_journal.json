@@ -141,6 +141,13 @@
       "when": 1782760300000,
       "tag": "0019_live_reliability",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1782760400000,
+      "tag": "0020_book_reviews",
+      "breakpoints": true
     }
   ]
 }

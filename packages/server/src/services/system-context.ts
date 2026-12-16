@@ -16,15 +16,22 @@ export function imageDocumentText(doc: Document, campaigns?: CampaignService) {
   return proseMirrorToText(doc.contentJson) + sheetPrompt(doc, system);
 }
 
+function sourceLabel(r: SystemRule): string {
+  return `${r.bookTitle ? r.bookTitle + ": " : ""}${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}`;
+}
+
 export function describeRule(r: SystemRule): string {
-  return `${r.bookTitle ? r.bookTitle + ": " : ""}${r.path.join(" → ")}${r.page === null ? "" : `, стр. ${r.page}`}\n${r.text}`;
+  return `${sourceLabel(r)}\n${r.text}`;
 }
 
 // Разделы передаём целиком: оборванное правило ИИ может дополнить выдумкой.
 // Не поместившийся раздел пропускаем, следующий может оказаться короче.
 function fitRules(rules: SystemRule[]): string[] {
   let left = MAX_RULES;
-  const texts = rules.map(describeRule);
+  const texts = rules.map((rule) => {
+    const title = sourceLabel(rule).replace(/[\\[\]]/g, "\\$&").replace(/[\r\n]/g, " ");
+    return `[${title}](#rule-${rule.id.slice(0, 12)})\n${rule.text}`;
+  });
   const fitted = texts.filter((text) => text.length <= left && ((left -= text.length), true));
   return fitted.length || !texts.length ? fitted : [`${texts[0].slice(0, MAX_RULES)}…\n(раздел показан не полностью)`];
 }
@@ -58,7 +65,7 @@ export function buildSystemContext(systems: GameSystemService, systemId?: string
     rules = systems.search(systemId, last + " " + questions[0].content, 5);
   }
 
-  const instructions = "По вопросам механики называй книгу, раздел и страницу, если они указаны. Если подходящего раздела нет, скажи об этом прямо и не выдумывай правило. В игре оставляй механику и ссылки в скрытой части ответа на заявку.";
+  const instructions = "По вопросам механики называй книгу, раздел и страницу, если они указаны. Скопируй Markdown-ссылку на использованный раздел целиком вместе с адресом #rule- из заголовка. Не придумывай ссылки. Если подходящего раздела нет, скажи об этом прямо и не выдумывай правило. В игре оставляй механику и ссылки в скрытой части ответа на заявку.";
   const description = [
     intro + instructions,
     core,

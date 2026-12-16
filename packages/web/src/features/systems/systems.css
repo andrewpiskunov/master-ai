@@ -50,3 +50,11 @@
 .system-form > button { justify-self: start; }
 .system-modal { max-height: 90vh; overflow-y: auto; }
 .book-toc { max-height: 52vh; overflow: auto; padding: 4px; }
+.system-summary, .system-form select { display: block; margin-top: 4px; }
+.system-form select { width: 100%; }
+.quick-rules { margin-bottom: 12px; }
+.quick-rules > summary { font-weight: 600; }
+.rule-citation { max-width: 720px; overflow-wrap: anywhere; }
+.book-review { border: 0; padding: 0; margin: 0; min-width: 0; }
+.book-review > .btn-ghost { margin: 8px 8px 0 0; }
+.book-review .book-actions label { flex: 1 1 120px; }
