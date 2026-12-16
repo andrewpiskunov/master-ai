@@ -47,7 +47,9 @@ export function SceneCombat({ ids, documents, combat, system, add, cancel }: {
   const [sides, setSides] = useState<Record<string, string>>({});
   const cards = documents.filter((d) => d.type === "pc" || d.type === "npc");
   const nameOf = cardNames(cards);
-  const present = cards.filter((d) => ids.includes(d.id));
+  // Модель часто не называет героев в сцене, а в бой они вступают почти всегда.
+  const hero = (d: Document) => d.type === "pc" && d.status !== "retired" && d.status !== "deceased";
+  const present = cards.filter((d) => ids.includes(d.id) || hero(d));
   const rows = present.map((card) => {
     const existing = combat.combatants.find((c) => c.documentId === card.id);
     const side = existing?.side ?? sides[card.id] ?? (card.type === "pc" ? "Герои" : "Противники");
@@ -65,7 +67,7 @@ export function SceneCombat({ ids, documents, combat, system, add, cancel }: {
   }
   return <section className="live-stack live-roster" aria-label="Участники сцены">
     <strong>Кто вступает в бой?</strong>
-    {!rows.length && <span>В сцене нет отмеченных персонажей. Добавьте их в трекере.</span>}
+    {!rows.length && <span>В кампании нет героев, а в сцене никто не отмечен. Добавьте участников в трекере.</span>}
     {rows.map(({ card, name, existing, side, source, values }) => <div key={card.id} className="live-row">
       <label><input type="checkbox" disabled={!!existing} checked={!!existing || !skipped.includes(card.id)}
         onChange={(e) => setSkipped(e.target.checked ? skipped.filter((id) => id !== card.id) : [...skipped, card.id])} />

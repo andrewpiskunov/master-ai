@@ -53,6 +53,17 @@ it.each(["", "a"])("открывает старый выбор устройст�
   expect(audio.getUserMedia).toHaveBeenCalledTimes(gm ? 2 : 1);
 });
 
+it("не включает голос в завершённой встрече", async () => {
+  const session = { id: "s", campaignId: "c", type: "session", title: "Сессия 1", status: "played", contentJson: null, fields: {}, createdAt: "", updatedAt: "" };
+  const view = render(<LiveMode {...props} documents={[session]} />);
+  fireEvent.click(button("Голос"));
+  await screen.findByText(/Встреча уже завершена/);
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  expect(button("Включить голос")).toBeDisabled();
+  view.rerender(<LiveMode {...props} documents={[{ ...session, status: "planned" }]} />);
+  expect(button("Включить голос")).toBeEnabled();
+});
+
 it("разрешает один звонок, показывает уровень без отправки и открывает выбор заново только по нажатию", async () => {
   const first = fakeCall(), second = fakeCall();
   const getDisplayMedia = vi.fn().mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);

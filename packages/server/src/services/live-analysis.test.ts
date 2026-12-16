@@ -84,10 +84,10 @@ it("бюджет включает инструкции, выжимку, пров
     const byId = (checkId: string, names: string[]) => parseLiveResponse(JSON.stringify({
       ...base, hints: [{ ...hint, checkId, outcomes: names.map((name) => ({ name, text: "Описание" })) }],
     }), normal, scene, settings, now).hints;
-    expect(byId("attack", ["Успех", "Провал"])).toEqual([]);
+    expect(byId("attack", ["Успех", "Провал"])).toMatchObject([{ checkId: "attack", outcomes: [], rule: { page: 77 } }]);
     expect(byId("attack", ["Попадание", "Промах"])).toMatchObject([{ checkId: "attack" }]);
     expect(byId("unknown", ["Успех", "Провал"])).toMatchObject([{ checkId: null }]);
-    expect(byId("unknown", ["Попадание", "Провал"])).toEqual([]);
+    expect(byId("unknown", ["Попадание", "Провал"])).toMatchObject([{ checkId: null, outcomes: [] }]);
     const long = build([say("СТАРАЯ"), ...Array.from({ length: 10 }, (_, n) => say("д".repeat(4000), String(n))), current]);
     const prompt = long.input.system + long.input.messages[0].content;
     expect(prompt.length).toBeLessThanOrEqual(12_000);
@@ -192,6 +192,35 @@ describe("проверка ответа модели", () => {
     expect(result.hints).toMatchObject([{ checkId: "move", check: "Ход" }]);
   });
 
+  it("сохраняет подсказку без заголовка и с чужими исходами, если раздел настоящий", () => {
+    const parse = (patch: object) => parseLiveResponse(JSON.stringify({ ...base, hints: [{ ...hint, title: undefined, ...patch }] }),
+      context, scene, settings, now).hints;
+    expect(parse({ checkId: "move" })).toMatchObject([{ title: "Ход", outcomes: [{}, {}, {}] }]);
+    const strange = [{ name: "Высокий результат", text: "Ход раньше" }, { name: "Низкий результат", text: "Ход позже" }];
+    expect(parse({ outcomes: strange })).toMatchObject([{ title: "Захват", outcomes: [], rule: { page: 77 } }]);
+    expect(parse({ outcomes: strange, rule: null })).toEqual([]);
+    // Две из трёх полос меняют смысл хода. Исходы тогда берутся из описания системы.
+    expect(parse({ outcomes: hint.outcomes.slice(0, 2) })).toMatchObject([{ outcomes: [] }]);
+  });
+
+  it("не показывает исходы «не применимо»", () => {
+    const { checks: own } = GameSystemSchema.parse({ meta: { name: "D&D" }, core: "", turnOrder: { kind: "free" }, checks: [{
+      id: "ability", name: "Проверка", kind: "modifier", dice: "1d20",
+      outcomes: [{ id: "yes", name: "Успех" }, { id: "no", name: "Провал" }, { id: "tie", name: "Ничья" }],
+    }] });
+    const outcomes = [{ name: "Успех", text: "Лада рассказывает" }, { name: "Провал", text: "Лада молчит" },
+      { name: "Ничья", text: "Не применимо без состязания." }];
+    const result = parseLiveResponse(JSON.stringify({ ...base, hints: [{ ...hint, checkId: "ability", outcomes }] }),
+      { ...context, checks: own }, scene, settings, now);
+    expect(result.hints[0].outcomes.map((o) => o.name)).toEqual(["Успех", "Провал"]);
+  });
+
+  it("принимает отметку единственной реплики в корне ответа", () => {
+    const { utterances: _, ...rest } = base;
+    const flat = parseLiveResponse(JSON.stringify({ ...rest, n: 1, relevant: true, speaker: "Мира" }), context, scene, settings, now);
+    expect(flat).toMatchObject({ moment: "check", changes: [{ relevant: true, speaker: "Мира" }], hints: [{ title: "Торги" }] });
+  });
+
   it("не приравнивает отрицание к утверждению", () => {
     expect(sameEvent("Мира нашла ключ", "Мира не нашла ключ")).toBe(false);
   });
@@ -204,7 +233,7 @@ describe("проверка ответа модели", () => {
   it("оставляет годные поля и реальные ссылки, ограничивает длины, количество и словари", () => {
     const text = JSON.stringify({
       ...base, extra: "IGNORE", utterances: [null, { n: 4, relevant: true }, ...base.utterances, { n: 1, relevant: false }],
-      hints: [null, {}, { ...hint, outcomes: hint.outcomes.slice(0, 2) }, hint, { ...hint, rule: 2 }, hint],
+      hints: [null, {}, { ...hint, rule: 2, outcomes: hint.outcomes.slice(0, 2) }, hint, { ...hint, rule: 2 }, hint],
       events: [{ n: -1, title: "Лишнее" }, { n: 2, title: "Нет реплики" }, { n: 1, title: "Я".repeat(230), important: "да" }],
     });
     const result = parseLiveResponse("Вот JSON\n```json\n" + text + "\n``` конец", context, scene, settings, now);

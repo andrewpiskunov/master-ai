@@ -104,6 +104,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
   if (ending) return null;
   const latest = voice.hints.find((h) => h.id === voice.lastAnswer?.hintId);
   const many = sources.filter((source) => devices[source]).length > 2;
+  const played = documents.some((d) => d.id === sessionId && d.status === "played");
   const showRoster = roster && voice.combatStart && onCombat && combat;
 
   const indicator = (active || preview || (playerView && voice.error && !paused)) && <div className="live-indicator">
@@ -130,7 +131,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
       {voice.loadError && <div role="alert">Не удалось загрузить голосовой режим. <button type="button" onClick={voice.retry}>Повторить</button></div>}
       {voice.error && <div role="alert">{voice.error}</div>}
       {voice.analysis.error && <div role="alert">{voice.analysis.error}</div>}
-      {tab === "setup" && <VoiceSetup voice={voice} devices={devices} documents={documents} choose={choose} consent={consent} agree={agree}
+      {tab === "setup" && <VoiceSetup voice={voice} devices={devices} documents={documents} played={played} choose={choose} consent={consent} agree={agree}
         enable={() => { void voice.start(devices); setTab("hints"); }} />}
       {tab === "hints" && showRoster && <SceneCombat ids={roster} documents={documents} combat={combat} system={system}
         cancel={() => setRoster(undefined)} add={(next) => {
@@ -177,7 +178,7 @@ export function LiveMode({ sessionId, documents, playerView, header, panel, syst
           <span>{[latest.title, latest.check, latest.rule?.title, latest.rule?.page != null && "с. " + latest.rule.page].filter(Boolean).join(" · ")}</span>
         </button>}
       </div>}
-      {paused && <button type="button" disabled={!voice.ready} onClick={() => void voice.start(devices)}>Продолжить</button>}
+      {paused && <button type="button" disabled={!voice.ready || played} onClick={() => void voice.start(devices)}>Продолжить</button>}
       {paused && !voice.ready && (!open || tab !== "setup") &&
         <button type="button" onClick={() => { setOpen(true); setTab("setup"); }}>{server?.managed ? "Настроить распознавание" : "Сохранить и проверить"}</button>}
       {(active || paused) && recipient && <span className="muted">Звук → {recipient}</span>}

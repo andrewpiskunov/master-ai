@@ -23,7 +23,8 @@ const classification = z.object({ n: number, relevant: z.boolean(), speaker: sho
 const event = z.object({ n: number, title: short(200), important: z.boolean().catch(false) });
 const hint = z.object({
   n: number.optional().catch(undefined),
-  title: short(160), check: short(300).optional(), checkId: z.string().nullable().catch(null),
+  // Быстрые модели нередко пропускают заголовок. Из-за него полезную подсказку не теряем.
+  title: short(160).optional().catch(undefined), check: short(300).optional(), checkId: z.string().nullable().catch(null),
   outcomes: items, rule: number.nullable().catch(null),
 });
 const outcome = z.object({ name: short(80), text: short(600) });
@@ -31,7 +32,7 @@ const outcome = z.object({ name: short(80), text: short(600) });
 function outcomes(raw: unknown[], checks: SystemCheck[]): LiveHint["outcomes"] {
   const values = raw.flatMap((item) => {
     const parsed = outcome.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
+    return parsed.success && !/^не\s?применимо/i.test(parsed.data.text) ? [parsed.data] : [];
   });
   if (!checks.length) return values.slice(0, 3);
   // Набор названий должен относиться к одной проверке. Для ходов с тремя
@@ -65,9 +66,11 @@ export function parseLiveResponse(
 ) {
   const wrapped = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
   const raw = wrapped.slice(wrapped.indexOf("{"), wrapped.lastIndexOf("}") + 1);
-  const data = answer.parse(JSON.parse(raw));
+  const json: unknown = JSON.parse(raw);
+  const data = answer.parse(json);
   const changes = new Map<number, Utterance>();
-  for (const item of data.utterances) {
+  // Для единственной реплики модель иногда пишет номер и отметку прямо в корень ответа.
+  for (const item of data.utterances.length ? data.utterances : [json]) {
     const parsed = classification.safeParse(item);
     if (!parsed.success) continue;
     const { n, relevant, speaker } = parsed.data;
@@ -102,17 +105,19 @@ export function parseLiveResponse(
   if (settings.hints && hintMoment) for (const item of data.hints) {
     const parsed = hint.safeParse(item);
     if (!parsed.success) continue;
-    const { title, rule, n } = parsed.data;
+    const { rule, n } = parsed.data;
     const line = force && !included.length ? history?.at(-1) : changes.get(n ?? (included.length === 1 ? 1 : 0));
     if (line && !line.relevant) continue;
     const source = rule && rules[rule - 1];
     const selected = checks.find((c) => c.id === parsed.data.checkId);
     const check = parsed.data.check ?? selected?.name;
     const results = outcomes(parsed.data.outcomes, selected ? [selected] : checks);
-    // У справочного ответа со ссылкой на правило может не быть развилки.
-    if (!check || (results.length < 2 && !(source && !parsed.data.outcomes.length))) continue;
+    // Чужие и неполные исходы не показываем, но ответ со ссылкой на правило полезен и без них.
+    if (!check || (results.length < 2 && !source)) continue;
+    const title = parsed.data.title ?? selected?.name ?? (source || undefined)?.path.at(-1) ?? "Подсказка";
     hints.push({
-      id: randomUUID(), moment: hintMoment, title, check, checkId: selected?.id ?? null, outcomes: results, createdAt,
+      id: randomUUID(), moment: hintMoment, title: title.slice(0, 160), check, checkId: selected?.id ?? null,
+      outcomes: results.length < 2 ? [] : results, createdAt,
       ...(line?.characterId && { characterId: line.characterId }),
       rule: source ? { id: source.id, title: [source.bookTitle, source.path.join(" → ")].filter(Boolean).join(": "), page: source.page } : null,
     });

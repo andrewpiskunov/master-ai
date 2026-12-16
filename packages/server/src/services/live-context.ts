@@ -27,7 +27,7 @@ function instructions({ hints, journal }: LiveSettings, force: boolean) {
     journal && "events: до 2 новых фактов по 3–7 слов с номером новой реплики, important для поворотов сюжета.",
     hints && (force ? "Мастер просит подсказку даже при moment=null." : "Подсказывай в ключевой момент."),
     hints && "Вопрос о проверке или правиле — всегда первая подсказка, даже при другом moment (combat_start и др.).",
-    hints && "hints: до 2, n — номер реплики, checkId из списка или null, check — пояснение, 2–3 исхода этой проверки (все три диапазона), rule — номер раздела или null.",
+    hints && "hints: до 2, n — номер реплики, title — 2–5 слов, checkId из списка или null, check — пояснение, 2–3 возможных здесь исхода этой проверки (все три диапазона), rule — номер раздела или null.",
     JSON.stringify(example),
   ].filter(Boolean).join("\n");
 }

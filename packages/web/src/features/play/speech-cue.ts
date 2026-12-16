@@ -39,11 +39,21 @@ export function speechCue(text: string, definition?: GameSystem): SpeechCue | un
 export function relevantRules(hits: RuleHit[], cue: SpeechCue) {
   const terms = cue.terms.map((term) => words(term).join(" "));
   const query = words(cue.query);
-  return hits.filter((hit) => {
+  let best = true;
+  const fits = (hit: RuleHit) => {
     const heading = words(hit.path.at(-1) ?? "");
     const title = " " + heading.join(" ") + " ";
     if (terms.some((term) => title.includes(" " + term + " "))) return true;
-    return heading.some((word) => word.length >= 5 && query.some((q) =>
+    // Одного общего слова мало: «Обман» не повод показывать «Заклинания домена обмана».
+    // Следующим разделам после лучшего нужно больше половины названия.
+    const long = heading.filter((word) => word.length >= 5);
+    const known = long.filter((word) => query.some((q) =>
       q === word || (q.length >= 5 && q.slice(0, 5) === word.slice(0, 5))));
+    return best ? known.length > 0 && known.length * 2 >= long.length : known.length * 2 > long.length;
+  };
+  return hits.filter((hit) => {
+    const ok = fits(hit);
+    if (ok) best = false;
+    return ok;
   });
 }

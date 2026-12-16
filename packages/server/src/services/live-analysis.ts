@@ -60,6 +60,10 @@ export class LiveAnalysisService {
       };
     };
     if (busy) return result("busy");
+    // Итог завершённой встречи уже собран. Ответ всё равно не применится, поэтому модель не вызываем.
+    if (session.status === "played") {
+      return result("failed", "Встреча уже завершена. Откройте следующую сессию или верните этой статус «Запланировано».");
+    }
     const last = this.started.get(id);
     if (!force && last !== undefined && now - last < interval) return result("idle");
     const recent = liveSvc.recentUtterances(id, since);

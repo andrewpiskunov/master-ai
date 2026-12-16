@@ -9,7 +9,8 @@ import { speechApi } from "../../api/speech.js";
 import { systemsApi } from "../../api/systems.js";
 import { LiveMode } from "../live/LiveMode.js";
 import { fakeAudio, fakeStream, resetAudio, savedSpeech } from "../live/capture/media.test-utils.js";
-import { speechCue } from "./speech-cue.js";
+import { relevantRules, speechCue } from "./speech-cue.js";
+import { SceneCombat } from "./SceneCombat.js";
 import { LocalHint } from "./LocalHint.js";
 import { CombatTracker } from "./CombatTracker.js";
 
@@ -78,6 +79,22 @@ it("молчит на болтовню, распознаёт вопросы и �
   expect(speechCue("Кто хочет купить билеты?", shop)).toMatchObject({ query: "", urgent: false });
 });
 
+it("не показывает раздел, где совпала лишь малая часть названия", () => {
+  const hit = (title: string) => ({ id: title, path: ["Глава", title], page: 1, bookTitle: "", systemId: "s", bookId: "b", snippet: "" });
+  const cue = { query: "Харизма Убеждение Обман какая нужна проверка", terms: ["Обман"], urgent: true };
+  expect(relevantRules([hit("Проверки харизмы"), hit("Заклинания домена обмана"), hit("Домен обмана"), hit("Обман")], cue).map((r) => r.id))
+    .toEqual(["Проверки харизмы", "Обман"]);
+});
+
+it("предлагает в бой героев кампании, даже если модель никого не отметила, но не выбывших", () => {
+  const add = vi.fn();
+  const documents: Document[] = [...cards, { ...cards[2], id: "dead", title: "Павший", status: "deceased" }];
+  render(<SceneCombat ids={[]} documents={documents} combat={parseCombat(null, system)} system={system} add={add} cancel={vi.fn()} />);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  fireEvent.click(button("Добавить выбранных"));
+  expect(add.mock.calls[0][0].combatants).toMatchObject([{ name: "Лада", documentId: "2", side: "Герои" }]);
+});
+
 it("Alt+H ждёт распознанную фразу и отправляет её ровно раз, правило и лист видны до ответа при закрытой панели", async () => {
   let recognize!: () => void, answer!: () => void;
   vi.mocked(liveApi.recognize).mockReturnValue(new Promise((resolve) => {
@@ -97,7 +114,7 @@ it("Alt+H ждёт распознанную фразу и отправляет �
   expect(liveApi.analyze).not.toHaveBeenCalled();
   await act(async () => recognize());
   await screen.findByText("Возможно подходит");
-  expect(button(/Книга · Бой → Захват · с. 94/)).toBeVisible();
+  expect(button(/Книга · Захват · с. 94/)).toBeVisible();
   expect(systemsApi.search).toHaveBeenCalledWith("s", expect.stringContaining("Захват"));
   expect(button(/Лист · Стражник · Хиты 6\/10/)).toBeVisible();
   await waitFor(() => expect(liveApi.analyze).toHaveBeenCalledWith("s", true, expect.any(AbortSignal)));

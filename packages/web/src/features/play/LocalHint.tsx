@@ -55,8 +55,8 @@ export function LocalHint({ line, cue, expires, documents, combat, system, openC
     <span className="muted live-phrase">«{line.text}»</span>
     {!twins && term && <span>Словарик · {term}</span>}
     {rules.map((hit) => <button key={hit.id} type="button" className="btn-ghost"
-      aria-expanded={expanded === hit.id} onClick={() => setExpanded(expanded === hit.id ? "" : hit.id)}>
-      {hit.bookTitle || system?.definition.meta.name} · {hit.path.join(" → ")}{hit.page != null && " · с. " + hit.page}
+      title={hit.path.join(" → ")} aria-expanded={expanded === hit.id} onClick={() => setExpanded(expanded === hit.id ? "" : hit.id)}>
+      {hit.bookTitle || system?.definition.meta.name} · {hit.path.at(-1)}{hit.page != null && " · с. " + hit.page}
     </button>)}
     {found.slice(0, !twins && term ? 1 : 2 - rules.length).map((doc) => {
       const { source, values } = cardTracks(doc, combat, system);

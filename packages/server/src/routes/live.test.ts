@@ -176,6 +176,14 @@ describe("живой анализ через HTTP", () => {
     expect(f.live.state(id)).toMatchObject({ scene: { scene: null, summary: "" }, events: [] });
   });
 
+  it("не обращается к модели после завершения встречи", async () => {
+    const f = setup();
+    f.say("Ход");
+    f.documents.update(f.session.id, { status: "played" });
+    expect(await f.analyze(true)).toMatchObject({ status: "failed", pending: 1, message: expect.stringContaining("уже завершена") });
+    expect(f.complete).not.toHaveBeenCalled();
+  });
+
   it("молчит без новых реплик, соблюдает интервал и по кнопке учитывает последнюю речь и сводку", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = setup();

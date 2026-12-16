@@ -9,8 +9,8 @@ export function Level({ source, levels }: { source: InputId; levels: Voice["leve
   return <meter min={0} max={1} value={Math.min(1, Math.sqrt(level * 4))} aria-label={`Уровень — ${roles[source]}`} />;
 }
 
-export function VoiceSetup({ voice, devices, documents, choose, consent, agree, enable }: {
-  documents: Document[];
+export function VoiceSetup({ voice, devices, documents, played, choose, consent, agree, enable }: {
+  documents: Document[]; played?: boolean;
   voice: Voice; devices: Devices; choose: (devices: Devices) => void;
   consent: boolean; agree: (value: boolean) => void; enable: () => void;
 }) {
@@ -107,7 +107,8 @@ export function VoiceSetup({ voice, devices, documents, choose, consent, agree, 
         </button>
         <small className="muted">При проверке уровней звук остаётся в браузере. После разрешения доступа появятся названия устройств.</small>
         <SpeechSettingsForm form={voice.speech} />
-        <button type="button" disabled={!valid || !voice.ready} onClick={enable}>
+        {played && <span role="alert">Встреча уже завершена. Откройте следующую сессию или верните этой статус «Запланировано» на её странице.</span>}
+        <button type="button" disabled={!valid || !voice.ready || played} onClick={enable}>
           {voice.phase === "paused" ? "Продолжить запись" : "Включить голос"}
         </button>
       </>}
