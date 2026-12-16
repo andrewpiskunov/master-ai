@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { UtteranceResultSchema } from "@master-ai/shared";
 import { buildApp } from "../app.js";
@@ -8,6 +9,7 @@ import { ConversationService } from "../services/conversations.js";
 import { DocumentService } from "../services/documents.js";
 import { LinkService } from "../services/links.js";
 import { LiveService } from "../services/live.js";
+import { SpeechStore } from "../services/speech-store.js";
 import { makeWav, maxSpeechBytes, readPcm } from "../services/speech-wav.js";
 
 const settings = { baseUrl: "http://127.0.0.1:8080", model: "turbo" };
@@ -27,15 +29,19 @@ function setup() {
   const base = "/api/documents/" + session.id + "/live/utterances";
   const save = (payload: object = { settings }) => app.inject({ method: "PUT", url: "/api/speech", payload });
   const test = () => app.inject({ method: "POST", url: "/api/speech/test" });
-  const post = (source = "gm", start = 10000, payload = wav, path = base) => app.inject({
+  const identity = () => ({
+    fragmentId: randomUUID(), epoch: String(live.epoch(session.id)), fingerprint: new SpeechStore(db).view().fingerprint ?? "0".repeat(64),
+  });
+  const post = (source = "gm", start = 10000, payload = wav, path = base, ids = identity()) => app.inject({
     method: "POST", headers: { "content-type": "audio/wav" }, payload,
-    url: path + "?source=" + source + "&startedAt=" + new Date(start).toISOString() + "&endedAt=" + new Date(start + 1000).toISOString(),
+    url: path + "?source=" + source + "&startedAt=" + new Date(start).toISOString() + "&endedAt=" + new Date(start + 1000).toISOString()
+      + "&" + new URLSearchParams(ids),
   });
   const say = async (text: string, source = "gm", start = 10000) => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text })));
     return UtteranceResultSchema.parse((await post(source, start)).json());
   };
-  return { app, db, save, test, post, say, session, card, live, base, campaigns, documents, campaignId };
+  return { app, db, save, test, post, say, session, card, live, base, campaigns, documents, campaignId, identity };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -43,7 +49,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe("Настройки речи", () => {
   it("сохраняет, заменяет и удаляет ключ, при смене сервера не пересылает старый", async () => {
     const { app, save, test, post } = setup();
-    expect((await app.inject("/api/speech")).json()).toEqual({ settings: null, hasApiKey: false, local: false });
+    expect((await app.inject("/api/speech")).json()).toEqual({ settings: null, hasApiKey: false, local: false, fingerprint: null });
     expect((await test()).json()).toMatchObject({ ok: false });
     expect((await post()).statusCode).toBe(400);
     const fetch = vi.fn(async (_url, _init: RequestInit) => Response.json({ text: "" }));
@@ -92,14 +98,83 @@ describe("Настройки речи", () => {
     expect(probe.json()).toMatchObject({ ok: false, message: expect.stringContaining("ключ") });
     expect(probe.body).not.toContain(secret);
     const result = await post();
-    expect(result.statusCode).toBe(502);
+    expect(result.statusCode).toBe(422);
     expect(result.body).not.toMatch(/sample-secret|тайна/);
   });
 });
 
 describe("Фрагмент речи", () => {
+  it("не отправляет WAV по изменённому пути и не принимает неполную привязку", async () => {
+    const { app, save, post, identity, base } = setup();
+    await save();
+    const ids = identity();
+    await save({ settings: { ...settings, path: "/other" } });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    expect((await post("gm", 0, wav, base, ids)).statusCode).toBe(409);
+    const probe = await app.inject({ method: "POST", url: "/api/speech/test", payload: { fingerprint: ids.fingerprint } });
+    expect(probe.statusCode).toBe(409);
+    expect((await post("gm", 0, wav, base, { ...ids, epoch: "" })).statusCode).toBe(400);
+    expect((await post("gm", 0, wav, base, { ...ids, fingerprint: "" })).statusCode).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("два запроса одного фрагмента, завершённые в обратном порядке, получают одну реплику", async () => {
+    const { save, post, identity, base, live, session } = setup();
+    await save();
+    const ids = identity();
+    let finish!: (value: Response) => void;
+    const fetch = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json({ text: "Ответ" }));
+    vi.stubGlobal("fetch", fetch);
+    const first = post("gm", 0, wav, base, ids).then((r) => r.json());
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const second = (await post("gm", 0, wav, base, ids)).json();
+    finish(Response.json({ text: "Поздний ответ" }));
+    expect(await first).toEqual(second);
+    expect(live.utterances(session.id).map((u) => u.text)).toEqual(["Ответ"]);
+  });
+
+  it("возвращает сохранённую реплику при повторе и отменяет старое поколение вместе со сводкой", async () => {
+    const { save, post, identity, base, live, session, app } = setup();
+    await save();
+    const ids = identity();
+    const fetch = vi.fn(async () => Response.json({ text: "Уже здесь" }));
+    vi.stubGlobal("fetch", fetch);
+    const send = async () => (await post("gm", 0, wav, base, ids)).json();
+    const first = await send();
+    expect(first.utterance.text).toBe("Уже здесь");
+    expect(await send()).toEqual(first);
+    expect(live.utterances(session.id)).toHaveLength(1);
+    live.saveScene(session.id, { ...live.scene(session.id), summary: "Приватная сцена" });
+    live.addEvent({ sessionId: session.id, title: "Бой", important: false, at: new Date().toISOString() });
+    expect((await app.inject({ method: "DELETE", url: base + "?scene=yes" })).statusCode).toBe(400);
+    expect((await app.inject({ method: "DELETE", url: base + "?scene=1" })).json()).toMatchObject({ epoch: 1 });
+    expect(await send()).toEqual({ skipped: "cleared", utterance: null, replacedIds: [] });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(live.state(session.id)).toMatchObject({ utterances: [], events: [{ title: "Бой" }], scene: { summary: "" } });
+  });
+
+  it("различает временный отказ, неверный путь и слишком длинный текст", async () => {
+    const { save, post } = setup();
+    await save();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockResolvedValueOnce(new Response("", { status: 404 })).mockResolvedValueOnce(Response.json({ text: "Ж".repeat(4001) })));
+    expect((await post()).statusCode).toBe(502);
+    expect((await post()).statusCode).toBe(422);
+    expect((await post()).statusCode).toBe(422);
+  });
+
+  it("сохраняет короткий ответ после фразы мастера, а одновременное эхо убирает", async () => {
+    const { save, say } = setup();
+    await save();
+    await say("Да");
+    expect((await say("Да!", "table", 11000)).skipped).toBeNull();
+    expect((await say("Да!", "table", 10500)).skipped).toBe("echo");
+  });
+
   it("проверяет формат, сессию, время и лимит до отправки", async () => {
-    const { save, app, base, card, post } = setup();
+    const { save, app, base, card, post, identity } = setup();
     await save();
     const fetch = vi.fn(async () => Response.json({ text: "" }));
     vi.stubGlobal("fetch", fetch);
@@ -107,7 +182,7 @@ describe("Фрагмент речи", () => {
     expect((await post("gm", 0, Buffer.from("RIFF"))).statusCode).toBe(400);
     expect((await post("gm", 0, wav, "/api/documents/" + card("pc", "Ли").id + "/live/utterances")).statusCode).toBe(404);
     for (const end of ["bad", "2026-01-01T00:00:00Z"]) {
-      const response = await app.inject({ method: "POST", url: base + "?source=gm&startedAt=2026-01-02T00:00:00Z&endedAt=" + end,
+      const response = await app.inject({ method: "POST", url: base + "?" + new URLSearchParams(identity()) + "&source=gm&startedAt=2026-01-02T00:00:00Z&endedAt=" + end,
         payload: wav, headers: { "content-type": "audio/wav" } });
       expect(response.statusCode).toBe(400);
     }
@@ -139,6 +214,22 @@ describe("Фрагмент речи", () => {
       prompt: "Орк, Тир, Гильдия, Фаро, Эли, Шар", model: "turbo", language: "ru", response_format: "json",
     });
     expect((data.get("file") as File).type).toBe("audio/wav");
+  });
+
+  it("для приоритета имён учитывает только недавние ходы из чата этой сессии", () => {
+    const { db, session, card, campaignId } = setup();
+    const store = new SpeechStore(db);
+    const chat = new ConversationService(db);
+    const current = chat.getOrCreateForDocument(campaignId, session.id);
+    const other = chat.getOrCreateForDocument(campaignId, card("session", "Другая").id);
+    card("pc", "Ли");
+    const old = card("npc", "Фаро"), recent = card("npc", "Рита");
+    chat.addMessage(current.id, "user", "Начало", { actorId: old.id });
+    for (let i = 0; i < 64; i++) chat.addMessage(current.id, "assistant", "Ход");
+    chat.addMessage(other.id, "user", "Чужой ход", { actorId: old.id });
+    expect(store.prompt(session)).toBe("Ли, Фаро, Рита");
+    chat.addMessage(current.id, "user", "Сейчас", { actorId: recent.id });
+    expect(store.prompt(session)).toBe("Рита, Ли, Фаро");
   });
 
   it("убирает копии в обоих порядках поступления, оставляет другую речь и учитывает границу 1,5 с", async () => {
@@ -199,7 +290,7 @@ describe("Фрагмент речи", () => {
   });
 
   it("при разрыве HTTP-соединения отменяет запрос к распознавателю без повтора", async () => {
-    const { save, app, base, live, session } = setup();
+    const { save, app, base, live, session, identity } = setup();
     await save();
     const origin = await app.listen({ port: 0, host: "127.0.0.1" });
     const send = globalThis.fetch;
@@ -208,7 +299,7 @@ describe("Фрагмент речи", () => {
       signal!.addEventListener("abort", () => reject(signal!.reason));
     }));
     vi.stubGlobal("fetch", upstream);
-    const pending = send(origin + base + "?source=gm&startedAt=2026-01-01T00:00:00Z&endedAt=2026-01-01T00:00:01Z", {
+    const pending = send(origin + base + "?" + new URLSearchParams(identity()) + "&source=gm&startedAt=2026-01-01T00:00:00Z&endedAt=2026-01-01T00:00:01Z", {
       method: "POST", headers: { "content-type": "audio/wav" }, body: new Uint8Array(wav), signal: client.signal,
     });
     await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce());
@@ -226,10 +317,10 @@ describe("Фрагмент речи", () => {
       signal!.addEventListener("abort", () => reject(signal!.reason));
     }));
     vi.stubGlobal("fetch", fetch);
-    const pending = post().then((r) => r.statusCode);
+    const pending = post().then((r) => r.json());
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     await app.inject({ method: "DELETE", url: base });
-    expect(await pending).toBe(502);
+    expect(await pending).toMatchObject({ skipped: "cleared" });
     expect(live.utterances(session.id)).toEqual([]);
   });
 });

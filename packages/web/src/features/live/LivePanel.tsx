@@ -1,5 +1,5 @@
 import { memo, useState, type Dispatch, type SetStateAction } from "react";
-import { BookOpen, Trash2 } from "lucide-react";
+import { BookOpen, Pencil, Trash2 } from "lucide-react";
 import type { Document, LiveHint, Utterance } from "@master-ai/shared";
 import { liveApi } from "../../api/live.js";
 import { systemsApi } from "../../api/systems.js";
@@ -39,6 +39,7 @@ function HintCard({ hint, systemId, addNote, hide }: {
       <strong>{hint.title}</strong>
       {hint.check && <div className="live-check">{hint.check}</div>}
       {hint.outcomes.map((outcome, i) => <div key={i}><b>{outcome.name}</b> — {outcome.text}</div>)}
+      {hint.rule === null && <small className="muted">Раздел правил не найден</small>}
       {hint.rule && <button type="button" className="btn-ghost" onClick={viewRule} aria-expanded={!!rule} disabled={busy || !systemId}>
         <BookOpen size={14} /> {hint.rule.title}{hint.rule.page != null && ` · с. ${hint.rule.page}`}
       </button>}
@@ -61,55 +62,96 @@ export function Hints({ hints, systemId, addNote, hide }: {
     : <p className="muted">Подсказки появятся в ключевые моменты игры.</p>;
 }
 
-export const Transcript = memo(function Transcript({ sessionId, lines, setLines, documents, stop }: {
+function TextEditor({ initial, save, cancel, busy }: {
+  initial: string; save: (text: string) => void; cancel: () => void; busy: boolean;
+}) {
+  const [text, setText] = useState(initial);
+  return <form className="live-stack" onSubmit={(e) => {
+    e.preventDefault();
+    if (text.trim() && !busy) save(text.trim());
+  }} onKeyDown={(e) => {
+    if (e.key === "Escape") { e.stopPropagation(); if (!busy) cancel(); }
+  }}>
+    <input autoFocus aria-label="Текст реплики" value={text} required maxLength={4000} disabled={busy}
+      onChange={(e) => setText(e.target.value)} />
+    <small>Правка реплики не меняет готовые события журнала.</small>
+    <div className="live-row">
+      <button type="submit" disabled={busy || !text.trim()}>Сохранить</button>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={cancel}>Отмена</button>
+    </div>
+  </form>;
+}
+
+export const Transcript = memo(function Transcript({ sessionId, lines, setLines, documents, clear }: {
   sessionId: string; lines: Utterance[]; setLines: Dispatch<SetStateAction<Utterance[]>>;
-  documents: Document[]; stop: () => void;
+  documents: Document[]; clear: (scene: boolean) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [scene, setScene] = useState(false);
   const [error, setError] = useState("");
+  // Пока мастер редактирует, реплика может выйти за пределы последних 200 или оказаться эхом.
+  const hasEditor = !!editing && lines.some((line) => line.id === editing);
+  const disabled = busy || hasEditor || confirm;
   const characters = [...new Set(documents.filter((d) => d.type === "pc" || d.type === "npc").map((d) => d.title.slice(0, 120)))];
 
-  async function edit(id?: string, speaker?: string | null) {
-    if (!id && !window.confirm("Остановить микрофоны и удалить всю расшифровку сессии? Записи журнала останутся.")) return;
+  async function edit(id?: string, patch?: Partial<Pick<Utterance, "speaker" | "text" | "relevant">>) {
     setBusy(true);
     setError("");
     try {
       if (!id) {
-        stop();
-        await liveApi.clear(sessionId);
-        setLines([]);
-      } else if (speaker === undefined) {
+        await clear(scene);
+        setConfirm(false);
+        setScene(false);
+      } else if (!patch) {
         await liveApi.remove(sessionId, id);
         setLines((prev) => prev.filter((line) => line.id !== id));
       } else {
-        await liveApi.speaker(sessionId, id, speaker);
-        setLines((prev) => prev.map((line) => line.id === id ? { ...line, speaker } : line));
+        const updated = await liveApi.edit(sessionId, id, patch);
+        setLines((prev) => prev.map((line) => line.id === id ? updated : line));
       }
+      setEditing("");
     } catch {
       setError("Не удалось изменить расшифровку. Повторите попытку.");
     } finally { setBusy(false); }
   }
 
   return <>
-    <button type="button" className="btn-ghost" disabled={busy || !lines.length} onClick={() => void edit()}>Удалить расшифровку</button>
+    {confirm ? <div className="live-stack live-privacy">
+      Остановить микрофоны и удалить всю расшифровку? Сводка сцены и события журнала останутся.
+      <label><input type="checkbox" checked={scene} disabled={busy} onChange={(e) => setScene(e.target.checked)} /> Очистить и сводку сцены</label>
+      <div className="live-row">
+        <button type="button" disabled={busy} onClick={() => void edit()}>Удалить все реплики</button>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirm(false)}>Отмена</button>
+      </div>
+    </div> : <button type="button" className="btn-ghost" disabled={disabled}
+      onClick={() => { setScene(false); setConfirm(true); }}>Удалить расшифровку</button>}
     {error && <span role="alert">{error}</span>}
     {!lines.length && <span className="muted">Реплик пока нет.</span>}
     {lines.slice().reverse().map((line) => {
       const time = new Date(line.startedAt).toLocaleTimeString("ru-RU");
       const source = roles[line.source];
       return (
-        <article className={line.relevant === false ? "live-line muted" : "live-line"} key={line.id}>
+        <article className={line.missed || line.relevant === false ? "live-line muted" : "live-line"} key={line.id}>
           <div className="live-row">
             <time dateTime={line.startedAt}>{time}</time>
-            <select disabled={busy} aria-label={`Кто говорит в ${time} · ${source}`} value={line.speaker ?? ""}
-              onChange={(e) => void edit(line.id, e.target.value || null)}>
+            <select disabled={disabled} aria-label={`Кто говорит в ${time} · ${source}`} value={line.speaker ?? ""}
+              onChange={(e) => void edit(line.id, { speaker: e.target.value || null })}>
               <option value="">{source}</option>
               {line.speaker && !characters.includes(line.speaker) && <option>{line.speaker}</option>}
               {characters.map((name) => <option key={name}>{name}</option>)}
             </select>
-            <button type="button" className="btn-ghost" disabled={busy} aria-label={`Удалить реплику в ${time} · ${source}`} onClick={() => void edit(line.id)}><Trash2 size={14} /></button>
+            <button type="button" className="btn-ghost" disabled={disabled} aria-label={`Изменить реплику в ${time} · ${source}`}
+              onClick={() => { setEditing(line.id); setError(""); }}><Pencil size={14} /></button>
+            <button type="button" className="btn-ghost" disabled={disabled} aria-label={`Удалить реплику в ${time} · ${source}`} onClick={() => void edit(line.id)}><Trash2 size={14} /></button>
           </div>
-          {line.text}
+          {line.missed ? <div><small>Не анализировалось</small></div> : line.relevant === false && <div className="live-row">
+            <small>Вне игры</small>
+            <button type="button" className="btn-ghost" disabled={disabled} onClick={() => void edit(line.id, { relevant: true })}>Вернуть в игру</button>
+          </div>}
+          {editing === line.id ? <TextEditor initial={line.text} busy={busy} cancel={() => { setEditing(""); setError(""); }}
+            save={(text) => void edit(line.id, { text })} /> : line.text}
         </article>
       );
     })}

@@ -6,5 +6,7 @@ const path = "/api/speech";
 export const speechApi = {
   get: () => request<SpeechSettingsView>(path),
   save: (input: SpeechUpdate) => request<SpeechSettingsView>(path, { method: "PUT", body: JSON.stringify(input) }),
-  test: () => request<{ ok: boolean; ms: number; message: string }>(path + "/test", { method: "POST" }),
+  test: (fingerprint: string) => request<{ ok: boolean; ms: number; message: string }>(path + "/test", {
+    method: "POST", body: JSON.stringify({ fingerprint }),
+  }),
 };

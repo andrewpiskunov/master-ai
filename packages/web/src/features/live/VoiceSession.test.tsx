@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveAnalysisSchema, LiveStateSchema } from "@master-ai/shared";
@@ -10,7 +11,7 @@ import { ToastProvider } from "../../ui/toast.js";
 import { PlaySession } from "../play/PlaySession.js";
 import { musicScene } from "../audio/music-scene.js";
 import { TestBroadcastChannel, fixtureChannelId } from "../play/player-screen.test-utils.js";
-import { fakeAudio, fakeStream, resetAudio } from "./capture/media.test-utils.js";
+import { fakeAudio, fakeStream, resetAudio, savedSpeech } from "./capture/media.test-utils.js";
 
 vi.mock("../../api/client.js");
 vi.mock("../../api/live.js");
@@ -25,7 +26,7 @@ const state = LiveStateSchema.parse({
   events: [{ id: "e", sessionId: "s", at, title: "Тайное событие", important: false }],
 });
 const result = LiveAnalysisSchema.parse({
-  status: "done", scene: {},
+  status: "done", scene: {}, sceneChecked: true,
   hints: [{ id: "h", createdAt: at, moment: "check", title: "Секретная подсказка", check: "Атлетика", rule: { id: "r", title: "Захват", page: 30 } }],
 });
 const a = fakeStream();
@@ -52,7 +53,9 @@ beforeEach(() => {
     id: "msg", role: "assistant", createdAt: "2026-12-16T12:00:03.000Z", content: "После события", meta: { log: { title: "Событие чата", important: true } },
   }]);
   vi.mocked(liveApi.state).mockResolvedValue(state);
-  vi.mocked(speechApi.get).mockResolvedValue({ settings: null, local: true, hasApiKey: false });
+  vi.mocked(speechApi.get).mockResolvedValue(savedSpeech);
+  vi.mocked(liveApi.edit).mockImplementation(async (_, __, patch) => ({ ...state.utterances[0], ...patch }));
+  vi.mocked(liveApi.clear).mockResolvedValue({ epoch: 1 });
   vi.mocked(liveApi.analyze).mockResolvedValue(result);
 });
 afterEach(resetAudio);
@@ -109,7 +112,7 @@ it("не передаёт голос экрану игроков, скрывае
   expect(screen.getByText("Фраза игроков")).toHaveClass("muted");
   fireEvent.change(screen.getByLabelText(/Кто говорит/), { target: { value: "Астрид" } });
   await waitFor(() => expect(screen.getByLabelText(/Кто говорит/)).toHaveValue("Астрид"));
-  expect(liveApi.speaker).toHaveBeenCalledWith("s", "u", "Астрид");
+  expect(liveApi.edit).toHaveBeenCalledWith("s", "u", { speaker: "Астрид" });
   click("Всё видно");
   expect(container).not.toHaveTextContent(/Секретная подсказка|Фраза игроков|Тайное событие/);
   expect(container.querySelector(".play-head")).toHaveTextContent("Микрофоны включены");
@@ -136,6 +139,9 @@ it("передаёт сцену плееру только после включ�
     expect(onScene).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText("Музыка сама"));
     await waitFor(() => expect(screen.getByLabelText("Музыка сама")).toBeChecked());
+    vi.mocked(liveApi.analyze).mockResolvedValueOnce({ ...result, sceneChecked: false, hints: [] });
+    await act(async () => { click("Подскажи сейчас"); });
+    expect(onScene).not.toHaveBeenCalled();
     click("Подскажи сейчас");
     await waitFor(() => expect(onScene).toHaveBeenCalledWith(result.scene, result.moment));
     expect(liveApi.settings).toHaveBeenCalledWith("s", { ...state.settings, music: true });
@@ -147,23 +153,74 @@ it("передаёт сцену плееру только после включ�
 it("сохраняет реплику при сбое удаления и останавливает микрофоны до очистки расшифровки", async () => {
   await play();
   vi.mocked(liveApi.remove).mockRejectedValueOnce(new Error());
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-  try {
-    click("Голос");
-    fireEvent.click(screen.getByLabelText(/Все участники/));
-    click("Включить голос");
-    await screen.findByText("Пауза");
-    click("Расшифровка");
-    fireEvent.click(screen.getByRole("button", { name: /Удалить реплику/ }));
-    await screen.findByText(/Не удалось изменить расшифровку/);
-    expect(screen.getByText("Фраза игроков")).toBeInTheDocument();
-    click("Удалить расшифровку");
-    expect(liveApi.clear).not.toHaveBeenCalled();
-    expect(a.track.stop).not.toHaveBeenCalled();
-    click("Удалить расшифровку");
-    await screen.findByText("Реплик пока нет.");
-    expect(liveApi.clear).toHaveBeenCalledWith("s");
-    expect(a.track.stop.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(liveApi.clear).mock.invocationCallOrder[0]);
-    expect(screen.getByText("Тайное событие")).toBeInTheDocument();
-  } finally { confirm.mockRestore(); }
+  click("Голос");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Включить голос");
+  await screen.findByText("Пауза");
+  click("Расшифровка");
+  fireEvent.click(screen.getByRole("button", { name: /Удалить реплику/ }));
+  await screen.findByText(/Не удалось изменить расшифровку/);
+  expect(screen.getByText("Фраза игроков")).toBeInTheDocument();
+  click("Удалить расшифровку");
+  expect(liveApi.clear).not.toHaveBeenCalled();
+  expect(a.track.stop).not.toHaveBeenCalled();
+  expect(screen.getByText(/Сводка сцены и события журнала останутся/)).toBeVisible();
+  click("Отмена");
+  click("Удалить расшифровку");
+  fireEvent.click(screen.getByLabelText("Очистить и сводку сцены"));
+  click("Удалить все реплики");
+  await screen.findByText("Реплик пока нет.");
+  expect(liveApi.clear).toHaveBeenCalledWith("s", true);
+  expect(a.track.stop.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(liveApi.clear).mock.invocationCallOrder[0]);
+  expect(screen.getByText("Тайное событие")).toBeInTheDocument();
+});
+
+it("показывает пропуск отдельно, отменяет правку по Esc и сохраняет текст по Enter после ошибки", async () => {
+  const missed = { ...state.utterances[0], id: "m", missed: true, text: "Ранняя фраза" };
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, utterances: [missed, ...state.utterances] });
+  await play();
+  click("Голос");
+  click("Расшифровка");
+  expect(screen.getByText("Не анализировалось")).toBeVisible();
+  expect(screen.getByText("Вне игры")).toBeVisible();
+  click("Вернуть в игру");
+  await waitFor(() => expect(screen.queryByText("Вне игры")).toBeNull());
+  expect(liveApi.edit).toHaveBeenCalledWith("s", "u", { relevant: true });
+  const start = () => fireEvent.click(screen.getAllByRole("button", { name: /Изменить реплику/ })[0]);
+  const input = () => screen.getByLabelText("Текст реплики");
+  start();
+  fireEvent.keyDown(input(), { key: "Escape" });
+  expect(screen.queryByLabelText("Текст реплики")).toBeNull();
+  expect(screen.getByText("Фраза игроков")).toBeVisible();
+  start();
+  vi.mocked(liveApi.edit).mockRejectedValueOnce(new Error());
+  fireEvent.change(input(), { target: { value: "  Это Рита  " } });
+  await userEvent.type(input(), "{Enter}");
+  await screen.findByText(/Не удалось изменить расшифровку/);
+  expect(input()).toHaveValue("  Это Рита  ");
+  await userEvent.type(input(), "{Enter}");
+  expect(await screen.findByText("Это Рита")).toBeVisible();
+  expect(liveApi.edit).toHaveBeenLastCalledWith("s", "u", { text: "Это Рита" });
+  expect(screen.getByText("Тайное событие")).toBeVisible();
+});
+
+it("при очистке из другого окна останавливает микрофоны даже в тишине, снимает подсказки и получает новое поколение", async () => {
+  const view = await play();
+  click("Голос");
+  fireEvent.click(screen.getByLabelText(/Все участники/));
+  click("Включить голос");
+  await screen.findByText("Пауза");
+  click("Подскажи сейчас");
+  await screen.findByText("Секретная подсказка");
+  const channel = TestBroadcastChannel.instances.find((c) => c.name === "master-ai:voice-clear:s")!;
+  vi.mocked(liveApi.state).mockResolvedValue({ ...state, utterances: [], epoch: 1 });
+  await act(async () => { channel.onmessage?.({ data: 1 } as MessageEvent); });
+  expect(a.track.stop).toHaveBeenCalledOnce();
+  expect(screen.getByText(/Расшифровку удалили/)).toBeVisible();
+  click("Расшифровка");
+  expect(screen.getByText("Реплик пока нет.")).toBeVisible();
+  click("Подсказки");
+  expect(screen.queryByText("Секретная подсказка")).toBeNull();
+  view.unmount();
+  expect(channel.closed).toBe(true);
 });

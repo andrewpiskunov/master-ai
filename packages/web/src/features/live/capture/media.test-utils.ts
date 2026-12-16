@@ -1,5 +1,10 @@
 import { vi } from "vitest";
 
+export const savedSpeech = {
+  local: true, settings: { baseUrl: "http://127.0.0.1:8080", path: "/speech", language: "ru", model: "turbo" },
+  hasApiKey: false, fingerprint: "a".repeat(64),
+};
+
 export function fakeStream(id = "a") {
   const track = { stop: vi.fn(), getSettings: () => ({ deviceId: id }), onended: null as (() => void) | null };
   return { track, stream: { getAudioTracks: () => [track], getTracks: () => [track] } };
@@ -12,12 +17,17 @@ export function fakeAudio() {
     { kind: "audioinput", deviceId: "b", label: "Стол" },
   ];
   const getUserMedia = vi.fn();
+  const media = Object.assign(new EventTarget(), { getUserMedia, enumerateDevices: async () => inputs });
   Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true, value: { getUserMedia, enumerateDevices: async () => inputs },
+    configurable: true, value: media,
   });
   const ports: { onmessage?: (event: { data: { samples: Float32Array; frame: number } }) => void }[] = [];
+  const contexts: { currentTime: number; state: string; onstatechange?: () => void }[] = [];
+  const resume = vi.fn(async () => {});
   vi.stubGlobal("AudioContext", class {
-    resume = vi.fn();
+    constructor() { contexts.push(this); }
+    state = "running";
+    resume = resume;
     currentTime = 0;
     audioWorklet = { addModule: vi.fn() };
     close = close;
@@ -33,16 +43,22 @@ export function fakeAudio() {
     static createObjectURL = vi.fn(() => "blob:voice");
     static revokeObjectURL = vi.fn();
   });
-  function talk(index = 0, start = 0) {
-    for (let i = 0; i < 80; i++) {
-      const samples = new Float32Array(320).fill(i >= 20 && i < 45 ? 0.1 : 0);
-      ports[index].onmessage?.({ data: { samples, frame: (start + i) * 320 } });
+  const silence = new Float32Array(320);
+  const speech = new Float32Array(320).fill(0.1);
+  function block(index: number, position: number, voiced = false) {
+    ports[index].onmessage?.({ data: { samples: voiced ? speech : silence, frame: position * 320 } });
+  }
+  function talk(index = 0, start = 0, from = 0, to = 80) {
+    for (let i = from; i < to; i++) {
+      block(index, start + i, i >= 20 && i < 45);
     }
   }
-  return { getUserMedia, close, talk, ports };
+  return { getUserMedia, close, talk, ports, media, contexts, resume, block };
 }
 
 export function resetAudio() {
+  localStorage.clear();
   Reflect.deleteProperty(navigator, "mediaDevices");
+  Reflect.deleteProperty(navigator, "locks");
   vi.unstubAllGlobals();
 }

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { SpeechSource } from "@master-ai/shared";
 import { roles, sources, type Devices } from "./capture/microphones.js";
 import { SpeechSettingsForm } from "./SpeechSettingsForm.js";
 import type { Voice } from "./useVoice.js";
 
-export function Level({ source, level }: { source: SpeechSource; level: number }) {
+export function Level({ source, levels }: { source: SpeechSource; levels: Voice["levels"] }) {
+  const level = useSyncExternalStore(levels.subscribe, () => levels.values[source]);
   return <meter min={0} max={1} value={Math.min(1, Math.sqrt(level * 4))} aria-label={`Уровень — ${roles[source]}`} />;
 }
 
@@ -48,7 +49,7 @@ export function VoiceSetup({ voice, devices, choose, consent, agree, enable }: {
           agree(e.target.checked);
         }} /> Все участники согласны на распознавание и анализ речи</label>
         {sources.map((source) => <label key={source}>
-          <span className="live-row">{source === "gm" ? "Мастер" : "Игроки · общий микрофон"} <Level source={source} level={voice.levels[source]} /></span>
+          <span className="live-row">{source === "gm" ? "Мастер" : "Игроки · общий микрофон"} <Level source={source} levels={voice.levels} /></span>
           <select aria-label={`Микрофон — ${roles[source]}`} value={devices[source]} onChange={(e) => {
             voice.stop();
             choose({ ...devices, [source]: e.target.value });
@@ -65,21 +66,24 @@ export function VoiceSetup({ voice, devices, choose, consent, agree, enable }: {
           {preview ? "Закончить проверку" : "Проверить уровни"}
         </button>
         <small className="muted">При проверке уровней звук остаётся в браузере. После разрешения доступа появятся названия устройств.</small>
-        <SpeechSettingsForm />
-        <button type="button" disabled={!valid || !settings} onClick={enable}>Включить голос</button>
+        <SpeechSettingsForm form={voice.speech} />
+        <button type="button" disabled={!valid || !voice.ready} onClick={enable}>
+          {voice.phase === "paused" ? "Продолжить запись" : "Включить голос"}
+        </button>
       </>}
+      {running && voice.firstPhrase && <div className="live-check">Первая фраза — {voice.firstPhrase}</div>}
       {settings && <fieldset className="live-settings" disabled={voice.saving}>
         <legend>Анализ сцены</legend>
         <label><input type="checkbox" checked={settings.hints} onChange={() => void voice.save({ ...settings, hints: !settings.hints })} /> Показывать подсказки</label>
         <label><input type="checkbox" checked={settings.journal} onChange={() => void voice.save({ ...settings, journal: !settings.journal })} /> Записывать события в журнал</label>
         <label>Интервал анализа, с
-          <input type="number" min={10} max={300} step={1} key={settings.intervalSec} defaultValue={settings.intervalSec}
+          <input type="number" min={20} max={300} step={1} key={settings.intervalSec} defaultValue={Math.max(20, settings.intervalSec)}
             onBlur={(e) => {
               const input = e.target;
               if (input.validity.valid && input.value && input.valueAsNumber !== settings.intervalSec) {
                 void voice.save({ ...settings, intervalSec: input.valueAsNumber });
               }
-              input.value = String(settings.intervalSec);
+              input.value = String(Math.max(20, settings.intervalSec));
             }} />
         </label>
       </fieldset>}

@@ -44,7 +44,9 @@ export const SpeechSettingsSchema = z.object({
 });
 export type SpeechSettings = z.infer<typeof SpeechSettingsSchema>;
 // Ключ в браузер не возвращается, только признак, что он задан.
-export type SpeechSettingsView = { settings: SpeechSettings | null; hasApiKey: boolean; local: boolean };
+export type SpeechSettingsView = {
+  settings: SpeechSettings | null; hasApiKey: boolean; local: boolean; fingerprint: string | null;
+};
 
 export function isLocalSpeechServer(url: URL): boolean {
   return url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
