@@ -9,6 +9,7 @@ import { Select } from "../../ui/Select.js";
 import { TrackRow } from "../../ui/TrackRow.js";
 import { Modal } from "../../ui/Modal.js";
 import { audioError, kindNames, tagsText } from "./track-info.js";
+import { sources, type Source } from "./track-groups.js";
 import { MusicFilters, type Filters } from "./MusicFilters.js";
 import { duration, TrackList, usePreview } from "./TrackList.js";
 import { TrackLinks, TrackSource } from "./TrackLinks.js";
@@ -28,6 +29,7 @@ export function MusicPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [filters, setFilters] = useState<Filters>({});
   const [kind, setKind] = useState<keyof typeof kinds>("");
+  const [source, setSource] = useState<"" | Source>("");
   const { scene, mood, genre, pending, energy } = filters;
   const [hidden, setHidden] = useState(0);
   const [adding, setAdding] = useState(false);
@@ -65,11 +67,11 @@ export function MusicPage() {
   }, [review, start]);
 
   const visible = useMemo(() => tracks.filter((t) =>
-    (!kind || t.kind === kind) && (!energy || t.tags.energy === Number(energy)) && (!pending || !t.tagsConfirmed) &&
+    (!kind || t.kind === kind) && (!source || t.source === source) && (!energy || t.tags.energy === Number(energy)) && (!pending || !t.tagsConfirmed) &&
     (!scene || t.tags.scenes.some((s) => s === scene)) &&
     (!mood || t.tags.moods.some((m) => m === mood)) &&
     (!genre || t.tags.genres.some((g) => g === genre))
-  ), [tracks, pending, scene, mood, genre, kind, energy]);
+  ), [tracks, pending, scene, mood, genre, kind, source, energy]);
   const search = useAudioSearch(visible, { active: !skipped });
   const filtered = useMemo(() => search.text.trim() || kind ? search.items
     : [...search.items].sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind]), [search.text, search.items, kind]);
@@ -84,6 +86,7 @@ export function MusicPage() {
     setPage(0);
     search.setText("");
     setKind("");
+    setSource("");
     setFilters({});
   }
 
@@ -228,6 +231,9 @@ export function MusicPage() {
     {error && !deleting && <ErrorMessage>{error}</ErrorMessage>}
       {!loading && <UploadTracks open={adding} tracks={tracks} onClose={() => setAdding(false)} onUpload={add} />}
     {!skipped && <>
+      {!loading && !!tracks.length && <Segments label="Откуда трек" value={source} onChange={(v) => { setSource(v); setPage(0); }}
+        options={{ "": "Все", ...Object.fromEntries((Object.keys(sources) as Source[])
+          .map((key) => [key, `${sources[key]} · ${tracks.filter((t) => t.source === key).length}`])) as Record<Source, string> }} />}
       {loading ? <Loading>Загружаем треки…</Loading> : <TrackList tracks={pageItems} search={search} offset={currentPage * pageSize}
         heading={<>{search.text.trim() || Object.values(filters).some(Boolean) ? "Результаты" : "Все треки"} <small>· {filtered.length}</small></>}
         tools={!!tracks.length && <>
@@ -235,7 +241,7 @@ export function MusicPage() {
           {!selecting && !!filtered.length && <Button variant="link" className="select-tracks"
             onClick={() => setSelecting(true)}>Выбрать несколько</Button>}
         </>}
-        empty={tracks.length ? <EmptyState action={<Button onClick={() => { search.setText(""); setKind(""); setFilters({}); setPage(0); }}>Сбросить поиск</Button>}>
+        empty={tracks.length ? <EmptyState action={<Button onClick={() => { search.setText(""); setKind(""); setSource(""); setFilters({}); setPage(0); }}>Сбросить поиск</Button>}>
           Ничего не нашли. Попробуйте другую сцену.
         </EmptyState> : <EmptyState>Добавьте первый трек или перетащите файлы сюда.</EmptyState>}>
         {row}

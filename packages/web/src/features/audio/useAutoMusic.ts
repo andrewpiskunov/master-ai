@@ -170,6 +170,10 @@ export function useAutoMusic(input: Input) {
 
   const fighting = useRef(false);
   const listening = useRef(false);
+  // Мастер включил подбор сам. При простом открытии сессии музыка не начинается, пока за столом ничего не происходит.
+  const chosen = useRef(false);
+  const off = !!music && !music.enabled;
+  useEffect(() => { if (off) chosen.current = true; }, [off]);
   useEffect(() => {
     cancel();
     const opening = !listening.current;
@@ -202,7 +206,9 @@ export function useAutoMusic(input: Input) {
       if (endedAtTable.current) { endedAtTable.current = false; return; }
       if (previous.current) apply(previous.current, "combat_end", "tracker");
       else void ask("end");
-    } else void ask("start");
+    } else if (chosen.current) void ask("start");
+    // Эту сцену мастер уже видел, подтверждать её второй раз не нужно.
+    else if (opening && music?.last) apply(music.last, "scene_change", "table");
   }, [enabled, combat]);
 
   const lastEvent = useRef(eventId);

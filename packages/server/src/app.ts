@@ -15,6 +15,9 @@ import { WorkshopImageService } from "./services/workshop-images.js";
 import { AudioService } from "./services/audio.js";
 import { prepareAudioDir } from "./services/audio-files.js";
 import { LiveService } from "./services/live.js";
+import { Director } from "./services/director.js";
+import { SuggestionActions } from "./services/suggestion-actions.js";
+import { ImageGenerationJobService } from "./services/image-generation-jobs.js";
 import { SpeechStore } from "./services/speech-store.js";
 import type { LLMProvider } from "./llm/provider.js";
 import { getCliProviderInfo, loadProvider } from "./llm/config.js";
@@ -61,6 +64,11 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   });
   const liveSvc = new LiveService(deps.db);
   const brainstormSvc = new BrainstormService({ llmFor, conversations: conversationsSvc, proposals: proposalsSvc, documents: documentsSvc, campaigns: campaignsSvc, usage: usageSvc, media: mediaSvc, imageAttachments: workshopImagesSvc, live: liveSvc });
+  const linksSvc = new LinkService(deps.db);
+  const directorSvc = new Director(deps.db, { documentsSvc, liveSvc, campaignsSvc, systemsSvc: campaignsSvc.systems });
+  const imageJobs = new ImageGenerationJobService();
+  const suggestionActions = new SuggestionActions({ documentsSvc, linksSvc, liveSvc, mediaSvc, workshopImagesSvc, directorSvc, imageGenerator, imageJobs });
+  app.addHook("onClose", async () => { suggestionActions.stopAll(); });
   const routes: RouteDependencies = {
     sqlite: deps.sqlite,
     cliProvider: getCliProviderInfo(),
@@ -74,9 +82,11 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
     systemsSvc: campaignsSvc.systems,
     audioSvc: new AudioService(deps.db, deps.audioDir ?? "./data/audio"),
     liveSvc,
+    directorSvc,
+    suggestionActions,
     speechStore: new SpeechStore(deps.db, deps.localSpeech),
     brainstormSvc,
-    linksSvc: new LinkService(deps.db),
+    linksSvc,
     searchSvc: new SearchService(deps.db),
     transferSvc: new TransferService(deps.db),
     llmFor,
@@ -99,7 +109,7 @@ export function buildApp(deps: { db: BetterSQLite3Database; llm?: LLMProvider; s
   registerAudioRoutes(app, routes);
   registerSpeechRoutes(app, routes);
   registerLiveRoutes(app, routes);
-  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc, liveSvc });
+  registerImageGenerationRoutes(app, { documentsSvc, mediaSvc, imageGenerator, campaignsSvc, liveSvc, imageJobs });
 
   return app;
 }

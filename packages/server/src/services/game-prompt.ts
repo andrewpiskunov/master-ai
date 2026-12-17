@@ -1,17 +1,35 @@
 import {
   AudioSceneSchema, combatPrompt, docToMarkdown, entityBlocksPrompt, gameLogText, tableSystem,
-  type ActiveSystem, type ConversationMessage, type Document, type LiveEvent, type LiveScene,
+  suggestionMode, type ActiveSystem, type ConversationMessage, type Document, type LiveEvent, type LiveScene, type LiveSettings, type SuggestionGroup,
 } from "@master-ai/shared";
 import { situationContext } from "./table-context.js";
 
 export const tableInstructions = "Предложи мастеру только обоснованные изменения. Решение принимает мастер, ничего не объявляй выполненным. " +
-  'Массив JSON до 6 действий. У каждого kind и указанные поля. track(target,track,value), condition(target,text), initiative(target,value), next(), ' +
-  'music(scene), pin(title), encounter(names), illustrate(text), record(text). pin закрепляет существующую карточку по точному названию. ' +
+  'Массив JSON до 8 действий. У каждого kind и указанные поля. track(target,track,value), condition(target,text), initiative(target,value), next(), ' +
+  'music(scene), pin(title), encounter(names), illustrate(text), record(text), create(type,title,text,detail), update(title,text), idea(title,options). pin закрепляет существующую карточку по точному названию. ' +
   'target — точное имя из боя, track — название шкалы, value — целое итоговое значение, ' +
-  'condition заменяет весь список состояний, next передаёт ход. names — массив имён участников. Иллюстрация только при важном визуальном открытии, без секретов. Не дублируй журнал.';
+  'condition заменяет весь список состояний, next передаёт ход. names — массив имён участников. Иллюстрация только при важном визуальном открытии, без секретов. Не дублируй журнал. ' +
+  'create — в игре появился персонаж, место или предмет, которого нет среди карточек: type npc|location|item|faction|scene, title — имя, а без имени короткое описание («Хромой рыбак»), ' +
+  'text — только сказанное за столом, detail — одна твоя идея, чем он пригодится. Героев игроков не создавай. ' +
+  'update — в игре изменилась существующая карточка (ранен, ушёл, заключил сделку): title — её название, text — новый факт. ' +
+  'idea — игроки растерялись или ушли от плана: options — до 3 коротких ходов мастера. ' +
+  'При смене сцены подведи итог прошлой через record и update.';
 
-export function gameActionPrompt(systemId?: string) {
-  return tableSystem(systemId).instructions + "\n" + tableInstructions +
+const kinds: Record<SuggestionGroup, string> = {
+  combat: "track, condition, initiative, next, encounter", check: "", card: "create, update, pin", idea: "idea",
+  music: "music", image: "illustrate", note: "record",
+};
+
+// Выключенное мастером незачем и просить: экономим ответ модели.
+export function mutedActions(settings?: LiveSettings) {
+  const off = settings ? (Object.keys(kinds) as SuggestionGroup[])
+    .filter((group) => kinds[group] && suggestionMode(settings, group) === "off").map((group) => kinds[group]) : [];
+  return off.length ? " Не предлагай " + off.join(", ") + "." : "";
+}
+
+export function gameActionPrompt(systemId?: string, settings?: LiveSettings) {
+  return tableSystem(systemId).instructions + "\n" + tableInstructions + mutedActions(settings) +
+    " Если карточка уже дана блоком new-doc или edit-doc, не повторяй её в table." +
     "\nЕсли для действия не хватает имени или значения, задай один короткий вопрос. " +
     "Учитывай решение мастера, последний журнал и реальный трекер, даже если план или старые ответы расходятся с ними. " +
     "Не выдавай предлагаемые изменения за факты. Для music допустимы " + AudioSceneSchema.options.join("|") + ". " +

@@ -5,6 +5,8 @@ import {
 import { collectedVideos } from "./music-collections.js";
 import { tableCue } from "./table-scene.js";
 
+const sourceOrder = { file: 0, bundle: 1, youtube: 2 } as const;
+
 export type AudioPick = { track: AudioTrack; score: number; reason: string };
 export type AudioSuggestion = {
   scene: AudioSceneRequest & { situation?: string; documents?: string[]; moment?: "combat_start" | "combat_end" | "scene_change" | null };
@@ -86,5 +88,7 @@ export function pickAudio(
     }
     result.push({ track, score, reason: notes.join("; ") || "без совпадений" });
   }
-  return result.sort((a, b) => b.score - a.score || a.track.id.localeCompare(b.track.id, "en"));
+  // При равной оценке сначала свои файлы, затем комплект. YouTube требует сети и открытого плеера.
+  return result.sort((a, b) => b.score - a.score || sourceOrder[a.track.source] - sourceOrder[b.track.source] ||
+    a.track.title.localeCompare(b.track.title, "ru", { numeric: true }) || a.track.id.localeCompare(b.track.id, "en"));
 }

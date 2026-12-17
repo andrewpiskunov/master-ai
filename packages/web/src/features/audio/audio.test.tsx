@@ -127,7 +127,7 @@ it("в игре фильтрует без ИИ, запоминает громк�
   const view = render(<AudioPlayer campaignId="c" sessionId="s" />);
   await waitFor(() => expect(screen.getByLabelText("Воспроизвести")).toBeEnabled());
   fireEvent.click(playerTools().getByLabelText("Выбрать трек"));
-  select("Сцена", "Бой");
+  fireEvent.click(within(screen.getByRole("group", { name: "Сцена" })).getByRole("button", { name: "Бой" }));
   expect(screen.queryByText("Трек 1")).toBeNull();
   fireEvent.click(screen.getByText("Трек 2"));
   expect(suggest).not.toHaveBeenCalled();
@@ -154,6 +154,17 @@ it("после конца трека включает следующий с то
   fireEvent.ended(playing);
   expect(container.querySelector(".audio-name")).toHaveTextContent("Трек 3");
   expect(screen.getByLabelText("Пауза")).toBeInTheDocument();
+});
+
+it("показывает отдельно свои треки, комплект и YouTube", async () => {
+  vi.mocked(audioApi.list).mockResolvedValue([{ ...track(1), source: "file" }, { ...track(2), source: "bundle" }, { ...track(3), source: "youtube" }]);
+  render(<MusicPage />);
+  const from = within(await screen.findByRole("group", { name: "Откуда трек" }));
+  fireEvent.click(from.getByRole("button", { name: "Мои · 1" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.getByRole("listitem")).toHaveTextContent("Трек 1");
+  fireEvent.click(from.getByRole("button", { name: "YouTube · 1" }));
+  expect(screen.getByRole("listitem")).toHaveTextContent("Трек 3");
 });
 
 it("группирует без запроса, сохраняет порядок поиска и даёт сменить пустой вид", async () => {
@@ -370,6 +381,8 @@ async function game(items: AudioTrack[]) {
 function playerTools() {
   const button = screen.getByRole("button", { name: "Управление музыкой" });
   if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  const more = screen.getByRole("button", { name: "Настройки плеера" });
+  if (more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
   return within(screen.getByRole("dialog", { name: "Управление музыкой" }));
 }
 

@@ -29,7 +29,7 @@ export class LiveService {
     return LiveSceneSchema.parse(JSON.parse(this.row(sessionId)?.scene ?? "{}"));
   }
 
-  private save(sessionId: string, values: { settings?: string; scene?: string }) {
+  private save(sessionId: string, values: { settings?: string; scene?: string; notesAt?: string }) {
     const set = { ...values, updatedAt: new Date().toISOString() };
     this.db.insert(liveScenes).values({ sessionId, ...set }).onConflictDoUpdate({ target: liveScenes.sessionId, set }).run();
   }
@@ -51,6 +51,27 @@ export class LiveService {
 
   saveScene(sessionId: string, scene: LiveScene): void {
     this.save(sessionId, { scene: JSON.stringify(scene) });
+  }
+
+  conversationOf(sessionId: string): string | undefined {
+    return this.db.get<{ id: string } | undefined>(sql`SELECT id FROM conversations WHERE document_id = ${sessionId} LIMIT 1`)?.id;
+  }
+
+  // Записи, которые мастер сам добавил в журнал после прошлого анализа. Ответы
+  // модели и действия персонажей уже разобраны вместе с чатом.
+  newNotes(sessionId: string, since: string): { id: string; at: string; text: string }[] {
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) return [];
+    const after = this.row(sessionId)?.notesAt ?? "";
+    return this.db.all<{ id: string; at: string; text: string }>(sql`
+      SELECT id, created_at AS at, json_extract(meta, '$.log.title') AS text FROM messages
+      WHERE conversation_id = ${conversation} AND role = 'user' AND created_at > ${after} AND created_at >= ${since}
+        AND CASE WHEN json_valid(meta) THEN json_type(meta, '$.log.title') = 'text' AND json_type(meta, '$.actorKind') IS NULL END
+      ORDER BY created_at, rowid LIMIT 20`);
+  }
+
+  markNotes(sessionId: string, at: string): void {
+    this.save(sessionId, { notesAt: at });
   }
 
   // Последние реплики в порядке разговора.
@@ -378,10 +399,11 @@ export class LiveService {
   }
 
   saveAnalysis(sessionId: string, scene: LiveScene | undefined, changes: Utterance[], events: Omit<LiveEvent, "id">[],
-    transition?: { index: number; key: string }) {
+    transition?: { index: number; key: string }, journal = true) {
     return this.db.transaction((tx) => {
       const live = new LiveService(tx);
-      const saved = events.map((event) => live.addEvent(event));
+      // Если журнал ведёт мастер, факты получают номера, но остаются предложением.
+      const saved = events.map((event): LiveEvent => journal ? live.addEvent(event) : { ...event, id: randomUUID() });
       const fact = transition && saved[transition.index];
       if (scene) live.saveScene(sessionId, fact ? {
         ...scene, details: scene.details && { ...scene.details, at: fact.at, id: fact.id },
@@ -390,6 +412,11 @@ export class LiveService {
       const updated = changes.map(({ id, relevant, speaker }) => live.patchUtterance(sessionId, id, { relevant, speaker })!);
       return { utterances: updated, events: saved };
     });
+  }
+
+  // Факт из предложения уже получил номер, когда прозвучал. По нему повтор не создаёт вторую запись.
+  restoreEvent(event: LiveEvent): LiveEvent {
+    return this.db.insert(liveEvents).values(event).returning().get();
   }
 
   addEvent(event: Omit<LiveEvent, "id">): LiveEvent {

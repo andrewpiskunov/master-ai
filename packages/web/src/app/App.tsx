@@ -15,6 +15,7 @@ import { ManageCampaign } from "../features/campaigns/ManageCampaign.js";
 import { LinkMap } from "../features/campaigns/LinkMap.js";
 import { SystemsPage } from "../features/systems/SystemsPage.js";
 import { MusicPage } from "../features/audio/MusicPage.js";
+import { MusicWindow } from "../features/audio/MusicWindow.js";
 import { SettingsPage } from "../features/live/SpeechSettingsForm.js";
 import { Layout } from "../ui/Layout.js";
 import { ToastProvider } from "../ui/toast.js";
@@ -43,6 +44,7 @@ export function App() {
           <Route path="/campaigns/:campaignId/documents/:documentId/print" element={<PrintReader />} />
           <Route path="/campaigns/:campaignId/sessions/:documentId/play" element={<PlaySession />} />
           <Route path="/player-screen/:channelId" element={<PlayerScreen />} />
+          <Route path="/music-window/:windowId" element={<MusicWindow />} />
           <Route path="/campaigns/:campaignId/export" element={<CampaignExport />} />
         </>,
   ), { future: { v7_relativeSplatPath: true } });

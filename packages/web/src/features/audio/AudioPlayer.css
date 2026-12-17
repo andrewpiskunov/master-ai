@@ -25,21 +25,33 @@
 .sound-list .tune time { grid-area: 1 / 3; text-align: right; }
 .audio-session-buttons strong { width: 100%; }
 .audio-session-buttons button { font-size: var(--small); }
-.audio-player .audio-video { grid-area: 2 / 1 / 3 / -1; }
-.audio-player .audio-video:empty { display: none; }
-/* Плеер YouTube остаётся на экране при открытии окон и списков. */
-body:has(.audio-player .audio-video:not(:empty)) .modal-backdrop { left: 380px; }
-body:has(.audio-player .audio-video:not(:empty)) .modal { max-height: 100%; }
+/* YouTube играет в углу и не двигает страницу. Ничего не кладём поверх
+   видео и не прячем его, пока оно звучит: таковы правила сервиса. */
+.audio-dock { position: fixed; right: 12px; bottom: 12px; z-index: 2260; width: 300px; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 28px #0009; }
+.audio-dock:has(.audio-video:empty) { display: none; }
+.audio-dock .audio-video { width: 100%; }
+.audio-dock[data-paused=true] .audio-video { height: 0; visibility: hidden; }
+.audio-dock-bar.ui-between { flex-wrap: nowrap; min-height: 32px; padding: 0 4px 0 12px; }
+.audio-dock-bar small { color: var(--muted); }
+.audio-dock-bar .ui-button { min-height: 28px; font-size: var(--small); }
+.player-choose.ui-line { flex-wrap: wrap; gap: var(--s2); }
+.player-choose .ui-button { flex: 1; white-space: nowrap; }
+.player-tools .ui-panel > .ui-row { padding: 8px 12px; min-height: 36px; }
+.player-tools .ui-disclosure { padding: 4px 12px 12px; }
+.player-tools .ui-disclosure .ui-between { min-height: 32px; }
 @media (min-width: 800px) {
-  body:has(.audio-player .audio-video:not(:empty)) .ui-flyout {
-    left: max(380px, 100vw - 410px) !important; max-width: calc(100vw - 392px);
-  }
+  /* Последние строки правой колонки можно прокрутить выше окошка. */
+  body:has(.audio-dock .audio-video:not(:empty)) .play-panel :is(.play-content, .play-viewer-body, .play-combat-wrap, .play-images) { padding-bottom: 260px; }
+}
+@media (min-width: 800px) and (max-width: 1380px) {
+  body:has(.audio-dock .audio-video:not(:empty)) .modal-backdrop { right: 324px; }
 }
 @media (max-width: 799px) {
   .audio-controls > .ui-icon, .play-song .ui-wave i:nth-child(n+5) { display: none; }
   .play-song > .ui-button { padding: 4px 8px; gap: 4px; font-size: var(--small); line-height: 16px; }
   .play-song .ui-button > span:last-child { width: auto; }
-  .audio-player .audio-video { justify-self: center; }
-  body:has(.audio-player .audio-video:not(:empty)) .modal-backdrop { left: 0; top: 256px; padding: 8px; }
-  body:has(.audio-player .audio-video:not(:empty)) .ui-flyout { top: 264px !important; max-height: calc(100dvh - 276px) !important; }
+  .audio-dock { position: static; grid-area: 2 / 1 / 3 / -1; justify-self: center; margin-bottom: 8px; box-shadow: none; }
+  body:has(.audio-dock:not([data-paused=true]) .audio-video:not(:empty)) .modal-backdrop { left: 0; top: 300px; padding: 8px; }
+  body:has(.audio-dock:not([data-paused=true]) .audio-video:not(:empty)) .ui-flyout { top: 308px !important; max-height: calc(100dvh - 320px) !important; }
 }

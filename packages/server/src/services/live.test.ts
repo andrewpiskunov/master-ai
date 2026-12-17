@@ -9,7 +9,9 @@ function setup() {
   const campaign = new CampaignService(db).create({ name: "Проба" });
   const documents = new DocumentService(db);
   const session = documents.create({ campaignId: campaign.id, type: "session", title: "Сессия" });
-  return { live: new LiveService(db), documents, session, sqlite };
+  const live = new LiveService(db);
+  live.saveSettings(session.id, { ...live.settings(session.id), journal: true });
+  return { live, documents, session, sqlite };
 }
 const phrase = (sessionId: string, second: number, text: string) => ({
   sessionId, source: "gm" as const, text,
@@ -264,9 +266,10 @@ describe("LiveService", () => {
   });
 
   it("новая сессия получает настройки и сцену по умолчанию", () => {
-    const { live, session } = setup();
+    const { live, documents, session: { campaignId } } = setup();
+    const session = documents.create({ campaignId, type: "session", title: "Новая" });
     expect(live.state(session.id)).toEqual({
-      settings: { hints: true, journal: true, music: false, intervalSec: 20 },
+      settings: { hints: true, journal: false, music: true, intervalSec: 20 },
       scene: { summary: "", scene: null, moods: [], energy: null, documents: [] }, utterances: [], events: [], epoch: 0,
     });
   });

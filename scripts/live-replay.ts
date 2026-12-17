@@ -11,6 +11,7 @@ import type { LLMProvider } from "../packages/server/src/llm/provider.js";
 import { providerForCampaign } from "../packages/server/src/llm/resolve.js";
 import { CampaignService } from "../packages/server/src/services/campaigns.js";
 import { ConversationService } from "../packages/server/src/services/conversations.js";
+import { Director } from "../packages/server/src/services/director.js";
 import { DocumentService } from "../packages/server/src/services/documents.js";
 import { LiveService } from "../packages/server/src/services/live.js";
 import { LiveAnalysisService } from "../packages/server/src/services/live-analysis.js";
@@ -106,8 +107,11 @@ try {
   };
   const provider = api ?? (real ? loadProvider() : fake);
   const durations: number[] = [];
+  const directorSvc = new Director(db, { liveSvc, documentsSvc, campaignsSvc, systemsSvc: campaignsSvc.systems });
   const analysis = new LiveAnalysisService({
-    liveSvc, documentsSvc, campaignsSvc, systemsSvc: campaignsSvc.systems, conversationsSvc: new ConversationService(db),
+    liveSvc, documentsSvc, campaignsSvc, systemsSvc: campaignsSvc.systems, conversationsSvc: new ConversationService(db), directorSvc,
+    // Стенд только показывает предложения, без вопроса ничего не создаёт.
+    suggestionActions: { automate() {} } as never,
     llmFor: (_, task) => providerForCampaign(campaignsSvc.llmConfig(campaign.id), provider, task),
     trackUsage: (_, feature) => ({ onUsage: (u) => usage.record(campaign.id, feature, u) }),
   });
@@ -119,6 +123,7 @@ try {
   let index = 0;
   console.log(api ? "Прямой API" : real ? "CLI" : "FakeProvider");
   let pending = 0;
+  const shown = new Set<string>();
   for (let sec = 20; index < lines.length || pending; sec += 20) {
     while (index < lines.length && lines[index].at <= sec) {
       const line = lines[index++];
@@ -134,12 +139,20 @@ try {
     if (result.status === "failed") process.exitCode = 1;
     if (result.status !== "done") continue;
     durations.push(elapsed);
-    if (api || !result.sceneChecked) continue;
-    for (const hint of result.hints) {
-      console.log("  Подсказка ·", hint.title, "·", hint.check);
-      for (const outcome of hint.outcomes) console.log("   ", outcome.name, "·", outcome.text);
+    if (api) continue;
+    const fresh = (id: string) => !shown.has(id) && !!shown.add(id);
+    for (const { id, data } of directorSvc.list(session.id)) {
+      // Факты собираются в одну карточку, поэтому новые ищем внутри неё.
+      if (data.kind === "note") {
+        for (const fact of data.items) if (fresh(fact.id)) console.log("  В журнал ·", fact.important ? "★" : "", fact.title);
+      } else if (!fresh(id)) continue;
+      else if (data.kind === "check") {
+        console.log("  Проверка ·", data.hint.title, "·", data.hint.check);
+        for (const outcome of data.hint.outcomes) console.log("   ", outcome.name, "·", outcome.text);
+      } else console.log("  Предложение ·", data.kind, "·", "title" in data ? data.title : "text" in data ? data.text : "changes" in data ? data.changes.join(" · ") : "");
     }
     for (const event of result.events) console.log("  Журнал ·", event.important ? "★" : "", event.title);
+    if (!result.sceneChecked) continue;
     const names = documentsSvc.listByCampaign(campaign.id).filter((d) => result.scene.documents.includes(d.id)).map((d) => d.title);
     console.log("  Сцена ·", result.scene.scene, "·", result.moment ?? "—", "·", names.join(", ") || "карточек нет");
     const decision = autoMusic({ state, now, player, tracks, links, scene: result.scene, moment: result.moment });

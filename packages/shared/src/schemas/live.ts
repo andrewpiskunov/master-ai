@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { AudioMoodSchema, AudioSceneSchema } from "./audio.js";
-import { TablePlanSchema } from "./table-actions.js";
 
 // Голосовой режим сессии. Звук сервер не хранит: после распознавания остаётся только текст.
 
@@ -69,6 +68,8 @@ export const UtteranceResultSchema = z.object({
   details: SceneDetailsSchema.optional(),
   documents: z.array(z.string()).max(20).optional(),
   event: LiveEventSchema.optional(),
+  // Фраза дала новые предложения. Их список клиент запрашивает отдельно.
+  suggested: z.boolean().optional(),
 });
 export type UtteranceResult = z.infer<typeof UtteranceResultSchema>;
 
@@ -127,14 +128,20 @@ export const SpeechUpdateSchema = z.object({
 }).strict();
 export type SpeechUpdate = z.infer<typeof SpeechUpdateSchema>;
 
-// Настройки живого режима для одной сессии.
+export const SuggestionGroupSchema = z.enum(["combat", "check", "card", "idea", "music", "image", "note"]);
+export type SuggestionGroup = z.infer<typeof SuggestionGroupSchema>;
+
+// Настройки живого режима для одной сессии. Без вопроса по умолчанию меняется только
+// музыка. Записи в журнал, карточки и картинки ждут решения мастера.
 export const LiveSettingsSchema = z.object({
   hints: z.boolean().default(true),
-  journal: z.boolean().default(true),
-  // Автоматическая музыка включается отдельно: она меняет то, что слышат игроки.
-  music: z.boolean().default(false),
+  journal: z.boolean().default(false),
+  music: z.boolean().default(true),
   earlyMusic: z.boolean().optional(),
   autoImages: z.boolean().optional(),
+  autoCards: z.boolean().optional(),
+  // О чём мастер просил не напоминать.
+  mute: z.array(SuggestionGroupSchema).max(7).optional(),
   // Не чаще одного анализа за это время, секунды.
   intervalSec: z.number().int().min(10).max(300).default(20),
 });
@@ -190,13 +197,15 @@ export type LiveState = z.infer<typeof LiveStateSchema>;
 // Итог одного анализа. status: done — сцена обновлена, idle — новой речи нет,
 // busy — предыдущий анализ ещё идёт, failed — ИИ не ответил или ответ не разобрался.
 export const LiveAnalysisSchema = z.object({
-  plan: TablePlanSchema.optional(),
   status: z.enum(["done", "idle", "busy", "failed"]),
   moment: LiveMomentSchema.nullable().optional(),
   message: z.string().default(""),
   scene: LiveSceneSchema,
-  hints: z.array(LiveHintSchema).max(3).default([]),
   events: z.array(LiveEventSchema).default([]),
+  // Факт, который сменил сцену. Его может не быть в events, если журнал ведёт мастер.
+  turn: LiveEventSchema.optional(),
+  // Сколько новых предложений появилось. Сам список запрашивается отдельно.
+  suggested: z.number().int().min(0).default(0),
   // Реплики, у которых изменились relevant или speaker.
   utterances: z.array(UtteranceSchema).default([]),
   // Сколько реплик ещё ждёт анализа и через сколько миллисекунд сервер примет следующий запуск.

@@ -3,6 +3,8 @@ type Player = {
   pauseVideo(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   setVolume(volume: number): void;
+  loadVideoById(options: { videoId: string; startSeconds: number }): void;
+  cueVideoById(options: { videoId: string; startSeconds: number }): void;
   getCurrentTime(): number;
   getDuration(): number;
   destroy(): void;
@@ -11,7 +13,7 @@ type Player = {
 type YouTubeApi = {
   Player: new (target: HTMLElement, options: {
     host: string; width: string; height: number; videoId: string;
-    playerVars: { origin: string; playsinline: number; controls: number };
+    playerVars: { origin: string; playsinline: number; controls: number; start: number };
     events: {
       onReady(): void;
       onStateChange(event: { data: number }): void;
@@ -57,7 +59,7 @@ function errorMessage(code?: number) {
   return "YouTube недоступен. Проверьте интернет и блокировщик.";
 }
 
-type Events = {
+export type VideoEvents = {
   error(message: string): void;
   state?(playing: boolean): void;
   ended?(): void;
@@ -65,38 +67,59 @@ type Events = {
   blocked?(): void;
 };
 
-export class YouTubeDeck {
+// Видео играет в углу игры или в отдельном окне. Плеер различий не видит.
+export interface VideoDeck {
+  readonly playing: boolean;
+  readonly paused: boolean;
+  start(videoId: string, at?: number, paused?: boolean): Promise<void> | void;
+  play(): void;
+  pause(): void;
+  seek(seconds: number): void;
+  setVolume(volume: number): void;
+  destroy(): void;
+}
+
+export class YouTubeDeck implements VideoDeck {
   private player?: Player;
   private timer?: ReturnType<typeof setTimeout>;
   private clock?: ReturnType<typeof setInterval>;
   private ready = false;
   private disposed = false;
   private volume = 0.5;
-  private paused = false;
+  private stopped = false;
+  private wanted?: { videoId: string; startSeconds: number };
 
-  get playing() {
-    return this.ready && !this.paused;
-  }
+  get playing() { return this.ready && !this.stopped; }
+  get paused() { return this.stopped; }
 
-  constructor(private container: HTMLElement, private events: Events) {}
+  constructor(private container: HTMLElement, private events: VideoEvents) {}
 
-  async start(videoId: string) {
+  async start(videoId: string, at = 0, paused = this.stopped) {
+    this.stopped = paused;
+    const loading = !!this.wanted;
+    this.wanted = { videoId, startSeconds: at };
+    if (loading) {
+      if (this.ready) this.open();
+      return;
+    }
     try {
       const api = await loadApi();
       if (this.disposed) return;
       const target = document.createElement("div");
       this.container.replaceChildren(target);
       this.watch();
+      const opened = this.wanted;
       this.player = new api.Player(target, {
-        host: "https://www.youtube-nocookie.com", width: "100%", height: 200, videoId,
-        playerVars: { origin: location.origin, playsinline: 1, controls: 1 },
+        host: "https://www.youtube-nocookie.com", width: "100%", height: 200, videoId: opened.videoId,
+        playerVars: { origin: location.origin, playsinline: 1, controls: 1, start: Math.floor(opened.startSeconds) },
         events: {
           onReady: () => {
             if (this.disposed) return;
             this.ready = true;
             clearTimeout(this.timer);
             this.setVolume(this.volume);
-            if (!this.paused) this.play();
+            if (this.wanted !== opened) this.open();
+            else if (!this.stopped) this.play();
             if (this.events.time) this.clock = setInterval(() => {
               if (this.player) this.events.time?.(this.player.getCurrentTime(), this.player.getDuration());
             }, 500);
@@ -107,9 +130,9 @@ export class YouTubeDeck {
             if (data === 3) return this.watch();
             if (data !== 0 && data !== 1 && data !== 2) return;
             clearTimeout(this.timer);
-            this.paused = data !== 1;
+            this.stopped = data !== 1;
             if (data === 0) this.events.ended?.();
-            else this.events.state?.(!this.paused);
+            else this.events.state?.(!this.stopped);
           },
           onAutoplayBlocked: () => {
             if (this.disposed) return;
@@ -124,6 +147,14 @@ export class YouTubeDeck {
     }
   }
 
+  // Следующий ролик открываем в том же плеере. Свёрнутое окно уже получило
+  // право на звук, а новый плеер пришлось бы снова разрешать щелчком.
+  private open() {
+    if (this.stopped) { this.player?.cueVideoById(this.wanted!); return; }
+    this.watch();
+    this.player?.loadVideoById(this.wanted!);
+  }
+
   private watch() {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.fail(), 12000);
@@ -136,14 +167,14 @@ export class YouTubeDeck {
   }
 
   play() {
-    this.paused = false;
+    this.stopped = false;
     if (!this.ready) return;
     this.watch();
     this.player?.playVideo();
   }
 
   pause() {
-    this.paused = true;
+    this.stopped = true;
     if (!this.ready) return;
     clearTimeout(this.timer);
     this.player?.pauseVideo();
@@ -161,7 +192,7 @@ export class YouTubeDeck {
   destroy() {
     if (this.disposed) return;
     this.disposed = true;
-    this.paused = true;
+    this.stopped = true;
     clearInterval(this.clock);
     clearTimeout(this.timer);
     this.player?.destroy();

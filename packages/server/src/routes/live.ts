@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { LiveSettingsSchema } from "@master-ai/shared";
+import { LiveSettingsSchema, SuggestionAcceptSchema, SuggestionStatusSchema } from "@master-ai/shared";
 import { z } from "zod";
 import { LiveAnalysisService } from "../services/live-analysis.js";
+import { SuggestionError } from "../services/suggestion-actions.js";
+import { DocumentConflictError } from "../services/documents.js";
 import type { RouteDependencies } from "./dependencies.js";
 
 const params = z.object({ id: z.string().min(1).max(100) });
@@ -20,13 +22,16 @@ const fromLine = z.object({
 }).strict();
 const patch = z.object({ title: z.string().trim().min(1).max(200).transform((s) => s.replace(/\s+/g, " ")), important: z.boolean() })
   .partial().strict().refine((value) => Object.keys(value).length > 0);
-const body = z.object({ force: z.boolean().optional() }).strict().default({});
+// lull — за столом заминка: мастер молчит, подсказку просит страница.
+const body = z.object({ force: z.boolean().optional(), lull: z.boolean().optional() }).strict().default({});
+const itemParams = params.extend({ suggestionId: z.string().uuid() });
+const decision = z.object({ status: SuggestionStatusSchema }).strict();
 const settings = LiveSettingsSchema.strict();
 const path = "/api/documents/:id/live";
 
 // Живой анализ сессии: сцена, события, подсказки.
 export function registerLiveRoutes(app: FastifyInstance, deps: Pick<RouteDependencies,
-  "brainstormSvc" | "liveSvc" | "documentsSvc" | "campaignsSvc" | "conversationsSvc" | "systemsSvc" | "llmFor" | "trackUsage">): void {
+  "brainstormSvc" | "liveSvc" | "documentsSvc" | "campaignsSvc" | "conversationsSvc" | "systemsSvc" | "directorSvc" | "suggestionActions" | "llmFor" | "trackUsage">): void {
   const { liveSvc, documentsSvc } = deps;
   const analysis = new LiveAnalysisService(deps);
   function session(raw: unknown, reply: FastifyReply) {
@@ -93,11 +98,38 @@ export function registerLiveRoutes(app: FastifyInstance, deps: Pick<RouteDepende
     const onClose = () => abort.abort();
     reply.raw.once("close", onClose);
     try {
-      return await analysis.analyze(doc, parsed.data.force, abort.signal);
+      return await analysis.analyze(doc, parsed.data.force, abort.signal, undefined, parsed.data.lull);
     } finally {
       reply.raw.off("close", onClose);
     }
   });
+
+  const { suggestionActions } = deps;
+  app.get(path + "/suggestions", (req, reply) => {
+    const doc = session(req.params, reply);
+    if (doc) return suggestionActions.list(doc.id);
+  });
+
+  // Решения по предложениям проходят одну проверку адреса и одинаково сообщают об ошибке.
+  function suggestion<T>(method: "PATCH" | "POST", suffix: string, schema: z.ZodType<T>, run: (session: NonNullable<ReturnType<typeof documentsSvc.get>>, id: string, input: T) => unknown) {
+    app.route({ method, url: path + "/suggestions/:suggestionId" + suffix, handler: (req, reply) => {
+      const doc = session(req.params, reply);
+      if (!doc) return;
+      const ids = itemParams.safeParse(req.params);
+      const input = schema.safeParse(req.body ?? {});
+      if (!ids.success || !input.success) return reply.code(400).send({ error: "Проверьте предложение и решение по нему." });
+      try {
+        return run(doc, ids.data.suggestionId, input.data);
+      } catch (error) {
+        if (error instanceof SuggestionError) return reply.code(error.status).send({ error: error.message });
+        if (error instanceof DocumentConflictError) return reply.code(409).send({ error: "Карточка изменилась в другом окне. Повторите." });
+        throw error;
+      }
+    } });
+  }
+  suggestion("PATCH", "", decision, (doc, id, { status }) => suggestionActions.mark(doc, id, status));
+  suggestion("POST", "/accept", SuggestionAcceptSchema, (doc, id, input) => suggestionActions.accept(doc, id, input));
+  suggestion("POST", "/stop", z.object({}).strict(), (doc, id) => suggestionActions.stop(doc, id));
 
   app.patch(path + "/events/:eventId", (req, reply) => {
     if (!session(req.params, reply)) return;

@@ -87,7 +87,7 @@ it("без голоса включает подбор, реагирует на �
   await screen.findByText("Вошла стража");
   expect(suggest).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Управление музыкой" }));
-  const control = screen.getByRole("switch", { name: "Подбирать самой" });
+  const control = screen.getByRole("button", { name: "Авто" });
   fireEvent.click(control);
   await screen.findByText("tavern", { selector: ".audio-name" });
   expect(liveApi.settings).toHaveBeenCalledWith("s", { music: true, hints: true, journal: true, intervalSec: 20 });

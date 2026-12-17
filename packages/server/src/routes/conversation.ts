@@ -11,8 +11,8 @@ const MessageMetaPatchSchema = z.object({
   log: z.object({ title: z.string().min(1), important: z.boolean() }).optional(),
 });
 
-export function registerConversationRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "documentsSvc" | "conversationsSvc" | "mediaSvc" | "liveSvc">): void {
-  const { documentsSvc, conversationsSvc, mediaSvc, liveSvc } = deps;
+export function registerConversationRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "documentsSvc" | "conversationsSvc" | "mediaSvc" | "liveSvc" | "directorSvc" | "suggestionActions">): void {
+  const { documentsSvc, conversationsSvc, mediaSvc, liveSvc, directorSvc, suggestionActions } = deps;
   app.get("/api/campaigns/:id/conversation", (req) => {
     const { id } = req.params as { id: string };
     const conv = conversationsSvc.getOrCreateForCampaign(id);
@@ -51,6 +51,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Pick<Rout
     const saved = conversationsSvc.addMessage(conv.id, parsed.data.role, parsed.data.journal ? parsed.data.content.trim() : parsed.data.content, meta);
     if (parsed.data.journal && doc.type === "session") {
       const table = liveSvc.observeMessage(doc, saved, saved.content);
+      suggestionActions.automate(doc, directorSvc.heard(doc, { id: saved.id, text: saved.content, at: saved.createdAt, source: "journal" }, table).fresh);
       return reply.code(201).send(conversationsSvc.updateMessageMeta(saved.id, { table }));
     }
     return reply.code(201).send(saved);

@@ -1,0 +1,7 @@
+.music-window { position: fixed; inset: 0; max-width: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: #000; }
+.music-window .audio-video { flex: 1; width: 100%; height: auto; min-height: 200px; }
+.music-window .audio-video[hidden] { display: none; }
+.music-window .audio-video iframe { height: 100%; }
+.music-window > p { margin: auto; max-width: 34ch; padding: 24px; text-align: center; color: var(--muted); }
+.music-window-allow { display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--surface); }
+.music-window-allow small { color: var(--muted); }

@@ -1,15 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { MusicActions } from "./MusicActions.js";
-import { ListMusic, Pause, Play, SkipForward, Sparkles, Volume2 } from "lucide-react";
+import { AppWindow, ListMusic, Pause, PictureInPicture2, Play, SkipForward, Sparkles, Volume2 } from "lucide-react";
 import { AUDIO_SCENES, automaticTracks, musicStarted, pickAudio, type AudioScene, type AudioSuggestion,
   type AudioTrack, type AutoMusicState, type Document } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { MusicPlayer } from "./music-player.js";
+import { YouTubeDeck } from "./youtube.js";
+import { youtubeWindow } from "./youtube-window.js";
 import { useAutoMusic, type SceneSources } from "./useAutoMusic.js";
 import { useAudioLibrary } from "./useAudioLibrary.js";
 import { PlaybackTime, usePlaybackClock } from "./PlaybackTime.js";
-import { Button, IconButton, Slider, Switch, Wave } from "../../ui/Controls.js";
+import { Button, Disclosure, IconButton, Segments, Slider, Switch, Wave } from "../../ui/Controls.js";
 import { Popover } from "../../ui/Popover.js";
 import { Select } from "../../ui/Select.js";
 import { useQuietControls } from "./QuietControls.js";
@@ -111,8 +113,10 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     },
   });
 
+  const detached = useSyncExternalStore(youtubeWindow.subscribe, youtubeWindow.snapshot);
   useLayoutEffect(() => {
-    const mixer = new MusicPlayer(first.current!, second.current!, video.current!, savedVolume(), {
+    const mixer = new MusicPlayer(first.current!, second.current!, (events) => youtubeWindow.isOpen
+      ? youtubeWindow.createDeck(events) : new YouTubeDeck(video.current!, events), savedVolume(), {
       state: (active) => {
         if (!active) control.cancel();
         else setBlocked(false);
@@ -131,6 +135,36 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     };
   }, [campaignId]);
 
+  // Закрытое окно останавливает музыку: видео не должно внезапно заиграть в углу.
+  const wasDetached = useRef(detached);
+  useEffect(() => {
+    if (wasDetached.current === detached) return;
+    wasDetached.current = detached;
+    if (selected.current?.source !== "youtube") return;
+    if (!detached && !paused.current) pause();
+    player.current?.moveVideo(!detached);
+  }, [detached]);
+
+  function detach() {
+    setError(youtubeWindow.show() ? "" : "Браузер заблокировал окно. Разрешите всплывающие окна для этого сайта.");
+  }
+
+  // Прослушивание в списке не смешиваем с музыкой за столом.
+  const interrupted = useRef(false);
+  function listen(active: boolean) {
+    if (active && playing) {
+      interrupted.current = true;
+      pause();
+    } else if (!active && interrupted.current) {
+      interrupted.current = false;
+      const track = selected.current;
+      if (!track || !paused.current) return;
+      paused.current = false;
+      setPlaying(true);
+      player.current?.play(track, true);
+    }
+  }
+
   function pause() {
     control.cancel();
     paused.current = true;
@@ -142,7 +176,7 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     resume?: boolean; recovering?: boolean; source?: "manual" | "auto" | "scene"; why?: string; fast?: boolean;
   } = {}) {
     if (!player.current || track.kind !== "music" || (source !== "manual" && paused.current)) return;
-    if (source === "manual") control.cancel();
+    if (source === "manual") { control.cancel(); interrupted.current = false; }
     setBlocked(false);
     paused.current = false;
     if (source === "manual") failed.current.delete(track.id);
@@ -234,7 +268,7 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
     <IconButton label={inside ? "Следующий трек · музыка" : "Следующий трек"} disabled={!available.length} onClick={() => next()}><SkipForward size={16} /></IconButton>
   </>;
   const title = current?.title ?? (!ready || available.length ? "Музыка" : "Нет музыки");
-  const caption = blocked ? "Нажмите ▶, чтобы музыка заиграла" : error || loadError || sounds.error ||
+  const caption = blocked ? detached && current?.source === "youtube" ? "Нажмите «Включить звук» в окне YouTube" : "Нажмите ▶, чтобы музыка заиграла" : error || loadError || sounds.error ||
     (control.delayed ? "Скоро сменится" : control.message) ||
     (current && !playing ? "На паузе" : (quiet.manual ? "Тише · " : "") + (change?.title.split(" → ")[0] || reason || (current ? "Выбрано вручную" : "Выбрать трек")));
   return <section className="audio-player" aria-label="Музыка">
@@ -252,7 +286,13 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
         play(track, { fast: true });
         setChange({ ...change, title: "Выбрано вручную → " + track.title });
       }} />, panel)}
-    <div className="audio-video" ref={video} />
+    <div className="audio-dock" data-paused={!playing && !blocked}>
+      <div className="ui-between audio-dock-bar">
+        <small>{playing || blocked ? "YouTube" : "YouTube · на паузе"}</small>
+        <Button variant="link" onClick={detach}><AppWindow size={14} />В отдельное окно</Button>
+      </div>
+      <div className="audio-video" ref={video} />
+    </div>
     {[first, second].map((ref, i) => <audio key={i} ref={ref} preload="none"
         onTimeUpdate={(e) => sync(e.currentTarget)} onLoadedMetadata={(e) => sync(e.currentTarget)}
         onEnded={(e) => { if (player.current?.isCurrent(e.currentTarget)) advance.current?.(); }}
@@ -271,9 +311,7 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
             {(close) => <div className="ui-stack player-tools">
               <div className="ui-between">
                 <div className="ui-col"><strong>{title}</strong>{current?.artist && <small>{current.artist}</small>}</div>
-                <div className="ui-line">{transport(true)}
-                  <IconButton label="Выбрать трек" onClick={() => { close(); setSuggestion(undefined); setPicker(true); }}><ListMusic size={16} /></IconButton>
-                </div>
+                <div className="ui-line">{transport(true)}</div>
               </div>
               <PlaybackTime clock={clock} seek={(seconds) => player.current?.seek(seconds)} />
               <div className="ui-line">
@@ -284,31 +322,25 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
                   localStorage.setItem(volumeKey, String(value));
                 }} />
                 <time>{Math.round(volume * 100)}%</time>
+                <Button variant="link" aria-keyshortcuts="Alt+M" title="Alt+M" aria-pressed={quiet.manual} onClick={quiet.toggle}>Тише</Button>
               </div>
-              <div className="ui-col">
-                <div className="ui-between">Тише, когда говорят<Switch label="Тише, когда говорят" checked={quiet.enabled} onChange={quiet.setAutomatic} /></div>
-                <div className="ui-between">Повторять трек<Switch label="Повторять трек" checked={repeat} onChange={setRepeat} /></div>
-                <div className="ui-between">
-                  <Button variant="link" aria-keyshortcuts="Alt+M" aria-pressed={quiet.manual} onClick={quiet.toggle}>Тише</Button>
-                  <small role="status">{quiet.quiet ? "Тише · " + (quiet.manual && quiet.automatic ? "вручную и из-за речи" : quiet.manual ? "вручную" : "из-за речи") : "Alt+M"}</small>
-                </div>
+              {quiet.quiet && <small role="status">{"Тише · " + (quiet.manual && quiet.automatic ? "вручную и из-за речи" : quiet.manual ? "вручную" : "из-за речи")}</small>}
+              <div className="ui-line player-choose">
+                <Button variant="primary" aria-label="Выбрать трек" onClick={() => { close(); setSuggestion(undefined); setPicker(true); }}>
+                  <ListMusic size={16} />Выбрать трек</Button>
+                <Button disabled={busy || !available.length} onClick={() => { close(); void suggest(); }}>
+                  <Sparkles size={14} />{busy ? "Подбираю…" : "Подобрать под сцену"}
+                </Button>
               </div>
               {(error || loadError) && <span className="ui-error">{error || loadError}</span>}
               <section className="ui-stack">
-                <div className="ui-between"><strong>Подбирать самой</strong>
-                  <Switch label="Подбирать самой" checked={!!music?.enabled} disabled={!music || music.saving} onChange={control.toggle} />
+                <div className="ui-between"><strong>Кто выбирает музыку</strong>
+                  <Segments label="Кто выбирает музыку" options={{ auto: "Авто", manual: "Вручную" }} value={music?.enabled ? "auto" : "manual"}
+                    onChange={(value) => { if (music && !music.saving && music.enabled !== (value === "auto")) control.toggle(); }} />
                 </div>
-                <small>Меняет трек при начале боя, смене сцены или появлении персонажа.</small>
-                {available.some((t) => t.source === "youtube") && <>
-                  <div className="ui-between">Автоподбор без YouTube
-                    <Switch label="Автоподбор без YouTube" checked={localOnly} onChange={(value) => {
-                      setLocalOnly(value);
-                      localStorage.setItem(localKey, String(value));
-                    }} />
-                  </div>
-                  {localOnly && <small>{available.some(canAutoPlay) ? "Видео можно включить вручную." : "Нет доступной локальной музыки."}</small>}
-                </>}
-                <div className="ui-between">Сейчас
+                <small>{music?.enabled ? "Трек меняется сам при начале боя, смене сцены или появлении персонажа."
+                  : "Трек меняете вы. Помощник только предложит подходящую сцену."}</small>
+                <div className="ui-between">Сцена сейчас
                   <Select ariaLabel="Сейчас" placeholder="Выберите сцену" value={control.scene ?? ""} disabled={!ready || !available.length}
                     options={Object.entries(AUDIO_SCENES).map(([value, label]) => ({ value, label }))}
                     onChange={(value) => control.choose(value as AudioScene)} />
@@ -318,10 +350,27 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
                   {previous && <Button variant="link" onClick={() => play(previous)}>Вернуть прежний</Button>}
                   {control.message && <small>{control.message}</small>}
                 </div>
-                <Button variant="link" disabled={busy || !available.length} onClick={() => { close(); void suggest(); }}>
-                  <Sparkles size={14} />{busy ? "Подбираю…" : "Подобрать под сцену"}
-                </Button>
               </section>
+              {current?.source === "youtube" && <div className="ui-between">
+                <span>{detached ? "YouTube играет в отдельном окне" : "YouTube играет в углу экрана"}</span>
+                {detached ? <Button variant="link" onClick={() => youtubeWindow.close()}><PictureInPicture2 size={14} />Вернуть в угол</Button>
+                  : <Button variant="link" onClick={detach}><AppWindow size={14} />В отдельное окно</Button>}
+              </div>}
+              <Disclosure title="Настройки плеера">
+                <div className="ui-col">
+                  <div className="ui-between">Тише, когда говорят<Switch label="Тише, когда говорят" checked={quiet.enabled} onChange={quiet.setAutomatic} /></div>
+                  <div className="ui-between">Повторять трек<Switch label="Повторять трек" checked={repeat} onChange={setRepeat} /></div>
+                  {available.some((t) => t.source === "youtube") && <>
+                    <div className="ui-between">Автоподбор без YouTube
+                      <Switch label="Автоподбор без YouTube" checked={localOnly} onChange={(value) => {
+                        setLocalOnly(value);
+                        localStorage.setItem(localKey, String(value));
+                      }} />
+                    </div>
+                    {localOnly && <small>{available.some(canAutoPlay) ? "Видео можно включить вручную." : "Нет доступной локальной музыки."}</small>}
+                  </>}
+                </div>
+              </Disclosure>
               <Sounds tracks={visible} sounds={sounds} campaignId={campaignId} onMusic={(track) => { close(); play(track); }} />
               <SessionButtons tracks={visible} links={links} sessionId={sessionId} active={sounds.active}
                 onPlay={(track) => track.kind === "music" ? play(track) : sounds.layer.current?.toggle(track)} />
@@ -332,6 +381,7 @@ function SessionPlayer({ campaignId, sessionId, documents = [], playerView = fal
       </>}
     </div>
     {picker && !playerView && <TrackPicker {...{ tracks, links, documents, campaignId, history, suggestion, current, playerView }}
-      onPlay={play} onClose={() => setPicker(false)} />}
+      now={{ scene: control.scene, moods: control.context?.moods, documents: control.context?.documents, situation: control.context?.lastSignal?.key }}
+      onPlay={play} onListen={listen} onClose={() => setPicker(false)} />}
   </section>;
 }

@@ -59,16 +59,18 @@ export function sameEvent(left: string, right: string): boolean {
   return common * 2 / (a.size + b.size) >= 0.7;
 }
 
-type Context = { included: Utterance[]; history?: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string }[]; force?: boolean };
+// notes — номера записей журнала: они уже относятся к игре и в классификации не нуждаются.
+type Context = { notes?: Set<string>; included: Utterance[]; history?: Utterance[]; rules: SystemRule[]; checks: SystemCheck[]; named: { id: string }[]; force?: boolean };
 
 export function parseLiveResponse(
-  text: string, { included, history, rules, checks, named, force }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
+  text: string, { included, history, rules, checks, named, force, notes }: Context, previous: LiveScene, settings: LiveSettings, createdAt: string,
 ) {
   const wrapped = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
   const raw = wrapped.slice(wrapped.indexOf("{"), wrapped.lastIndexOf("}") + 1);
   const json: unknown = JSON.parse(raw);
   const data = answer.parse(json);
   const changes = new Map<number, Utterance>();
+  included.forEach((u, index) => { if (notes?.has(u.id)) changes.set(index + 1, { ...u, relevant: true }); });
   // Для единственной реплики модель иногда пишет номер и отметку прямо в корень ответа.
   for (const item of data.utterances.length ? data.utterances : [json]) {
     const parsed = classification.safeParse(item);
@@ -98,9 +100,10 @@ export function parseLiveResponse(
     if (!parsed.success) continue;
     const { n, title, important } = parsed.data;
     const u = changes.get(n);
-    if (u?.relevant) events.push({ sessionId: u.sessionId, at: u.startedAt, title, important });
+    if (u?.relevant && !notes?.has(u.id)) events.push({ sessionId: u.sessionId, at: u.startedAt, title, important });
   }
   const hints: LiveHint[] = [];
+  const reasons = new Map<string, string>();
   const hintMoment = moment ?? (force && inGame ? "action" : null);
   if (settings.hints && hintMoment) for (const item of data.hints) {
     const parsed = hint.safeParse(item);
@@ -115,8 +118,10 @@ export function parseLiveResponse(
     // Чужие и неполные исходы не показываем, но ответ со ссылкой на правило полезен и без них.
     if (!check || (results.length < 2 && !source)) continue;
     const title = parsed.data.title ?? selected?.name ?? (source || undefined)?.path.at(-1) ?? "Подсказка";
+    const id = randomUUID();
+    if (line) reasons.set(id, (line.speaker ? line.speaker + ": " : "") + line.text);
     hints.push({
-      id: randomUUID(), moment: hintMoment, title: title.slice(0, 160), check, checkId: selected?.id ?? null,
+      id, moment: hintMoment, title: title.slice(0, 160), check, checkId: selected?.id ?? null,
       outcomes: results.length < 2 ? [] : results, createdAt,
       ...(line?.characterId && { characterId: line.characterId }),
       rule: source ? { id: source.id, title: [source.bookTitle, source.path.join(" → ")].filter(Boolean).join(": "), page: source.page } : null,
@@ -125,5 +130,5 @@ export function parseLiveResponse(
   }
   if (!included.length && !sceneChecked && !hints.length) throw new Error("Нет сводки и подсказок");
   const actions = settings.hints && inGame ? readTableActions(data.actions) : [];
-  return { scene, sceneChecked, moment, hints, events, actions, changes: [...changes.values()] };
+  return { scene, sceneChecked, moment, hints, reasons, events, actions, changes: [...changes.values()] };
 }

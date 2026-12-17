@@ -2,7 +2,7 @@ import type { AudioTrack } from "@master-ai/shared";
 import { audioApi } from "../../api/audio.js";
 import { Crossfade } from "./crossfade.js";
 import { trackGain } from "./energy.js";
-import { YouTubeDeck } from "./youtube.js";
+import type { VideoDeck, VideoEvents } from "./youtube.js";
 
 type Events = {
   error(message: string): void;
@@ -14,14 +14,16 @@ type Events = {
 
 export class MusicPlayer {
   private files: Crossfade;
-  private video?: YouTubeDeck;
+  private video?: VideoDeck;
+  private videoTrack?: AudioTrack;
+  private videoTime = 0;
   private loaded?: string;
   private transition?: ReturnType<typeof setInterval>;
   private gain = 1;
   private duck = 1;
   private videoGain = 1;
 
-  constructor(first: HTMLAudioElement, second: HTMLAudioElement, private container: HTMLElement,
+  constructor(first: HTMLAudioElement, second: HTMLAudioElement, private createVideo: (events: VideoEvents) => VideoDeck,
     private volume: number, private events: Events) {
     this.files = new Crossfade(first, second, volume);
   }
@@ -103,19 +105,38 @@ export class MusicPlayer {
       return;
     }
     this.files.pause();
-    this.video = new YouTubeDeck(this.container, {
+    this.startVideo(track);
+  }
+
+  // Видео перешло в отдельное окно или вернулось в угол. Продолжаем с того же места.
+  moveVideo(pause = false) {
+    const track = this.videoTrack;
+    if (!this.video || !track) return;
+    this.cancelTransition();
+    const paused = pause || this.video.paused;
+    this.video.destroy();
+    this.startVideo(track, this.videoTime, paused);
+  }
+
+  private startVideo(track: AudioTrack, at = 0, paused = false) {
+    this.videoTrack = track;
+    this.videoTime = at;
+    this.video = this.createVideo({
       state: (playing) => {
         if (!playing) this.cancelTransition();
         if (!this.transition) this.events.state(playing);
       },
-      time: (time, duration) => { if (!this.transition) this.events.time(time, duration); },
+      time: (time, duration) => {
+        this.videoTime = time;
+        if (!this.transition) this.events.time(time, duration);
+      },
       ended: () => { if (!this.transition) this.events.ended(); },
       error: (message) => { if (!this.transition) this.fail(message); },
       blocked: () => { if (!this.transition) this.events.blocked(); },
     });
     this.videoGain = trackGain(track);
     this.setVolume(this.volume);
-    void this.video.start(track.externalId!);
+    void this.video.start(track.externalId!, at, paused);
   }
 
   private playFile(src?: string, gain?: number, duration?: number) {

@@ -4,25 +4,25 @@ import { Button } from "../../ui/Controls.js";
 import { encounterDescription, nearbyCreatures, statedTrack, type InitiativeReply, type TrackQuestion } from "../play/spoken-combat.js";
 import { SceneCombat } from "../play/SceneCombat.js";
 import type { AddNote } from "./LivePanel.js";
-import { TablePlanPanel, UndoChange, type AppliedChange, type PinControl, type SaveCombat } from "./TablePlanPanel.js";
+import { TrackOffer, UndoChange, type AppliedChange, type SaveCombat } from "./TablePlanPanel.js";
 import { TurnCheck } from "./TurnCheck.js";
 import { RecentSpeech } from "./RecentSpeech.js";
-import { SituationAdvice } from "./SituationAdvice.js";
+import { SituationAdvice, useSituation } from "./SituationAdvice.js";
 import type { TableInput, Voice } from "./useVoice.js";
 
 type Props = {
   documents: Document[]; system?: ActiveSystem; combat?: CombatState;
   voice: Voice; playerView: boolean; action?: TableInput;
-  version?: string; change?: SaveCombat; addNote?: AddNote; pins?: PinControl;
+  // version — состояние боя. Названный за столом итог относится только к нему.
+  version?: string; change?: SaveCombat; addNote?: AddNote; invite?: { id: string; names: string[] };
   onCombat?: (combat: CombatState) => void; reviewCombat?: () => void;
   openCard?: (id: string) => void;
 };
 
 // У формы инициативы и проверенных действий есть состояние. При показе
 // игрокам скрываем весь вывод, но не теряем введённые значения и отмену.
-export function TablePanel({ documents, combat, system, voice, playerView, action, version, change, pins, addNote, onCombat, reviewCombat, openCard }: Props) {
+export function TablePanel({ documents, combat, system, voice, playerView, action, version, change, invite, addNote, onCombat, reviewCombat, openCard }: Props) {
   const [saved, setSaved] = useState<AppliedChange>();
-  const [pinned, setPinned] = useState<Document>();
   const [roster, setRoster] = useState<string[]>();
   const [rosterBusy, setRosterBusy] = useState(false);
   const [rosterError, setRosterError] = useState("");
@@ -44,7 +44,7 @@ export function TablePanel({ documents, combat, system, voice, playerView, actio
     }
   }, [voice.combatStart, immediate, combat?.combatants.length]);
   const input = voice.latest(action);
-  const current = voice.turn?.details && (!input || input.at < voice.turn.at) ? voice.turn : input;
+  const situation = useSituation(voice, input, system?.id);
   const seen = useRef<{ id: string; at: string }>();
   const [question, setQuestion] = useState<{ id: string; version: string; options: TrackQuestion }>();
   useEffect(() => {
@@ -57,18 +57,34 @@ export function TablePanel({ documents, combat, system, voice, playerView, actio
     if (result?.question) setQuestion({ version, id: input.id, options: result.question });
   }, [input, change, combat, system, version, voice.settings, voice.turn, voice.propose]);
   const picking = question && question.version === version && question.id === input?.id && voice.settings?.hints;
-  const available = !!onCombat && !!voice.settings?.hints && !voice.combatStart && !combat?.combatants.length &&
-    !!input && dismissed !== input.id && (!voice.turn || voice.turn.at <= input.at);
-  const creatures = useMemo(() => available && input
+  const creatures = useMemo(() => input
     ? nearbyCreatures(documents.filter((d) => d.status !== "retired" && d.status !== "deceased"), input.text, input.documents)
-    : [], [available, input?.id, input?.text, input?.documents, documents]);
+    : [], [input?.id, input?.text, input?.documents, documents]);
+  // Вопрос о встрече ждёт ответа и после следующих фраз. Снимают его новая сцена, бой и сам мастер.
+  // О тех, кого мастер уже пропустил, каждое упоминание вопроса не повторяет.
+  const skipped = useRef(new Set<string>());
+  const [meeting, setMeeting] = useState<{ input: TableInput; creatures: typeof creatures }>();
+  useEffect(() => {
+    if (!input) return;
+    if (input.correction) setMeeting(undefined);
+    else if (creatures.length ? creatures.some((c) => !skipped.current.has(c.id)) : input.cue?.prepare) setMeeting({ input, creatures });
+  }, [input?.id, input?.correction, creatures]);
+  const available = meeting && !!onCombat && !!voice.settings?.hints && !voice.combatStart && !combat?.combatants.length &&
+    dismissed !== meeting.input.id && (!voice.turn || voice.turn.at <= meeting.input.at) ? meeting : undefined;
 
   function prepare(ids: string[], data: NonNullable<typeof preparation>) {
     voice.setCombatStart(ids);
     setRoster(ids);
     setPreparation(data);
-    if (input) setDismissed(input.id);
+    if (meeting) setDismissed(meeting.input.id);
   }
+  const invited = useRef<string>();
+  useEffect(() => {
+    if (!invite || invited.current === invite.id) return;
+    invited.current = invite.id;
+    const names = invite.names.map((name) => name.toLowerCase());
+    prepare(documents.filter((card) => names.includes(card.title.toLowerCase())).map((card) => card.id), { names: invite.names, at: new Date().toISOString() });
+  }, [invite]);
 
   async function saveRoster(before: CombatState, after: CombatState, undo = false) {
     if (rosterBusy || !onCombat) return;
@@ -116,12 +132,6 @@ export function TablePanel({ documents, combat, system, voice, playerView, actio
       <TurnCheck key={combat.round + "-" + currentTurn(combat)?.id} combat={combat} system={system} voice={voice}
         documents={documents} version={version} playerView={playerView} />}
     {!playerView && saved && change && <UndoChange saved={saved} combat={combat} change={change} close={() => setSaved(undefined)} />}
-    {!playerView && pinned && pins?.ids.includes(pinned.id) && <div className="live-row">
-      <span role="status">Закреплено · {pinned.title}</span>
-      <Button variant="link" onClick={async () => {
-        if (await pins.save(pinned.id, false)) setPinned(undefined);
-      }}>Отменить закрепление</Button>
-    </div>}
     {!playerView && picking && <section className="table-actions ui-panel">
       <strong>{question.options.title}</strong>
       <div className="live-row">{question.options.choices.map((choice) =>
@@ -132,22 +142,20 @@ export function TablePanel({ documents, combat, system, voice, playerView, actio
         <Button variant="link" onClick={() => setQuestion(undefined)}>Пропустить</Button>
       </div>
     </section>}
-    {voice.offers.map(({ id, plan, lineId }) => <TablePlanPanel key={id} playerView={playerView} plan={plan} version={version}
-      dismiss={lineId ? () => voice.dismissOffer(id) : undefined}
-      documents={documents} pins={pins} applied={setSaved} pinned={setPinned}
-      combat={combat} change={change} addNote={addNote} encounter={!onCombat || voice.combatStart ? undefined : (names) => {
-        const ids = documents.filter((card) => names.some((n) => n.toLowerCase() === card.title.toLowerCase())).map((card) => card.id);
-        prepare(ids, { names, at: new Date().toISOString() });
-      }} />)}
+    {!playerView && combat && change && voice.offers.map(({ id, plan }) => <TrackOffer key={id} actions={plan.actions}
+      combat={combat} change={change} applied={setSaved} dismiss={() => voice.dismissOffer(id)} />)}
     {!playerView && <>
-      {voice.settings?.hints && current?.details && !roster && <SituationAdvice key={current.id}
-        input={current} documents={documents} openCard={openCard} systemId={system?.id} />}
-      {(!!creatures.length || (available && input?.cue?.prepare)) && input && <section className="table-actions ui-panel" aria-label="Встреча">
+      {voice.settings?.hints && situation.input && !roster && <SituationAdvice close={situation.close}
+        input={situation.input} documents={documents} openCard={openCard} systemId={system?.id} />}
+      {available && <section className="table-actions ui-panel" aria-label="Встреча">
         <strong>Кто участвует во встрече?</strong>
-        {!!creatures.length && <span>{creatures.map(({ title, count }) => count > 1 ? title + " × " + count : title).join(", ")}</span>}
+        {!!available.creatures.length && <span>{available.creatures.map(({ title, count }) => count > 1 ? title + " × " + count : title).join(", ")}</span>}
         <div className="live-row">
-          <Button onClick={() => prepare(creatures.map((c) => c.id), { description: input.text, at: input.at })}>Подготовить бой</Button>
-          <Button variant="link" onClick={() => setDismissed(input.id)}>Пропустить</Button>
+          <Button onClick={() => prepare(available.creatures.map((c) => c.id), { description: available.input.text, at: available.input.at })}>Подготовить бой</Button>
+          <Button variant="link" onClick={() => {
+            available.creatures.forEach((c) => skipped.current.add(c.id));
+            setDismissed(available.input.id);
+          }}>Пропустить</Button>
         </div>
       </section>}
       {rosterError && <small role="alert">{rosterError}</small>}

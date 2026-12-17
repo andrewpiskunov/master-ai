@@ -1,22 +1,23 @@
-import { memo, useState, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
-import { BookOpen, ChevronDown, Pencil, Sparkles, Trash2, X } from "lucide-react";
+import { memo, useState, useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { BookOpen, Dices, Pencil, Trash2 } from "lucide-react";
 import type { ActiveSystem, Document, LiveHint, Utterance } from "@master-ai/shared";
 import { HintCheck } from "../play/HintCheck.js";
 import { liveApi } from "../../api/live.js";
 import { systemsApi } from "../../api/systems.js";
-import { Button, IconButton, Switch } from "../../ui/Controls.js";
+import { Button, Switch } from "../../ui/Controls.js";
 import { Select } from "../../ui/Select.js";
 import { reviewApi, type Page } from "./TranscriptReviewApi.js";
 import { roles } from "./capture/devices.js";
 
 export type AddNote = (text: string, logTitle?: string) => Promise<boolean>;
 
-function HintCard({ hint, systemId, system, actor, addNote, hide, latest }: {
-  latest: boolean;
-  system?: ActiveSystem; actor?: Document;
-  hint: LiveHint; systemId?: string | null; addNote?: AddNote; hide: () => void;
+// Проверка с исходами. done — мастер воспользовался ей, actions — остальные решения по предложению.
+export function CheckCard({ hint, reason, systemId, system, actor, addNote, done, actions }: {
+  system?: ActiveSystem; actor?: Document; reason?: string; actions?: ReactNode;
+  hint: LiveHint; systemId?: string | null; addNote?: AddNote;
+  // open — проверку отправили в чат, но исход ещё не выбран, карточка нужна и дальше.
+  done: (open?: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [rule, setRule] = useState("");
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
@@ -44,23 +45,21 @@ function HintCard({ hint, systemId, system, actor, addNote, hide, latest }: {
     setBusy(true);
     const ok = await addNote(text, journal ? text : undefined);
     if (journal && ok) { setRecorded(text); setFact(undefined); }
+    if (ok) done(!journal);
     setMessage(ok ? (journal ? "Добавлено в журнал" : "Добавлено в чат") : "Не удалось записать. Повторите попытку, когда чат свободен.");
     setBusy(false);
   }
 
   return (
-    <article className="live-hint ui-panel">
-      {!latest && <Button variant="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <ChevronDown size={16} />{hint.title}
-      </Button>}
-      <div className="ui-stack live-hint-body" hidden={!latest && !expanded}>
+    <article className="live-hint ui-panel" aria-label={"Проверка · " + hint.title}>
+      <div className="ui-stack live-hint-body">
         <div className="ui-line live-hint-head">
-          <Sparkles size={16} />Подсказка ИИ
+          <Dices size={16} />Проверка
           <Button variant="link" disabled={busy || !addNote} onClick={() => void save(false)}>В чат</Button>
           {fact === undefined && !recorded && hint.outcomes.length < 2 &&
             <Button variant="link" disabled={busy || !addNote} onClick={() => void save(true)}>В журнал</Button>}
-          <IconButton label="Скрыть" onClick={hide}><X size={16} /></IconButton>
         </div>
+        {reason && <small className="offer-reason">«{reason}»</small>}
         <HintCheck hint={hint} system={system} actor={actor} disabled={busy || !!recorded || !addNote}
           choose={(text) => { setMessage(""); setFact(text); }}>
           {hint.check && <p>{hint.title}</p>}
@@ -81,27 +80,10 @@ function HintCard({ hint, systemId, system, actor, addNote, hide, latest }: {
         </form>}
         {recorded && <strong>{recorded}</strong>}
         {message && <small role="status">{message}</small>}
+        {actions && <div className="live-row">{!recorded && <Button disabled={busy} onClick={() => done()}>Пригодилось</Button>}{actions}</div>}
       </div>
     </article>
   );
-}
-
-export function Hints({ hints, systemId, system, documents, addNote, hide }: {
-  system?: ActiveSystem; documents?: Document[];
-  hints: LiveHint[]; systemId?: string | null; addNote?: AddNote; hide: (id: string) => void;
-}) {
-  if (!hints.length) return <p className="muted">Подсказки появятся в ключевые моменты игры.</p>;
-  // Новые подсказки приходят первыми. При скрытии убираем и повторы, чтобы старый вариант не всплыл снова.
-  const groups = new Map<string, { hint: LiveHint; ids: string[] }>();
-  for (const hint of hints) {
-    const key = JSON.stringify([hint.title, hint.check || hint.checkId]);
-    const group = groups.get(key);
-    if (group) group.ids.push(hint.id);
-    else groups.set(key, { hint, ids: [hint.id] });
-  }
-  return [...groups.values()].reverse().map(({ hint, ids }) =>
-    <HintCard latest={hint === hints[0]} key={hint.id} hint={hint} systemId={systemId} system={system}
-      actor={documents?.find((d) => d.id === hint.characterId)} addNote={addNote} hide={() => ids.forEach((id) => hide(id))} />);
 }
 
 function TextEditor({ initial, save, cancel, busy }: {
@@ -181,7 +163,7 @@ export const Transcript = memo(function Transcript({ sessionId, lines, setLines,
 
   return <>
     {confirm ? <div className="live-stack live-privacy">
-      Остановить микрофоны и удалить всю расшифровку? Сводка сцены и события журнала останутся.
+      Остановить микрофоны и удалить всю расшифровку? Вместе с ней исчезнут нерешённые предложения по речи. Сводка сцены и события журнала останутся.
       <div className="ui-between">Очистить и сводку сцены<Switch label="Очистить и сводку сцены" checked={scene} disabled={busy} onChange={setScene} /></div>
       <div className="live-row">
         <Button className="ui-danger" disabled={busy} onClick={() => void edit()}>Удалить все реплики</Button>

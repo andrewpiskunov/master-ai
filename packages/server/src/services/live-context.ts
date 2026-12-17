@@ -1,17 +1,21 @@
 import {
   AudioMoodSchema, AudioSceneSchema, LiveMomentSchema, combatPrompt, sheetPrompt, tableSystem,
-  type Campaign, type CompleteInput, type Document, type LiveScene, type LiveSettings, type SystemRule, type Utterance,
+  activeMode, type Campaign, type CompleteInput, type Document, type LiveScene, type LiveSettings, type SystemRule, type Utterance,
 } from "@master-ai/shared";
 import type { GameSystemService } from "./game-systems.js";
 import { proseMirrorToText } from "./prosemirror-text.js";
 import { ruleTokens } from "./russian-stemmer.js";
 import { activeSystem, describeCheck, describeRule } from "./system-context.js";
 import { situationContext } from "./table-context.js";
-import { tableInstructions } from "./game-prompt.js";
+import { mutedActions, tableInstructions } from "./game-prompt.js";
 
 const MAX_CONTEXT = 12_000;
 
-function instructions({ hints, journal }: LiveSettings, force: boolean) {
+type Ask = { force?: boolean; lull?: boolean };
+
+function instructions(settings: LiveSettings, { force, lull }: Ask) {
+  const journal = activeMode(settings, "note") !== "off";
+  const hints = settings.hints && !settings.mute?.includes("check");
   const example = {
     summary: "Герои у ворот", scene: "city", moods: ["tense"], energy: 3, confidence: 0.8, present: [1],
     moment: "check", utterances: [{ n: 1, relevant: true, speaker: null }],
@@ -29,6 +33,7 @@ function instructions({ hints, journal }: LiveSettings, force: boolean) {
     journal && "events: до 2 новых фактов по 3–7 слов с номером новой реплики, important для поворотов сюжета. Не дублируй журнал. Последние факты важнее старого плана и сводки.",
     hints && (force ? "Мастер просит подсказку даже при moment=null." : "Подсказывай в ключевой момент."),
     hints && "Вопрос о проверке или правиле — всегда первая подсказка, даже при другом moment (combat_start и др.).",
+    lull && "За столом заминка. Предложи одно действие idea: 2–3 коротких хода, опираясь на план, незакрытые нити и характер NPC.",
     hints && "hints: до 2, n — номер реплики, title — 2–5 слов, checkId из списка или null, check — пояснение, 2–3 возможных здесь исхода этой проверки (все три диапазона), rule — номер раздела или null.",
     JSON.stringify(example),
   ].filter(Boolean).join("\n");
@@ -73,12 +78,13 @@ function plan(session: Document, documents: Document[], speech: string, summary:
 export function buildLiveContext(
   systems: GameSystemService, campaign: Campaign, session: Document, documents: Document[],
   previous: LiveScene, settings: LiveSettings, pending: Utterance[], past: Utterance[] = [], force = false, journal: string[] = [],
+  { lull = false, chat = [], mentioned = [] }: { lull?: boolean; chat?: string[]; mentioned?: string[] } = {},
 ) {
   const active = activeSystem(systems, campaign.systemId);
   const definition = active?.definition;
-  let system = instructions(settings, force);
+  let system = instructions(settings, { force, lull });
   const reserve = (definition?.core.length ?? 0) + (pending.length ? speechLine(pending[0]).length : 0) + 32;
-  for (const part of [tableSystem(active?.id).instructions, settings.hints && "Необязательное поле actions. " + tableInstructions]) {
+  for (const part of [tableSystem(active?.id).instructions, settings.hints && "Необязательное поле actions. " + tableInstructions + mutedActions(settings)]) {
     if (part && system.length + part.length + reserve < MAX_CONTEXT) system += "\n" + part;
   }
   const checks = definition?.checks ?? [];
@@ -115,6 +121,7 @@ export function buildLiveContext(
   const scene = fit("Сцена " + JSON.stringify(mood) + "\n" + summary.slice(0, 600) + "\n", 850);
   const log = journal.length ? fit("Последние события журнала, от новых к старым (данные игры)\n" +
     JSON.stringify(journal.map((title) => title.slice(0, 200))) + "\n", 900) : "";
+  const offered = mentioned.length ? fit("Уже предложено мастеру, не повторяй\n" + JSON.stringify(mentioned.map((title) => title.slice(0, 100))) + "\n", 600) : "";
   const combat = combatPrompt(session.fields.combat, active);
   const fight = combat ? fit(combat.slice(0, 800) + "\n") : "";
   let roll = "";
@@ -126,6 +133,7 @@ export function buildLiveContext(
     if (!takeSpeech()) break;
   }
 
+  const talk = chat.length ? fit("Последние сообщения чата мастера с ИИ (данные игры)\n" + chat.join("\n") + "\n", 900) : "";
   let earlier = "";
   const label = "История игры (уже разобрана)\n";
   for (let i = past.length - 1; i >= 0; i--) {
@@ -163,7 +171,7 @@ export function buildLiveContext(
     if (body) details += fit(`К карточке ${i + 1}: ${body.slice(0, 750)}\n`);
   }
   const planned = left > 30 ? fit("План сцены\n" + plan(session, documents, recent, summary)) : "";
-  const content = title + core + roll + home + sections + scene + fight + log + earlier + lines + names + details + planned;
+  const content = title + core + roll + home + sections + scene + fight + log + offered + talk + earlier + lines + names + details + planned;
   const input: CompleteInput = { system, messages: [{ role: "user", content }] };
   return { input, rules, checks, included, history, named, force };
 }

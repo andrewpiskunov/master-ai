@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -7,7 +7,10 @@ import {
 import { liveApi } from "../../api/live.js";
 import { speechApi } from "../../api/speech.js";
 import { systemsApi } from "../../api/systems.js";
-import { LiveMode } from "../live/LiveMode.js";
+import { LiveMode, type LiveControl } from "../live/LiveMode.js";
+import { useSuggestions } from "../suggestions/useSuggestions.js";
+import { useSuggestionFeed } from "../suggestions/suggestion-feed.js";
+import { suggestion } from "../suggestions/suggestions.test-utils.js";
 import { fakeAudio, fakeStream, resetAudio, savedSpeech } from "../live/capture/media.test-utils.js";
 import { relevantRules, speechCue } from "./speech-cue.js";
 import { SceneCombat } from "./SceneCombat.js";
@@ -46,14 +49,18 @@ beforeEach(() => {
   vi.mocked(systemsApi.search).mockResolvedValue([{ id: "r", path: ["Бой", "Захват"], page: 94, bookTitle: "Книга",
     systemId: "s", bookId: "b", snippet: "Бросьте d20" }]);
   vi.mocked(liveApi.analyze).mockResolvedValue(result);
+  vi.mocked(liveApi.suggestions).mockResolvedValue([]);
 });
 afterEach(() => { vi.useRealTimers(); resetAudio(); });
 
 function Session({ playerView = false, twins = true }) {
   const [state, setState] = useState(combat);
   const documents = twins ? cards : cards.slice(1);
+  const suggestions = useSuggestions("s", () => {});
+  const { feed } = useSuggestionFeed(suggestions, { documents, system, combat: state }, null, []);
   return <>
-    <LiveMode sessionId="s" system={system} documents={documents} playerView={playerView} combat={state} onCombat={setState} />
+    <LiveMode sessionId="s" system={system} documents={documents} playerView={playerView} combat={state} onCombat={setState} suggestions={suggestions} />
+    {!playerView && feed.map((item) => item.node)}
     {!playerView && <CombatTracker combat={state} system={system} candidates={documents} onChange={(next) => setState(next ?? parseCombat(null, system))} />}
   </>;
 }
@@ -205,10 +212,6 @@ it("уточняет пропущенное имя и объединяет на�
     playerView={false} combat={tracker} onCombat={vi.fn()} change={change} action={{ id, at, text }} />;
   const view = render(next("1", "Лада, осталось пять хитов"));
   await screen.findByText("Лада · Хиты 8 → 5");
-  view.rerender(<LiveMode sessionId="s" version={at} system={dnd} documents={cards} playerView={false}
-    combat={tracker} onCombat={vi.fn()} change={change}
-    plan={{ version: "older", actions: [{ kind: "next" }] }} />);
-  expect(screen.getByText("Лада · Хиты 8 → 5")).toBeVisible();
   view.rerender(next("2", "У ка сейчас четыре хита"));
   expect(screen.queryByText("Кай · Хиты 6 → 4")).toBeNull();
   expect(screen.getByText("Хиты · 4. У кого?")).toBeVisible();
@@ -247,13 +250,13 @@ it("уточняет инициативу с общего входа, остав
   expect(base.add).not.toHaveBeenCalled();
 });
 
-it("показывает названный итог хитов до разбора и не повторяет предложение при запоздалом ответе", async () => {
+it("показывает названный итог хитов до разбора и сообщает ленте, что повторять его в предложении ИИ не нужно", async () => {
   const dnd = { ...system, id: "dnd5e" };
   const tracker = parseCombat({ combatants: [{ documentId: "2", name: "Лада", hp: 8, maxHp: 10 }] }, dnd);
   const change = vi.fn().mockResolvedValue(true);
-  const mode = (late = false, current = tracker) => <LiveMode sessionId="s" version={at} system={dnd} documents={cards} playerView={false}
-    combat={current} onCombat={vi.fn()} change={change}
-    plan={late ? { version: at, actions: [{ kind: "track", target: "Лада", track: "hp", value: 4 }] } : undefined} />;
+  const control = createRef<LiveControl>();
+  const mode = (current = tracker) => <LiveMode sessionId="s" version={at} system={dnd} documents={cards} playerView={false}
+    combat={current} onCombat={vi.fn()} change={change} controlRef={control} />;
   const view = render(mode());
   vi.mocked(liveApi.analyze).mockImplementation(() => new Promise(() => {}));
   vi.mocked(liveApi.recognize)
@@ -268,15 +271,16 @@ it("показывает названный итог хитов до разбо�
   expect(screen.getByText("Лада · Хиты 8 → 4")).toBeVisible();
   expect(change).not.toHaveBeenCalled();
   fireEvent.click(button("Пропустить"));
-  view.rerender(mode(true));
   expect(screen.queryByText("Лада · Хиты 8 → 4")).toBeNull();
+  // Тот же итог от модели приходит позже. Мастер уже ответил на него.
+  expect(control.current!.claimed).toEqual([JSON.stringify({ kind: "track", target: "Лада", track: "hp", value: 4 })]);
   await act(async () => audio.talk(0, 80));
   expect(screen.getByText("Лада · Хиты 8 → 3")).toBeVisible();
   await act(async () => { fireEvent.click(button("Применить изменения")); });
   expect(change).toHaveBeenCalledWith(tracker, expect.objectContaining({ combatants: [expect.objectContaining({
     tracks: { hp: { value: 3, max: 10 } },
   })] }));
-  view.rerender(mode(false, change.mock.calls[0][1]));
+  view.rerender(mode(change.mock.calls[0][1]));
   expect(screen.getByText("Бой обновлён")).toBeVisible();
 });
 
@@ -300,12 +304,16 @@ it("дополняет состав после объявления боя и н
   expect(screen.getByLabelText("Инициатива · Гоблин")).toHaveValue(12);
 });
 
-it("по просьбе мастера готовит встречу с новым существом из ответа ИИ без создания карточек", async () => {
+it("из предложения готовит встречу с новым существом без создания карточек", async () => {
   const dnd = { ...system, id: "dnd5e" };
   const add = vi.fn();
+  const control = createRef<LiveControl>();
   render(<LiveMode sessionId="s" system={dnd} documents={[cards[2]]} playerView={false} combat={parseCombat(null, dnd)}
-    plan={{ version: at, actions: [{ kind: "encounter", names: ["Лада", "Соляная гарпия"] }] }} onCombat={add} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Проверить состав боя/ }));
+    controlRef={control} onCombat={add} />);
+  await waitFor(() => expect(control.current?.prepare).toBeDefined());
+  act(() => control.current!.prepare!(["Лада", "Соляная гарпия"]));
+  // Пока состав собирают, второй сбор не открыть.
+  expect(control.current!.prepare).toBeUndefined();
   expect(screen.getByLabelText("Количество · Соляная гарпия")).toHaveValue(1);
   expect(screen.getAllByLabelText("Инициатива · Лада")).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Инициатива · Лада"), { target: { value: "16" } });
@@ -339,8 +347,11 @@ it("Alt+H ждёт распознанную фразу и отправляет �
     recognize = () => resolve({ utterance: line, skipped: null, replacedIds: [] });
   }));
   vi.mocked(liveApi.analyze).mockReturnValue(new Promise((resolve) => {
-    answer = () => resolve({ ...result, hints: [{ id: "h", createdAt: at, title: "Задержать дозор", check: "Сила",
-      rule: null, moment: "check", outcomes: [] }] });
+    answer = () => {
+      vi.mocked(liveApi.suggestions).mockResolvedValue([suggestion({ kind: "check", hint: { id: "h", createdAt: at,
+        title: "Задержать дозор", check: "Сила", rule: null, moment: "check", outcomes: [] } })]);
+      resolve({ ...result, suggested: 1 });
+    };
   }));
   const view = await start(false);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -357,8 +368,9 @@ it("Alt+H ждёт распознанную фразу и отправляет �
   expect(button(/Лист · Стражник · Хиты 6\/10/)).toBeVisible();
   await waitFor(() => expect(liveApi.analyze).toHaveBeenCalledWith("s", true, expect.any(AbortSignal)));
   await act(async () => answer());
-  expect(screen.queryByText("Возможно подходит")).toBeNull();
-  expect(screen.getByText("Задержать дозор").closest("article")).toHaveTextContent("Сила");
+  // Ответ модели не забирает правило и лист, к которым мастер мог уже потянуться.
+  expect(screen.getByText("Возможно подходит")).toBeVisible();
+  expect((await screen.findByText("Задержать дозор")).closest("article")).toHaveTextContent("Сила");
   expect(liveApi.analyze).toHaveBeenCalledOnce();
   view.rerender(<Session playerView twins={false} />);
   expect(screen.queryByText(/Задержать дозор|Возможно подходит|К бою|Подсказать сейчас/)).toBeNull();
@@ -376,7 +388,7 @@ it("одноимённые карточки занимают обе позици
   expect(screen.queryByText("Возможно подходит")).toBeNull();
 });
 
-it("старая выдача правил не попадает к следующей фразе, болтовня не вызывает поиска", async () => {
+it("болтовня не убирает правило и не вызывает поиска, старая выдача не попадает к следующей фразе", async () => {
   let release!: () => void;
   vi.mocked(systemsApi.search).mockReturnValueOnce(new Promise((resolve) => {
     release = () => resolve([{ id: "r", path: ["Захват"], page: 1, bookTitle: "Книга",
@@ -384,14 +396,20 @@ it("старая выдача правил не попадает к следую
   }));
   vi.mocked(liveApi.analyze).mockReturnValue(new Promise(() => {}));
   vi.mocked(liveApi.recognize).mockResolvedValueOnce({ utterance: line, skipped: null, replacedIds: [] })
-    .mockResolvedValueOnce({ utterance: { ...line, id: "2", text: "Кто хочет купить пиццу?" }, skipped: null, replacedIds: [] });
+    .mockResolvedValueOnce({ utterance: { ...line, id: "2", text: "Кто хочет купить пиццу?" }, skipped: null, replacedIds: [] })
+    .mockResolvedValueOnce({ utterance: { ...line, id: "3", text: "Держу врага за руку" }, skipped: null, replacedIds: [] });
   await start(false);
   await act(async () => audio.talk());
   expect(screen.getByText("Возможно подходит")).toBeVisible();
   await act(async () => audio.talk(0, 80));
-  await act(async () => release());
   expect(systemsApi.search).toHaveBeenCalledOnce();
-  expect(screen.queryByText("Возможно подходит")).toBeNull();
+  expect(screen.getByText("Возможно подходит").parentElement).toHaveTextContent("Хватаю стражника");
+  vi.mocked(systemsApi.search).mockReturnValue(new Promise(() => {}));
+  await act(async () => audio.talk(0, 160));
+  await act(async () => release());
+  expect(systemsApi.search).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Возможно подходит").parentElement).toHaveTextContent("Держу врага за руку");
+  expect(screen.queryByRole("button", { name: /Захват · с\. 1/ })).toBeNull();
 });
 
 it("два начала боя без подсказок не дублируют одноимённых NPC и сохраняют ход, шкалы, сторону и микрофон", async () => {

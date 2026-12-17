@@ -187,7 +187,22 @@ export const liveScenes = sqliteTable("live_scenes", {
   scene: text("scene").notNull().default("{}"),
   // Растёт при удалении расшифровки: запоздавший фрагмент не вернёт удалённую речь.
   epoch: integer("epoch").notNull().default(0),
+  // До какой записи журнал уже учтён фоновым анализом.
+  notesAt: text("notes_at"),
   updatedAt: text("updated_at").notNull(),
+});
+
+// Предложения помощника. data и result — JSON, их состав описан в SuggestionSchema.
+export const suggestions = sqliteTable("suggestions", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id").notNull().references(() => documents.id, { onDelete: "cascade" }),
+  at: text("at").notNull(),
+  status: text("status").notNull().default("new"),
+  source: text("source").notNull(),
+  reason: text("reason").notNull().default(""),
+  data: text("data").notNull(),
+  result: text("result").notNull().default("{}"),
+  decidedAt: text("decided_at"),
 });
 
 export const utterances = sqliteTable("utterances", {

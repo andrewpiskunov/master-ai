@@ -105,7 +105,6 @@ it("четыре часа игры с двумя входами, сном, пе�
   expect(shortest).toBeGreaterThanOrEqual(20_000);
   expect(vi.mocked(liveApi.analyze).mock.calls.length).toBeLessThanOrEqual(720);
   expect(view.result.current.lines).toHaveLength(200);
-  expect(view.result.current.hints).toHaveLength(30);
   expect(view.result.current.sending).toBe(false);
   expect(view.result.current.retrying).toBe(false);
   expect(audio.contexts).toHaveLength(3);

@@ -162,6 +162,13 @@
       "when": 1782760600000,
       "tag": "0025_table_history",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1782760700000,
+      "tag": "0026_suggestions",
+      "breakpoints": true
     }
   ]
 }

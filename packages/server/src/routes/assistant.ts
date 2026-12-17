@@ -29,8 +29,8 @@ const AssistantStartSchema = z.object({
   meta: MessageMetaSchema.optional(),
 }).refine((body) => body.message.trim().length > 0 || (body.imageIds?.length ?? 0) > 0, { message: "Напишите сообщение или прикрепите изображение" });
 
-export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "llmFor" | "trackUsage" | "mediaSvc" | "workshopImagesSvc" | "liveSvc">): void {
-  const { campaignsSvc, documentsSvc, conversationsSvc, llmFor, trackUsage, mediaSvc, workshopImagesSvc, liveSvc } = deps;
+export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDependencies, "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "llmFor" | "trackUsage" | "mediaSvc" | "workshopImagesSvc" | "liveSvc" | "directorSvc" | "suggestionActions">): void {
+  const { campaignsSvc, documentsSvc, conversationsSvc, llmFor, trackUsage, mediaSvc, workshopImagesSvc, liveSvc, directorSvc, suggestionActions } = deps;
   const assistantJobs = new AssistantJobService();
   app.addHook("onClose", () => assistantJobs.stopAll());
 
@@ -50,6 +50,7 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
     const gameMode = parsed.data.mode === "game" && doc.type === "session";
     const table = gameMode ? liveSvc.observeMessage(doc, sent, sent.content) : undefined;
     const scene = gameMode ? liveSvc.scene(id) : undefined;
+    if (table) suggestionActions.automate(doc, directorSvc.heard(doc, { id: sent.id, text: sent.content, at: sent.createdAt, source: "chat" }, table).fresh);
     // В LLM уходит только хвост беседы — полная история упирается в контекст модели.
     // Действия игрового чата префиксуются актором, чтобы ИИ видел, кто действует.
     // Ответы ИИ в игровом режиме уходят в историю без служебных log-блоков —
@@ -82,7 +83,7 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
       brief ? `Бриф кампании (учитывай тон, жанр, мир и домашние правила):\n${brief}` : undefined,
       rules.trim(),
       parsed.data.mode === "game" ? buildWorkshopContext(currentDocuments, [], parsed.data.message, {}, "game", selected) : undefined,
-      parsed.data.mode === "game" ? gameActionPrompt(selected?.id) : undefined,
+      parsed.data.mode === "game" ? gameActionPrompt(selected?.id, gameMode ? liveSvc.settings(id) : undefined) : undefined,
       IMAGE_ACTIONS_PROMPT,
       gameMode ? "В игровой сессии imageAttachments применяются после отдельного подтверждения. " +
         "Используй их только для прямого запроса мастера на картинку, правку, аватар или прикрепление. " +
@@ -110,7 +111,6 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
         // Один ответ не должен одновременно запросить прикрепление и
         // запустить автогенерацию иллюстрации по тому же описанию.
         const actions = game?.actions.filter((a) => !requests.length || a.kind !== "illustrate");
-        if (actions?.length) meta = { ...meta, plan: { version: doc.updatedAt, actions } };
         if (requests.length && !gameMode) {
           const imageAttachments = await workshopImagesSvc.attach(doc.campaignId, requests, abort.signal);
           meta = { ...meta, imageAttachments };
@@ -123,6 +123,14 @@ export function registerAssistantRoutes(app: FastifyInstance, deps: Pick<RouteDe
           meta = { table: { stale: true } };
         }
         const saved = conversationsSvc.addMessage(conv.id, "assistant", reply, meta);
+        if (scene && actions?.length) {
+          // Ответ мог опоздать. Новый персонаж, правка карточки и факт остаются полезны, а музыка,
+          // кадр и бой прошлой сцены — нет. Изменения боя сверяем с трекером, а не с версией документа.
+          const same = sceneKey(scene) === sceneKey(liveSvc.scene(id));
+          const useful = same ? actions : actions.filter(({ kind }) => kind === "create" || kind === "update" || kind === "record");
+          suggestionActions.automate(current, directorSvc.admit(current, directorSvc.fromActions(current, useful, { asked: doc, at: saved.createdAt }),
+            { source: "chat", direct: true, at: saved.createdAt }).fresh);
+        }
         if (gameMode && !meta?.table?.stale && (meta?.log || requests.length)) {
           const observation = meta?.log && liveSvc.observeMessage(current, saved, meta.log.title);
           conversationsSvc.updateMessageMeta(saved.id, {

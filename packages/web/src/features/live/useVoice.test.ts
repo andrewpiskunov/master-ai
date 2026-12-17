@@ -137,6 +137,7 @@ it("не отправляет черновой звук в облачный API 
   act(() => result.current.stop());
   vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, active: "gigaam-v4" });
   const local = await play();
+  await act(async () => local.result.current.save({ ...local.result.current.settings!, music: false }));
   await act(async () => { for (let i = 0; i < 96; i++) local.audio.block(0, i, i >= 20); });
   expect(liveApi.preview).not.toHaveBeenCalled();
 });

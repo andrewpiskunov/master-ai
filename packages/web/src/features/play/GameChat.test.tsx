@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -7,7 +7,7 @@ import { LiveHintSchema, type LiveEvent } from "@master-ai/shared";
 import { api } from "../../api/client.js";
 import { liveApi } from "../../api/live.js";
 import { ToastProvider } from "../../ui/toast.js";
-import { Hints } from "../live/LivePanel.js";
+import { CheckCard } from "../live/LivePanel.js";
 import { GameChat, GameLogPanel, useGameChat } from "./GameChat.js";
 
 vi.mock("../../api/client.js");
@@ -109,7 +109,7 @@ function Notes({ choice = false, onNewEvent }: { choice?: boolean; onNewEvent?: 
     check: "Проверка ловкости", outcomes: [{ name: "Успех", text: "Секрет" },
       ...(choice ? [{ name: "Провал", text: "Дозор догнал" }] : [])] });
   return <>
-    <Hints hints={[hint]} addNote={chat.addNote} hide={vi.fn()} />
+    <CheckCard hint={hint} addNote={chat.addNote} done={vi.fn()} />
     <GameLogPanel messages={chat.messages} onJump={vi.fn()} onToggleImportant={vi.fn()} />
   </>;
 }
@@ -129,7 +129,7 @@ it("даёт сохранить событие и вызвать реакцию,
   render(<ToastProvider><Pending /></ToastProvider>);
   expect(await screen.findByText("Продолжаю")).toBeVisible();
   await userEvent.click(screen.getByText("Записать"));
-  expect(react).toHaveBeenCalledWith("Начался бой", "m", undefined);
+  expect(react).toHaveBeenCalledWith("Начался бой", "m", undefined, true);
   expect(screen.getByText("Начался бой → Продолжаю")).toBeVisible();
 });
 
@@ -208,6 +208,11 @@ it("следует за появившейся панелью действий �
     Object.defineProperties(feed, { clientHeight: { value: 500 }, scrollHeight: { get: () => height } });
     resize();
     expect(feed.scrollTop).toBeGreaterThanOrEqual(400);
+    // Карточка выросла раньше, чем браузер сообщил о прокрутке вниз.
+    height += 600;
+    fireEvent.scroll(feed);
+    resize();
+    expect(feed.scrollTop).toBe(1500);
     feed.scrollTop = 90;
     fireEvent.scroll(feed);
     height += 250;
@@ -256,31 +261,29 @@ it("не отправляет пустую запись, даёт повтори
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("оставляет раскрытой последнюю подсказку и позволяет открыть предыдущую с клавиатуры", async () => {
-  const hint = LiveHintSchema.parse({ id: "2", createdAt: at, moment: "check", title: "Сейчас", check: "Ловкость" });
-  const hide = vi.fn();
-  render(<Hints hints={[hint, { ...hint, id: "1", title: "Раньше", check: "Сила" }]} hide={hide} />);
-  expect(screen.getByText("Ловкость")).toBeVisible();
-  expect(screen.getByText("Сила")).not.toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Скрыть" }));
-  expect(hide).toHaveBeenCalledWith("2");
-  const earlier = screen.getByRole("button", { name: "Раньше" });
-  earlier.focus();
-  await userEvent.keyboard("{Enter}");
-  expect(earlier).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByText("Сила")).toBeVisible();
-});
-
-it("сохраняет последнюю подсказку с тем же названием и проверкой, оставляет другую проверку", async () => {
-  const hint = LiveHintSchema.parse({ id: "3", createdAt: at, moment: "check", title: "Убедить хозяйку",
-    check: "Харизма", outcomes: [{ name: "Успех", text: "Лада отдаёт журнал" }] });
-  const hide = vi.fn();
-  render(<Hints hints={[hint, { ...hint, id: "2", check: "Мудрость", outcomes: [] },
-    { ...hint, id: "1", outcomes: [{ name: "Успех", text: "Прежний исход" }] }]} hide={hide} />);
-  expect(screen.getAllByRole("article")).toHaveLength(2);
-  expect(screen.getByText("Харизма")).toBeVisible();
-  expect(screen.getByText("Мудрость")).not.toBeVisible();
-  expect(screen.queryByText("Прежний исход")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Скрыть" }));
-  expect(hide.mock.calls.map(([id]) => id)).toEqual(["3", "1"]);
+it("ставит предложения на их место в беседе, панель держит над вводом, игрокам не показывает", async () => {
+  const time = (n: number) => new Date(n * 1000).toISOString();
+  vi.mocked(api.getDocumentConversation).mockResolvedValue([
+    { id: "1", role: "user", content: "Кто там?", createdAt: time(1) }, { id: "2", role: "user", content: "Идём дальше", createdAt: time(9) }]);
+  vi.mocked(api.assistantStatus).mockResolvedValue({ running: false, error: null, partial: "" });
+  const feed = [{ id: "offer", at: time(1), node: <p>Новый персонаж</p> }];
+  function Session({ hidden = false, text }: { hidden?: boolean; text?: string }) {
+    const chat = useGameChat("s");
+    const [insert, setInsert] = useState<{ id: string; text: string }>();
+    useEffect(() => { if (text) setInsert({ id: text, text }); }, [text]);
+    return <GameChat docId="s" chat={chat} pcs={[]} npcs={[]} documents={[]} playerView={hidden} currentText="" appliedBlocks={[]}
+      onApply={vi.fn()} onCreateEntity={vi.fn()} onEditEntity={vi.fn()} feed={feed} tray={<b>Ждут решения</b>} insert={insert} />;
+  }
+  const page = (props: { hidden?: boolean; text?: string }) => <MemoryRouter><ToastProvider><Session {...props} /></ToastProvider></MemoryRouter>;
+  const view = render(page({}));
+  await screen.findByText("Кто там?");
+  expect(document.querySelector(".game-conversation")).toHaveTextContent(/Кто там\?.*Новый персонаж.*Идём дальше/s);
+  expect(screen.getByText("Ждут решения")).toBeVisible();
+  const input = screen.getByLabelText("Сообщение ИИ-мастеру");
+  await userEvent.type(input, "Что дальше?");
+  view.rerender(page({ text: "Развей этот ход: Лёд трещит" }));
+  expect(input).toHaveValue("Что дальше?\nРазвей этот ход: Лёд трещит");
+  view.rerender(page({ hidden: true }));
+  expect(screen.queryByText("Новый персонаж")).toBeNull();
+  expect(screen.queryByText("Ждут решения")).toBeNull();
 });

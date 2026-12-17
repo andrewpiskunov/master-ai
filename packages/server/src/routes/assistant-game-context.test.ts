@@ -58,17 +58,20 @@ describe("game assistant campaign context", () => {
     expect(system).toContain("combat|chase|travel");
   });
   it("оставляет действия мастеру отдельным предложением и отбрасывает неизвестные операции", async () => {
+    const combat = { combatants: [{ name: "Страж", hp: 12 }] };
     const change = { kind: "track", target: "Страж", track: "hp", value: 7 };
     const f = setup("Проверим последствия.\n```table\n" + JSON.stringify([change, { kind: "delete", target: "Страж" },
       { kind: "track", target: "Страж", track: "hp", value: "пять" }]) + "\n```");
+    f.documents.update(f.session.id, { fields: { combat } });
     const input = await start(f, "У стража осталось семь хитов");
     expect(input.system).toContain("```table");
     const conv = f.conversations.getOrCreateForDocument(f.campaign.id, f.session.id);
     await expect.poll(() => f.conversations.listMessages(conv.id).at(-1)).toMatchObject({
       role: "assistant", content: "Проверим последствия.",
-      meta: { plan: { version: f.session.updatedAt, actions: [change] } },
     });
-    expect(f.documents.get(f.session.id)?.fields.combat).toBeUndefined();
+    const offers = (await f.app.inject("/api/documents/" + f.session.id + "/live/suggestions")).json();
+    expect(offers).toMatchObject([{ source: "chat", status: "new", data: { kind: "combat", actions: [change], changes: [expect.stringMatching(/Страж.*12.*7/)] } }]);
+    expect(f.documents.get(f.session.id)?.fields.combat).toEqual(combat);
   });
   it("uses latest full campaign documents, fields and statuses with IDs and brief despite a stale client plan", async () => {
     const f = setup();

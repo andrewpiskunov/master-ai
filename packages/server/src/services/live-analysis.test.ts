@@ -11,7 +11,7 @@ import { buildLiveContext } from "./live-context.js";
 import { parseLiveResponse, sameEvent } from "./live-response.js";
 import { textToDoc } from "./proposals.js";
 
-const settings = LiveSettingsSchema.parse({});
+const settings = LiveSettingsSchema.parse({ journal: true });
 const scene = LiveSceneSchema.parse({ summary: "Мост поднят", scene: "travel" });
 const now = new Date().toISOString();
 function say(text: string, id = "u"): Utterance {

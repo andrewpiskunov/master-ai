@@ -1,4 +1,7 @@
-import { parseCombat, tableScene, type Document, type LiveAnalysis, type LiveEvent } from "@master-ai/shared";
+import {
+  activeMode, parseCombat, stripChoicePrompts, stripLogFence, tableReply, tableScene,
+  type Document, type LiveAnalysis, type LiveEvent, type Utterance,
+} from "@master-ai/shared";
 import { readSituation } from "./situations.js";
 import type { RouteDependencies } from "../routes/dependencies.js";
 import { buildLiveContext } from "./live-context.js";
@@ -6,7 +9,7 @@ import { parseLiveResponse, sameEvent } from "./live-response.js";
 import { sceneKey } from "./table-context.js";
 
 type Dependencies = Pick<RouteDependencies,
-  "liveSvc" | "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "systemsSvc" | "llmFor" | "trackUsage">;
+  "liveSvc" | "campaignsSvc" | "documentsSvc" | "conversationsSvc" | "systemsSvc" | "directorSvc" | "suggestionActions" | "llmFor" | "trackUsage">;
 
 async function collect(stream: AsyncIterable<string>, signal: AbortSignal) {
   let text = "";
@@ -16,6 +19,11 @@ async function collect(stream: AsyncIterable<string>, signal: AbortSignal) {
     if (text.length > 64_000) throw new Error("Слишком длинный ответ");
   }
   return text;
+}
+
+// Запись журнала и реплика проходят один и тот же разбор.
+function noteLine(sessionId: string, { id, at, text }: { id: string; at: string; text: string }): Utterance {
+  return { id, sessionId, source: "gm", speaker: "запись в журнале", startedAt: at, endedAt: at, text, relevant: null };
 }
 
 export class LiveAnalysisService {
@@ -29,7 +37,7 @@ export class LiveAnalysisService {
     const result: Omit<LiveEvent, "id">[] = [];
     if (!candidates.length) return result;
     const conv = conversationsSvc.getOrCreateForDocument(session.campaignId, session.id);
-    const recent = liveSvc.recentEventTitles(session.id, conv.id, 12);
+    const recent = [...liveSvc.recentEventTitles(session.id, conv.id, 12), ...this.deps.directorSvc.pendingFacts(session.id)];
     for (const event of candidates) {
       if (recent.some((title) => sameEvent(title, event.title))) continue;
       result.push(event);
@@ -39,7 +47,7 @@ export class LiveAnalysisService {
     return result;
   }
 
-  async analyze(session: Document, force = false, signal?: AbortSignal, now = Date.now()): Promise<LiveAnalysis> {
+  async analyze(session: Document, force = false, signal?: AbortSignal, now = Date.now(), lull = false): Promise<LiveAnalysis> {
     const { liveSvc, campaignsSvc, documentsSvc, systemsSvc, llmFor, trackUsage } = this.deps;
     const { id, campaignId } = session;
     const scene = liveSvc.scene(id);
@@ -55,7 +63,7 @@ export class LiveAnalysisService {
       const currentTime = now + (Date.now() - start);
       const delay = (this.started.get(id) ?? -Infinity) + interval - currentTime;
       return {
-        status, message, moment: null, scene: liveSvc.scene(id), hints: [], events: [],
+        status, message, moment: null, scene: liveSvc.scene(id), suggested: 0, events: [],
         utterances: expired.length && liveSvc.epoch(id) !== epoch ? [] : expired,
         pending, retryAfterMs: pending || status === "busy" ? Math.max(status === "busy" ? 1000 : 0, delay) : null,
         sceneChecked: false,
@@ -69,7 +77,10 @@ export class LiveAnalysisService {
     const last = this.started.get(id);
     if (!force && last !== undefined && now - last < interval) return result("idle");
     const recent = liveSvc.recentUtterances(id, since);
-    const pending = recent.filter((u) => u.relevant === null);
+    const speech = recent.filter((u) => u.relevant === null);
+    const notes = liveSvc.newNotes(id, since).map((note) => noteLine(id, note));
+    const noteIds = new Set(notes.map((note) => note.id));
+    const pending = notes.length ? [...speech, ...notes].sort((a, b) => a.startedAt.localeCompare(b.startedAt)) : speech;
     if (!force && !pending.length) return result("idle");
     const history = recent.filter((u) => u.relevant && Date.parse(u.startedAt) >= now - 180_000);
 
@@ -82,9 +93,14 @@ export class LiveAnalysisService {
       const campaign = campaignsSvc.get(campaignId);
       if (!campaign) return result("failed", "Кампания не найдена. Обновите страницу.");
       const conversation = this.deps.conversationsSvc.getOrCreateForDocument(campaignId, id);
-      const journal = liveSvc.recentEventTitles(id, conversation.id, 8);
+      const journal = [...this.deps.directorSvc.pendingFacts(id).slice(-4).reverse(), ...liveSvc.recentEventTitles(id, conversation.id, 8)].slice(0, 8);
+      // Без микрофона происходящее видно только по переписке мастера с ИИ.
+      const chat = recent.length ? [] : liveSvc.lastMessages(conversation.id, 6).flatMap(({ role, content }) => {
+        const text = tableReply(stripChoicePrompts(stripLogFence(content))).text.replace(/\s+/g, " ").trim().slice(0, 300);
+        return text ? [(role === "user" ? "Мастер: " : "ИИ: ") + text] : [];
+      });
       const context = buildLiveContext(systemsSvc, campaign, session, documentsSvc.listByCampaign(campaignId),
-        scene, settings, pending, history, force, journal);
+        scene, settings, pending, history, force, journal, { lull, chat, mentioned: this.deps.directorSvc.mentioned(id) });
       this.started.set(id, now);
       timer = setTimeout(() => timeout.abort(), 60_000);
       const stream = llmFor(campaignId, "fast").complete(context.input, { ...trackUsage(campaignId, "live"), signal: stop });
@@ -106,6 +122,7 @@ export class LiveAnalysisService {
       // Новые реплики ждут следующей порции, правки мастера не затираем.
       const current = new Map(liveSvc.recentUtterances(id, since).map((u) => [u.id, u]));
       for (const u of [...context.included, ...context.history]) {
+        if (noteIds.has(u.id)) continue;
         const saved = current.get(u.id);
         if (!saved || saved.text !== u.text || saved.relevant !== u.relevant) {
           return result("failed", "Расшифровка изменилась. Повторите анализ.");
@@ -114,8 +131,9 @@ export class LiveAnalysisService {
         u.speakerEdited = saved.speakerEdited;
       }
       const latest = liveSvc.settings(id);
-      const parsed = parseLiveResponse(text, context, scene, {
-        ...settings, journal: latest.journal && settings.journal, hints: latest.hints && settings.hints,
+      const noted = activeMode(latest, "note");
+      const parsed = parseLiveResponse(text, { ...context, notes: noteIds }, scene, {
+        ...settings, journal: noted !== "off" && activeMode(settings, "note") !== "off", hints: latest.hints && settings.hints,
       }, new Date(now).toISOString());
       if (context.included.length && !parsed.changes.length) {
         return result("failed", "Нейросеть не распознала номера реплик. Повторите анализ.");
@@ -155,12 +173,25 @@ export class LiveAnalysisService {
       } : parsed.scene;
       const update = checked ? { ...next, lastSignal: signal } : sameScene ?
         { ...currentScene, summary: parsed.scene.summary, documents: present } : undefined;
-      const saved = liveSvc.saveAnalysis(id, update, parsed.changes, events,
-        transition && cue ? { index: transition.index, key: cue.key } : undefined);
+      const saved = liveSvc.saveAnalysis(id, update, parsed.changes.filter((u) => !noteIds.has(u.id)), events,
+        transition && cue ? { index: transition.index, key: cue.key } : undefined, noted === "auto");
+      const lastNote = context.included.filter((u) => noteIds.has(u.id)).at(-1);
+      if (lastNote) liveSvc.markNotes(id, lastNote.startedAt);
+      const { directorSvc, suggestionActions } = this.deps;
+      // Сцена сменилась, пока модель думала: музыка, бой и кадр уже не к месту,
+      // а новый персонаж, правка карточки и факт прежней сцены ещё пригодятся.
+      const actions = sceneKey(currentScene) === sceneKey(scene) ? parsed.actions
+        : parsed.actions.filter(({ kind }) => kind === "create" || kind === "update" || kind === "record");
+      const { fresh } = directorSvc.admit(currentSession, directorSvc.fromActions(currentSession, actions, {
+        asked: session, at: new Date(now).toISOString(),
+        facts: noted === "auto" ? [] : saved.events,
+        hints: sceneKey(currentScene) === sceneKey(scene) ? parsed.hints.map((hint) => ({ hint, reason: parsed.reasons.get(hint.id) })) : [],
+      }), { source: context.included.some((u) => !noteIds.has(u.id)) || !notes.length ? "speech" : "journal", direct: force, now });
+      suggestionActions.automate(currentSession, fresh);
       return {
-        ...result("done"), sceneChecked: checked, moment: local ? null : cue?.moment ?? parsed.moment, hints: stale ? [] : parsed.hints,
-        ...(!stale && parsed.actions.length && { plan: { version: session.updatedAt, actions: parsed.actions } }),
-        events: saved.events, utterances: [...expired, ...saved.utterances],
+        ...result("done"), sceneChecked: checked, moment: local ? null : cue?.moment ?? parsed.moment, suggested: fresh.length,
+        ...(transition && { turn: saved.events[transition.index] }),
+        events: noted === "auto" ? saved.events : [], utterances: [...expired, ...saved.utterances],
       };
     } catch {
       // Ошибки провайдера и JSON могут содержать речь. Не передаём их в ответ или журнал сервера.

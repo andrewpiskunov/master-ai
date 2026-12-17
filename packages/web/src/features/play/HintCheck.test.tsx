@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { GameSystemSchema, LiveHintSchema, type Document } from "@master-ai/shared";
-import { Hints } from "../live/LivePanel.js";
+import { CheckCard } from "../live/LivePanel.js";
 
 const at = new Date().toISOString();
 const actor: Document = { id: "p", type: "pc", campaignId: "c", title: "Лада", createdAt: at, updatedAt: at,
@@ -30,7 +30,7 @@ function setup(checkId: string | null, check = "") {
     outcomes: [{ name: "Успех", text: "Дозор отстал" }, { name: "Провал", text: "Дозор догнал" },
       { name: "Частичный успех", text: "Ушли, но оставили след" }] });
   const save = vi.fn().mockResolvedValue(true);
-  render(<Hints hints={[hint]} addNote={save} hide={vi.fn()} documents={[actor]} system={system} />);
+  render(<CheckCard hint={hint} addNote={save} done={vi.fn()} actor={actor} system={system} />);
   return save;
 }
 afterEach(() => { vi.restoreAllMocks(); });

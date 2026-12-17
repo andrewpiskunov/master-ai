@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 import {
-  tableCues, tableScene, type ActiveSystem, type LiveEvent, type LiveHint, type LiveScene, type LiveSettings,
+  tableCues, tableScene, type ActiveSystem, type LiveEvent, type LiveScene, type LiveSettings,
   type TableCue, type TableObservation, type TablePlan, type Utterance,
 } from "@master-ai/shared";
 import { speechCue, type SpeechCue } from "../play/speech-cue.js";
@@ -18,7 +18,9 @@ import { SpeechQueue, type QueueStatus } from "./capture/queue.js";
 
 export type UpdateEvents = (next: SetStateAction<LiveEvent[]>, correction?: { text: string; table: TableObservation }) => void;
 export type TableInput = { id: string; text: string; at: string; documents?: string[]; details?: LiveScene["details"];
-  cue?: TableCue; correction?: boolean; characterId?: string | null };
+  cue?: TableCue; correction?: boolean; characterId?: string | null;
+  // Запись, которую мастер сам добавил в журнал. Её разбирают и без микрофона.
+  note?: boolean };
 type Spoken = { source: InputId; endedAt: string };
 type Turn = TableInput & { cue: TableCue; spoken?: Spoken };
 type Offer = { id: string; plan: TablePlan; lineId?: string; dismissed?: boolean };
@@ -93,12 +95,15 @@ function acquire(sessionId: string) {
   });
 }
 
-export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: ActiveSystem, version?: string) {
+// version — состояние боя, к которому относятся предложенные изменения трекера.
+export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: ActiveSystem, version?: string, onSuggested?: () => void) {
   const speech = useSpeechSettings();
   const [lines, setLines] = useState<Utterance[]>([]);
   const firstId = useRef<string>();
   const heard = useRef<TableObservation & { id: string; at: string }>();
-  const [hints, setHints] = useState<LiveHint[]>([]);
+  const suggested = useRef(onSuggested);
+  suggested.current = onSuggested;
+  const quiet = useRef(false);
   const [waiting, setWaiting] = useState(false);
   const [recent, setRecent] = useState<{ line: Utterance; cue: SpeechCue; expires: number }>();
   const [combatStart, setCombatStart] = useState<string[]>();
@@ -129,7 +134,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
   const [lost, setLost] = useState(0);
   const [lastLost, setLastLost] = useState<{ source: InputId; at: number }>();
   const [analysis, setAnalysis] = useState({ busy: false, error: "" });
-  const [lastAnswer, setLastAnswer] = useState<{ at: number; delay?: number; hintId?: string }>();
+  const [lastAnswer, setLastAnswer] = useState<{ at: number; delay?: number; suggested: number }>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -141,7 +146,6 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
   const react = useCallback((cue: TableCue, id: string, text: string, at: string, ids: string[] = [], play = true,
     spoken?: Spoken, details?: LiveScene["details"]) => {
     musicScene.invalidate();
-    if (cue.key !== resume.current?.lastSignal?.key) setOffers([]);
     present.current = [...new Set([...ids, ...(cue.moment === "scene_change" ? [] : present.current)])].slice(0, 20);
     // Новое напоминание об инициативе не сбрасывает уже названные результаты.
     setTurn((last) => {
@@ -157,7 +161,9 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
     20,
     (force, signal) => {
       musicRevision.current = musicScene.revision;
-      return liveApi.analyze(sessionId, force, signal);
+      const lull = quiet.current;
+      quiet.current = false;
+      return lull ? liveApi.analyze(sessionId, force, signal, true) : liveApi.analyze(sessionId, force, signal);
     },
     (result) => {
       if (capture.current) capture.current.pending = result.pending;
@@ -175,7 +181,8 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
       if (result.status !== "done") return;
       const current = musicRevision.current === musicScene.revision;
       const signal = result.scene.lastSignal;
-      const event = result.sceneChecked && signal && result.events.find((e) => e.id === signal.id);
+      // Переход меняет музыку и тогда, когда запись о нём в журнал ещё ждёт решения мастера.
+      const event = result.sceneChecked && signal && (result.events.find((e) => e.id === signal.id) ?? result.turn);
       const cue = signal && tableCues.find((entry) => entry.key === signal.key);
       if (!final) {
         if (result.sceneChecked) present.current = result.scene.documents;
@@ -185,15 +192,11 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
           setCombatStart(undefined);
           setTurn(undefined);
         }
-        if (result.plan && options.current?.hints) propose(result.plan);
       }
+      suggested.current?.();
       const at = Date.now();
       const last = Math.max(...result.utterances.filter((u) => !u.missed).map((u) => Date.parse(u.endedAt)));
-      setLastAnswer({ at, hintId: result.hints[0]?.id, delay: Number.isFinite(last) ? Math.max(0, Math.round((at - last) / 1000)) : undefined });
-      if (options.current?.hints && result.hints.length) setHints((prev) => {
-        const ids = new Set(result.hints.map((h) => h.id));
-        return [...result.hints, ...prev.filter((h) => !ids.has(h.id))].slice(0, 30);
-      });
+      setLastAnswer({ at, suggested: result.suggested, delay: Number.isFinite(last) ? Math.max(0, Math.round((at - last) / 1000)) : undefined });
       if (result.events.length) onEvents?.((prev) => [...prev, ...result.events.filter((e) => !prev.some((p) => p.id === e.id))]);
     },
     (busy, error) => setAnalysis({ busy, error }),
@@ -299,9 +302,9 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
     setTurn(undefined);
     setOffers([]);
     setLines([]);
-    setHints([]);
     setLastAnswer(undefined);
     setSettings(undefined);
+    suggested.current?.();
     setRevision((n) => n + 1);
     setError("Расшифровку удалили в другом окне. Чтобы записывать дальше, включите голос заново.");
   }, [stop]);
@@ -330,8 +333,9 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
           if (source === "gm") current.early?.resolve(packet.startedAt, result);
         }
       },
-      ({ utterance, replacedIds, signal, event, documents, details }) => {
+      ({ utterance, replacedIds, signal, event, documents, details, suggested: fresh }) => {
         if (!utterance) return;
+        if (fresh) suggested.current?.();
         if (!heard.current || heard.current.at <= utterance.startedAt) {
           heard.current = { id: utterance.id, at: utterance.startedAt, documents, signal, details };
         }
@@ -353,7 +357,8 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
         if (utterance.relevant === null && !utterance.missed) {
           current.pending = Math.max(0, current.pending - replacedIds.length) + 1;
           const cue = !current.final && options.current?.hints ? speechCue(utterance.text, definition.current) : undefined;
-          setRecent(cue ? { line: utterance, cue, expires: Date.now() + 60_000 } : undefined);
+          // Следующая фраза не убирает подсказку, пока не появится новая или не выйдет время.
+          if (cue) setRecent({ line: utterance, cue, expires: Date.now() + 120_000 });
           loop.received(Date.parse(utterance.endedAt), !!cue?.urgent);
         }
       },
@@ -459,8 +464,8 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
       setTurn(undefined);
       setOffers([]);
       setLines([]);
-      setHints([]);
       setLastAnswer(undefined);
+      suggested.current?.();
       channel.current?.postMessage(epoch.current);
     } finally { setClearing(false); }
   }, [sessionId, stop]);
@@ -474,7 +479,7 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
       loop.interval(next.intervalSec);
       options.current = next;
       if (!next.music || next.earlyMusic === false) capture.current?.early?.reset();
-      if (!next.hints) { setHints([]); setRecent(undefined); setOffers([]); }
+      if (!next.hints) { setRecent(undefined); setOffers([]); }
     } catch {
       setError("Не удалось сохранить настройки. Повторите попытку.");
     } finally {
@@ -483,6 +488,13 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
   }
 
   const force = useCallback((previous = false) => loop.ask(previous), [loop]);
+  const note = useCallback(() => loop.received(), [loop]);
+  const lull = useCallback(() => {
+    quiet.current = true;
+    void loop.ask(true);
+    // Если запрос не начался, следующий обычный разбор заминкой не считаем.
+    quiet.current = false;
+  }, [loop]);
   // Первая реплика служит для проверки микрофона и со временем выпадает
   // из окна на 200 строк. Для подсказок достаточно последней живой реплики.
   const latest = phase === "live" && heard.current && lines.find((line) => line.id === heard.current?.id);
@@ -493,10 +505,11 @@ export function useVoice(sessionId: string, onEvents?: UpdateEvents, system?: Ac
     turn, react, offers, offer: offers.at(-1), propose, setCombatStart, setTurn, resume,
     dismissOffer: (id: string) => setOffers((prev) => prev.map((o) => o.id === id ? { ...o, dismissed: true } : o)),
     waiting, combatStart, combatReady: () => { setCombatStart(undefined); setTurn(undefined); },
-    recent: recent && lines.includes(recent.line) ? recent : undefined,
+    recent: recent && lines.some((l) => l.id === recent.line.id && l.relevant !== false && !l.missed) ? recent : undefined,
     phase, levels, start, stop, finish, error, loadError, retry: () => setRevision((n) => n + 1),
-    lines, setLines, hints, hide: (id: string) => setHints((prev) => prev.filter((h) => h.id !== id)),
-    analysis, lastAnswer, lost, lastLost, force, settings, save, saving, speech, ready, clear, inputs,
+    // Итоги, которые мастер уже видел. Такое же предложение ИИ показывать второй раз незачем.
+    claimed: proposals,
+    lines, setLines, analysis, lastAnswer, lost, lastLost, force, note, lull, settings, save, saving, speech, ready, clear, inputs,
     firstPhrase: lines.find((line) => line.id === firstId.current)?.text,
     unclassified: spoken && !heard.current?.signal && !heard.current?.details && latest && latest.relevant === null ? latest : undefined,
     latest(action?: TableInput): TableInput | undefined { return spoken && (!action || spoken.at > action.at) ? spoken : action; },

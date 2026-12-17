@@ -2,12 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { AudioLines, ChevronDown, Mic, Phone, Plus, X } from "lucide-react";
 import { Button, IconButton, Switch } from "../../ui/Controls.js";
 import { Select } from "../../ui/Select.js";
-import type { Document } from "@master-ai/shared";
+import type { Document, Suggestion } from "@master-ai/shared";
 import { callSupported, deviceError, isPlayer, players, roles, sources, type Devices, type InputId } from "./capture/devices.js";
 import { SpeechDialog } from "./SpeechSettingsForm.js";
 import { speechDestination, speechName } from "./CloudSpeech.js";
 import type { Voice } from "./useVoice.js";
-import { ImageApproval } from "./SceneIllustration.js";
+import { SuggestionSettings } from "../suggestions/SuggestionSettings.js";
 
 export function Level({ source, levels }: { source: InputId; levels: Voice["levels"] }) {
   const level = useSyncExternalStore(levels.subscribe, () => levels.values[source] ?? 0);
@@ -39,9 +39,9 @@ function Step({ n, title }: { n: number; title: string }) {
   return <div className="ui-line"><span className="voice-step">{n}</span><h2>{title}</h2></div>;
 }
 
-export function VoiceSetup({ voice, devices, documents, played, choose, consent, agree, enable }: {
+export function VoiceSetup({ voice, suggestions, devices, documents, played, choose, consent, agree, enable }: {
   documents: Document[]; played?: boolean;
-  voice: Voice; devices: Devices; choose: (devices: Devices) => void;
+  voice: Voice; suggestions?: Suggestion[]; devices: Devices; choose: (devices: Devices) => void;
   consent: boolean; agree: (value: boolean) => void; enable: () => void;
 }) {
   const [choosing, setChoosing] = useState(false);
@@ -170,18 +170,12 @@ export function VoiceSetup({ voice, devices, documents, played, choose, consent,
       </div>
     </section>
     {settings && <section className="ui-col" aria-label="Анализ сцены">
-      <div className="ui-between">Показывать подсказки<Switch label="Показывать подсказки" checked={settings.hints}
-        disabled={voice.saving} onChange={(hints) => void voice.save({ ...settings, hints })} /></div>
-      <div className="ui-between">Записывать события в журнал<Switch label="Записывать события в журнал" checked={settings.journal}
-        disabled={voice.saving} onChange={(journal) => void voice.save({ ...settings, journal })} /></div>
-      <div className="ui-between">Подбирать музыку по сцене<Switch label="Подбирать музыку по сцене" checked={settings.music}
-        disabled={voice.saving} onChange={(music) => void voice.save({ ...settings, music })} /></div>
+      <SuggestionSettings settings={settings} saving={voice.saving} save={(next) => void voice.save(next)} items={suggestions} />
       {settings.music && devices.gm && voice.speech.view?.active === "gigaam-v4" && <>
         <div className="ui-between">Менять музыку до конца фразы<Switch label="Менять музыку до конца фразы" checked={settings.earlyMusic !== false}
           disabled={voice.saving} onChange={(earlyMusic) => void voice.save({ ...settings, earlyMusic })} /></div>
         <small>GigaAM несколько раз проверит речь мастера на этом компьютере. Если прогноз изменится, вернётся прежний трек.</small>
       </>}
-      <ImageApproval voice={voice} />
       <Button variant="link" aria-expanded={more} onClick={() => setMore(!more)}>Ещё<ChevronDown size={16} /></Button>
       {more && <>
         <label>Интервал анализа, с

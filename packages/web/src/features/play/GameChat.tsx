@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BookOpen, Check, ChevronDown, Lock, Pencil, Plus, ArrowUp, ArrowUpRight, MapPin, MessageCircle, Sparkles, Square, Star, Trash2, X } from "lucide-react";
 import { dedupeGameTail, extractLogBlock, mergeGameLog, parseGameSections, stripChoicePrompts, tableReply, type LiveEvent, type MessageMeta, type ImageAttachment } from "@master-ai/shared";
 import { Button, IconButton, Loading, SearchField } from "../../ui/Controls.js";
@@ -7,6 +7,7 @@ import { Modal } from "../../ui/Modal.js";
 import "./GameChat.css";
 import { liveApi } from "../../api/live.js";
 import type { UpdateEvents } from "../live/useVoice.js";
+import type { FeedItem } from "../suggestions/suggestion-feed.js";
 import { ImageAttachments } from "../images/ImageAttachments.js";
 import { AssistantMessageMedia } from "../assistant/AssistantMessageMedia.js";
 import { GameImageActions } from "./GameImageActions.js";
@@ -32,7 +33,7 @@ const voiceLog = "Запись журнала · голос\n\n";
 // Состояние игрового чата: живёт в PlaySession, чтобы лог-панель в правой
 // колонке строилась из тех же сообщений (один источник правды).
 export function useGameChat(docId: string, onAssistantMessage?: (content: string, meta?: MessageMeta) => void, onImagesChange?: () => void,
-  onNewEvent?: (id: string) => void, onTableText?: (text: string, id: string, table?: MessageMeta["table"]) => boolean) {
+  onNewEvent?: (id: string) => void, onTableText?: (text: string, id: string, table?: MessageMeta["table"], note?: boolean) => boolean) {
   const { showToast } = useToast();
   const [messages, setMessages] = useState<GameMsg[]>([]);
   const [busy, setBusy] = useState(false);
@@ -172,7 +173,7 @@ export function useGameChat(docId: string, onAssistantMessage?: (content: string
         const last = prev.at(-1);
         return last?.role === "assistant" && !last.id ? [...prev.slice(0, -1), note, last] : [...prev, note];
       });
-      if (logTitle && !onTableText?.(logTitle, saved.id, saved.meta?.table)) onNewEvent?.(saved.id);
+      if (logTitle && !onTableText?.(logTitle, saved.id, saved.meta?.table, true)) onNewEvent?.(saved.id);
       return true;
     } catch {
       return false;
@@ -209,8 +210,12 @@ export type GameChatState = ReturnType<typeof useGameChat>;
 export function GameChat({
   docId, campaignId, chat, pcs, npcs, documents, playerView,
   currentText, appliedBlocks, docUpdatedAt, onApply, onCreateEntity, onEditEntity,
-  mentions, onMentionClick, onImagesChange, hintHost, events, sessionVersion,
+  mentions, onMentionClick, onImagesChange, hintHost, events, sessionVersion, feed, tray, insert,
 }: {
+  // Предложения помощника: в ленте они стоят на своём месте, нерешённые собраны над полем ввода.
+  feed?: FeedItem[]; tray?: ReactNode;
+  // Просьба, которую мастер проверит и отправит сам.
+  insert?: { id: string; text: string };
   docId: string;
   campaignId?: string;
   chat: GameChatState;
@@ -249,6 +254,13 @@ export function GameChat({
   const feedRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const following = useRef(true);
+  const scrolled = useRef(0);
+  function follow() {
+    const el = feedRef.current;
+    if (!el?.clientHeight || !following.current) return;
+    el.scrollTop = el.scrollHeight;
+    scrolled.current = el.scrollTop;
+  }
 
   useEffect(() => {
     const el = feedRef.current;
@@ -256,23 +268,20 @@ export function GameChat({
     // У подсказок, изображений и формы инициативы высота меняется уже после
     // добавления сообщения. Следуем за ними, пока мастер читает конец ленты.
     if (!el?.firstElementChild || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (following.current && el.clientHeight) el.scrollTop = el.scrollHeight;
-    });
+    const observer = new ResizeObserver(follow);
     observer.observe(el.firstElementChild);
     observer.observe(el);
     return () => observer.disconnect();
   }, [docId]);
-  useEffect(() => {
-    const el = feedRef.current;
-    if (el && following.current) el.scrollTop = el.scrollHeight;
-  }, [chat.messages, chat.busy, events?.length]);
+  useEffect(follow, [chat.messages, chat.busy, events?.length, feed?.length]);
 
   async function submit() {
     const text = input.trim();
     if ((!text && !images.items.length) || chat.busy || uploadRef.current || images.reading) return;
     uploadRef.current = true;
     setUploading(true);
+    // Своё сообщение и ответ на него мастер должен увидеть, даже если перед этим листал ленту.
+    following.current = true;
     try {
       const attached = images.items.length ? await images.upload(campaignId ?? (await api.getDocument(docId)).campaignId) : [];
       if (!images.isCurrent()) return;
@@ -306,14 +315,20 @@ export function GameChat({
     ...extraNpcs.map((p) => ({ kind: "npc" as const, id: p.id, name: p.title }))];
   // Встраиваем факты прямо в беседу. Не создаём второе сообщение, которое
   // могло бы устареть после правки журнала или попасть на экран игроков.
+  useEffect(() => {
+    if (!insert) return;
+    setInput((prev) => prev.trim() ? prev.trimEnd() + "\n" + insert.text : insert.text);
+    textareaRef.current?.focus();
+  }, [insert]);
   const timeline = useMemo(() => {
     const items = chat.messages.map((message, index) => ({ message, index, at: message.createdAt }));
     if (playerView) return items;
     const recent = mergeGameLog(chat.messages, events).slice(-100);
-    const rows = [...items, ...recent.map((entry) => ({ entry, at: entry.at }))];
+    // Предложение следует за тем сообщением или событием, из которого появилось.
+    const rows = [...items, ...recent.map((entry) => ({ entry, at: entry.at })), ...(feed ?? []).slice(-100).map((offer) => ({ offer, at: offer.at }))];
     return rows.sort((a, b) => (a.at ? Date.parse(a.at) : Infinity) - (b.at ? Date.parse(b.at) : Infinity));
-  }, [chat.messages, events, playerView]);
-  const visible = (!playerView && (!!events?.length || chat.messages.some((m) => m.meta?.log))) || chat.messages.some((m) => m.role !== "user" ||
+  }, [chat.messages, events, playerView, feed]);
+  const visible = (!playerView && (!!events?.length || !!feed?.length || chat.messages.some((m) => m.meta?.log))) || chat.messages.some((m) => m.role !== "user" ||
     (!m.meta?.log && !m.content.startsWith(voiceLog) && !(playerView && m.content.startsWith(voiceNote))));
   const inScene = documents.filter((d) => !playerView && d.title && currentText.includes(d.title));
   const npc = inScene.find((d) => d.type === "npc");
@@ -331,7 +346,11 @@ export function GameChat({
         ref={feedRef}
         onScroll={(e) => {
           const el = e.currentTarget;
-          if (el.clientHeight) following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+          if (!el.clientHeight) return;
+          // Карточка могла вырасти раньше, чем дошло событие прокрутки. Ленту отпускаем, только если мастер листал вверх.
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 72) following.current = true;
+          else if (el.scrollTop < scrolled.current) following.current = false;
+          scrolled.current = el.scrollTop;
         }}
         onClickCapture={(e) => {
           if (!isPlainLinkClick(e) || !onMentionClick) return;
@@ -362,6 +381,7 @@ export function GameChat({
           </div>
         )}
         {timeline.map((item) => {
+          if ("offer" in item) return <Fragment key={item.offer.id}>{item.offer.node}</Fragment>;
           if ("entry" in item) {
             const { id, title, source, at, important } = item.entry;
             return <div key={source + id} className="game-fact" data-important={important} data-event-id={id}>
@@ -444,6 +464,7 @@ export function GameChat({
         </div>
       </div>
 
+      {!playerView && tray}
       {!playerView && <form className="game-composer ui-panel" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <label htmlFor="game-chat-input" className="sr-only">Сообщение ИИ-мастеру</label>
         <MentionTextarea

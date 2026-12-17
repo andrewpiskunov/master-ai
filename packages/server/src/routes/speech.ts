@@ -41,14 +41,14 @@ function errorMessage(error: unknown) {
   return error instanceof SpeechError ? error.message : "Не удалось распознать речь. Проверьте настройки речи.";
 }
 
-type Dependencies = Pick<RouteDependencies, "liveSvc" | "documentsSvc" | "speechStore">;
+type Dependencies = Pick<RouteDependencies, "liveSvc" | "documentsSvc" | "speechStore" | "directorSvc" | "suggestionActions">;
 
 export function registerSpeechRoutes(app: FastifyInstance, deps: Dependencies): void {
   // Двоичное тело и обработка ошибок ограничены маршрутами распознавания.
   app.register(async (speech) => registerRoutes(speech, deps));
 }
 
-function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechStore }: Dependencies) {
+function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechStore, directorSvc, suggestionActions }: Dependencies) {
   const client = new SpeechClient();
   const pending = new Map<AbortController, string>();
   app.addContentTypeParser("audio/wav", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
@@ -167,7 +167,12 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     if (documentsSvc.get(session.id)?.type !== "session") return reply.code(404).send(missingSession);
     // Пока распознавали звук, карточку могли удалить. Подпись всё равно останется.
     if (character && !documentsSvc.get(character.id)) phrase.characterId = undefined;
-    return liveSvc.saveSpeech({ ...phrase, speaker, sessionId: session.id, text }, epoch, fragmentId);
+    const result = liveSvc.saveSpeech({ ...phrase, speaker, sessionId: session.id, text }, epoch, fragmentId);
+    const line = result.utterance;
+    if (!line) return result;
+    const { fresh, changed } = directorSvc.heard(session, { id: line.id, text: line.text, at: line.startedAt, source: "speech", own: line.source === "table", line }, result);
+    suggestionActions.automate(session, fresh);
+    return changed ? { ...result, suggested: true } : result;
   });
 
   app.patch(path + "/:utteranceId", (req, reply) => {
@@ -197,6 +202,7 @@ function registerRoutes(app: FastifyInstance, { liveSvc, documentsSvc, speechSto
     const { id } = params.data;
     if (documentsSvc.get(id)?.type !== "session") return reply.code(404).send(missingSession);
     liveSvc.clearTranscript(id, query.data.scene === "1");
+    directorSvc.forgetSpeech(id);
     for (const [controller, sessionId] of pending) {
       if (sessionId === id) controller.abort();
     }

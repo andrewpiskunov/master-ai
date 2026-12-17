@@ -41,6 +41,8 @@ function accepts(match: Match, rival: Match | undefined, line: string) {
   if (cue.key === "resurrection" && !/ (?:воскрес|воскреш|ожил|ожива|восста|возвращ|вернул)/.test(line)) return false;
   if (cue.layer === "place") {
     if (cue.key === "castle" && / (?:сундук[а-я]*|двер[а-я]*|ключ[а-я]*|взлом[а-я]*|вскры[а-я]+|отмыч[а-я]+) /.test(line)) return false;
+    // «Горит окно» и «горы» дают одну основу.
+    if (cue.key === "mountains" && / гор(?:ит|ят|ел[аои]?|еть) /.test(line) && !/ (?:гор(?:а|ы|е|у|ой|ам|ами|ах|н[а-я]+)|скал[а-я]*|вершин[а-я]*|перевал[а-я]*|пик[а-я]*|хреб[а-я]+) /.test(line)) return false;
     if (cue.key === "mountains" && / гор[а-я]* (?:монет|золот|камней|предмет|книг)/.test(line)) return false;
     if (cue.key === "underwater" && words < 2 && !/ под вод/.test(line)) return false;
     if (words < 2 && !position.test(line) && !/ (?:кругом|впереди|открыва[а-я]+) /.test(line) && line.trim().includes(" ")) return false;

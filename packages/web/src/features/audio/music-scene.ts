@@ -5,6 +5,8 @@ export type MusicControl = {
   voiceActive: boolean;
   saving: boolean;
   resume?: LiveScene;
+  // Недавняя сцена: после перезагрузки страницы музыка продолжается с неё.
+  last?: LiveScene;
   heard?: { id: string; text: string; details?: LiveScene["details"] };
   arrival?: { id: string; documents: string[] };
   toggle(): void;

@@ -33,10 +33,12 @@ import { useGameEntityEdits } from "./GameEntityEdits.js";
 import { RulesPanel } from "../systems/RulesPanel.js";
 import { AudioPlayer } from "../audio/AudioPlayer.js";
 import { CardMusic } from "../audio/CardMusic.js";
-import type { MusicControl } from "../audio/music-scene.js";
-import { LiveMode } from "../live/LiveMode.js";
+import { musicScene, type MusicControl } from "../audio/music-scene.js";
+import { LiveMode, type LiveControl } from "../live/LiveMode.js";
+import type { SaveCombat } from "../live/TablePlanPanel.js";
+import { useSuggestionFeed } from "../suggestions/suggestion-feed.js";
+import { useSuggestions } from "../suggestions/useSuggestions.js";
 import type { FinishProgress, FinishResult, TableInput, UpdateEvents, Voice } from "../live/useVoice.js";
-import { TablePlanSchema, type TablePlan } from "@master-ai/shared";
 
 // Делает названия упоминаемых документов кликабельными прямо в тексте сессии.
 function linkifyMentions(container: HTMLElement, prepared: MentionItem[]) {
@@ -147,7 +149,8 @@ export function PlaySession() {
   const [progress, setProgress] = useState<FinishProgress>();
   const [voiceResult, setVoiceResult] = useState<FinishResult>();
   const skipVoice = useRef<AbortController>();
-  const [plan, setPlan] = useState<TablePlan>();
+  const [liveControl, setLiveControl] = useState<LiveControl | null>(null);
+  const [insert, setInsert] = useState<{ id: string; text: string }>();
   const [tableEvent, setTableEvent] = useState<TableInput>();
   const [liveEvents, updateEvents] = useState<LiveEvent[]>([]);
   const setLiveEvents = useCallback<UpdateEvents>((next, correction) => {
@@ -179,7 +182,7 @@ export function PlaySession() {
     rosterRequest.current?.abort();
     setLiveEvents([]);
     setMusicEvent(undefined);
-    setPlan(undefined);
+    setInsert(undefined);
     setTableEvent(undefined);
     setView({ stack: [], idx: -1 });
     setProposed({});
@@ -292,18 +295,31 @@ export function PlaySession() {
     };
   }, [refreshImages]);
 
+  const suggestions = useSuggestions(documentId!, (item, before) => {
+    const { data, status, result } = item;
+    if (result.image?.state === "done" && before?.result.image?.state !== "done") void refreshImages();
+    if (status !== "accepted" || before?.status === "accepted") return;
+    if (data.kind === "entity" || data.kind === "card") void refreshImages();
+    if (data.kind === "note") setLiveEvents((prev) => [...prev, ...data.items.filter((fact) => !prev.some((e) => e.id === fact.id))
+      .map((fact) => ({ ...fact, sessionId: item.sessionId }))]);
+    // О просьбе из чата плеер сам не узнает. Сцены из речи он получает раньше, чем она попадает в список.
+    if (data.kind === "music" && result.auto) musicScene.send({ scene: data.scene, moods: data.moods, summary: "", energy: null, documents: [] }, "scene_change", "table");
+  });
+  const { refresh: refreshSuggestions } = suggestions;
+
   // Игровой чат с ИИ-мастером: состояние здесь, чтобы лог-панель строилась из тех же сообщений.
   const chat = useGameChat(documentId!, (content, meta) => {
+    void refreshSuggestions();
     if (meta?.table?.stale) return;
-    const proposal = TablePlanSchema.safeParse(meta?.plan);
-    if (proposal.success) setPlan(proposal.data);
     openMentionedDocs(content);
     parseAssistant(content).newDocs.forEach((nd) => showProposedDoc(nd));
-  }, () => { void refreshImages(); }, setMusicEvent, (text, id, table) => {
+  }, () => { void refreshImages(); }, setMusicEvent, (text, id, table, note) => {
     if (!text || !imageScope.active) return false;
+    // Предложения по самой записи уже готовы, остальное добавит разбор.
+    void refreshSuggestions();
     const cue = table ? tableCues.find((entry) => entry.key === table.signal) :
       tableSignal(text, "", { combat: !!combat.combatants.length, journal: liveEvents.slice(-3).reverse().map((e) => e.title) });
-    setTableEvent({ id, text, at: new Date().toISOString(), cue, documents: table?.documents, details: table?.details });
+    setTableEvent({ id, text, at: new Date().toISOString(), cue, documents: table?.documents, details: table?.details, note });
     return !!table || !!cue;
   });
 
@@ -540,6 +556,24 @@ export function PlaySession() {
     .map((d) => ({ id: d.id, title: d.title }));
   const npcs = docs.filter((d) => d.type === "npc").map((d) => ({ id: d.id, title: d.title }));
 
+  const savePin = async (id: string, value: boolean) => {
+    const actual = docRef.current?.fields.pins;
+    const before = Array.isArray(actual) ? actual : [];
+    if (!docs.some((d) => d.id === id && d.id !== documentId) || before.includes(id) === value) return false;
+    return patchFields({ pins: value ? [...before, id] : before.filter((entry) => entry !== id) });
+  };
+  const changeCombat: SaveCombat | undefined = campaign && !systemLoading && !systemError && !conflict && !nextBusy ? async (before, next) => {
+    const actual = parseCombat(docRef.current?.fields.combat, system);
+    if (conflictRef.current || JSON.stringify(actual) !== JSON.stringify(before)) return false;
+    rosterRequest.current?.abort();
+    return patchFields({ combat: next.combatants.length ? next : null });
+  } : undefined;
+  const { feed, tray } = useSuggestionFeed(suggestions, {
+    documents: docs.filter((d) => d.id !== documentId && d.type !== "session"), system, systemId: campaign?.systemId, combat, change: changeCombat,
+    pins: { ids: pins, save: savePin }, addNote: chat.addNote, openCard: openSheet, openImages: () => openImages(documentId),
+    prepare: liveControl?.prepare, develop: (text) => setInsert({ id: crypto.randomUUID(), text }),
+  }, liveControl?.helper, liveControl?.claimed ?? []);
+
   if (!doc || doc.id !== documentId || doc.campaignId !== campaignId) return <div className="play-mode"><Loading>Открываем сессию…</Loading></div>;
 
   const sharedTabs = { scenario: "Сценарий", docs: "Карточки", images: "Изображения" };
@@ -562,20 +596,8 @@ export function PlaySession() {
           panel={voicePanel} music={music} combat={combat.combatants.length > 0} eventId={musicEvent} shownCard={playerScreen.cardId} />
         <div className="ui-line play-head-right">
           <LiveMode key={documentId} sessionId={documentId!} documents={docs} playerView={playerView}
-            action={tableEvent} plan={plan} version={doc.updatedAt}
-            pins={{ ids: pins, save: async (id, value) => {
-              const actual = docRef.current?.fields.pins;
-              const before = Array.isArray(actual) ? actual : [];
-              if (!docs.some((d) => d.id === id && d.id !== doc.id) || before.includes(id) === value) return false;
-              return patchFields({ pins: value ? [...before, id] : before.filter((entry) => entry !== id) });
-            } }}
-            refreshImages={refreshImages} openImages={() => openImages(doc.id)}
-            change={campaign && !systemLoading && !systemError && !conflict && !nextBusy ? async (before, next) => {
-              const actual = parseCombat(docRef.current?.fields.combat, system);
-              if (conflictRef.current || JSON.stringify(actual) !== JSON.stringify(before)) return false;
-              rosterRequest.current?.abort();
-              return patchFields({ combat: next.combatants.length ? next : null });
-            } : undefined}
+            action={tableEvent} version={doc.updatedAt} change={changeCombat}
+            suggestions={suggestions} controlRef={setLiveControl}
             musicRef={setMusic}
             finishRef={setVoiceEnd} ending={nextBusy}
             system={system} combat={combat} openCard={openSheet}
@@ -589,7 +611,7 @@ export function PlaySession() {
               setMobile("materials");
               setReviewRequest(crypto.randomUUID());
             }}
-            systemId={campaign?.systemId} onHint={() => setMobile("chat")} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
+            onHint={() => setMobile("chat")} panel={voicePanel} onEvents={setLiveEvents} addNote={chat.addNote} />
           {!narrow && <IconButton label={screenAction.label} className={playerScreen.image && !playerScreen.error ? "has-image" : ""}
             onClick={screenAction.onClick}>{screenAction.icon}</IconButton>}
           <Menu label="Меню сессии" items={[
@@ -659,6 +681,7 @@ export function PlaySession() {
             mentions={prepared}
             onMentionClick={openSheet}
             hintHost={setVoicePanel}
+            feed={feed} tray={tray} insert={insert}
           />
         </div>
 

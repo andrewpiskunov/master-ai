@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LiveAnalysisSchema, type CompleteInput } from "@master-ai/shared";
+import { LiveAnalysisSchema, SuggestionSchema, type CompleteInput, type SuggestionKind } from "@master-ai/shared";
 import { buildApp } from "../app.js";
 import { createDb } from "../db/client.js";
 import { FakeProvider } from "../llm/fake.js";
@@ -33,6 +33,8 @@ function setup(provider?: LLMProvider) {
   const campaign = campaigns.create({ name: "Город" });
   const session = documents.create({ campaignId: campaign.id, type: "session", title: "У ворот" });
   const live = new LiveService(db);
+  // Разбор событий проверяем с автоматическим журналом. Настройки по умолчанию проверяются отдельно.
+  live.saveSettings(session.id, { hints: true, journal: true, music: false, intervalSec: 20 });
   const chunks = [JSON.stringify(response)];
   const fake = new FakeProvider(chunks);
   const complete = vi.spyOn(fake, "complete");
@@ -49,7 +51,11 @@ function setup(provider?: LLMProvider) {
     expect(res.statusCode).toBe(200);
     return LiveAnalysisSchema.parse(res.json());
   };
-  return { db, campaigns, campaign, documents, session, live, chunks, complete, app, path, say, analyze, llm };
+  const offers = async (...kinds: SuggestionKind[]) => {
+    const list = SuggestionSchema.array().parse((await app.inject(path + "/suggestions")).json());
+    return kinds.length ? list.filter((s) => kinds.includes(s.data.kind)) : list;
+  };
+  return { offers, db, campaigns, campaign, documents, session, live, chunks, complete, app, path, say, analyze, llm };
 }
 
 describe("живой анализ через HTTP", () => {
@@ -107,8 +113,8 @@ describe("живой анализ через HTTP", () => {
       f.say("Проверяю ворота");
       const result = await f.analyze();
       expect(result.scene.documents).toEqual([monk.id]);
-      expect(result).toMatchObject({ sceneChecked: false, moment: null, hints: [], pending: 1 });
-      expect(result.plan).toBeUndefined();
+      expect(result).toMatchObject({ sceneChecked: false, moment: null, suggested: 0, pending: 1 });
+      expect(await f.offers()).toEqual([]);
     }
     expect(f.live.scene(f.session.id).documents).toEqual([monk.id]);
   });
@@ -125,20 +131,20 @@ describe("живой анализ через HTTP", () => {
     await expect.poll(async () => (await f.app.inject({ url: url + "/conversation" })).json().at(-1)).toMatchObject({
       role: "assistant", content: "Проверим бой.", meta: { table: { stale: true } },
     });
-    expect((await f.app.inject({ url: url + "/conversation" })).json().at(-1).meta.plan).toBeUndefined();
+    expect(await f.offers()).toEqual([]);
   });
 
-  it("размечает уже слышанную речь, но исключает запоздалые действия и советы по старому трекеру", async () => {
+  it("размечает уже слышанную речь, но исключает запоздалые действия по старому трекеру", async () => {
     let update!: () => void;
     const f = setup({ async *complete() {
       update();
-      yield JSON.stringify({ ...response, actions: [{ kind: "illustrate", text: "Сова на фоне заката" }] });
+      yield JSON.stringify({ ...response, actions: [{ kind: "track", target: "Мира", track: "hp", value: 3 }] });
     } });
     f.say("Сова у ворот");
     update = () => { f.documents.update(f.session.id, { fields: { combat: { combatants: [{ name: "Мира" }] } } }); };
     const analysis = await f.analyze();
-    expect(analysis.plan).toBeUndefined();
-    expect(analysis).toMatchObject({ status: "done", sceneChecked: false, moment: null, hints: [], utterances: [{ relevant: true }] });
+    expect(analysis).toMatchObject({ status: "done", sceneChecked: false, moment: null, utterances: [{ relevant: true }] });
+    expect((await f.offers()).map((s) => s.data.kind)).toEqual(["check"]);
   });
 
   it("сохраняет обстановку между порциями речи, пока нет нового события", async () => {
@@ -222,17 +228,20 @@ describe("живой анализ через HTTP", () => {
   });
   it("возвращает изменения трекера только как подсказки для новых игровых реплик", async () => {
     const f = setup();
+    f.session = f.documents.update(f.session.id, { fields: { combat: { combatants: [{ name: "Мира", hp: 9 }] } } })!;
     const change = { kind: "condition", target: "Мира", text: "Испугана" };
     f.say("Мира испугана");
     f.chunks[0] = JSON.stringify({ ...response, actions: [change, { kind: "drop" }] });
-    expect(await f.analyze()).toMatchObject({ plan: { version: f.session.updatedAt, actions: [change] } });
+    expect((await f.analyze()).suggested).toBe(2);
+    expect(await f.offers("combat")).toMatchObject([{ status: "new", source: "speech", data: { actions: [change], changes: [expect.stringContaining("Мира")] } }]);
     f.say("Мимо игры");
     f.chunks[0] = JSON.stringify({ ...response, utterances: [{ n: 1, relevant: false }], actions: [change] });
-    expect((await f.analyze(true)).plan).toBeUndefined();
+    expect((await f.analyze(true)).suggested).toBe(0);
     f.live.saveSettings(f.session.id, { ...f.live.settings(f.session.id), hints: false });
     f.say("Новый ход");
     f.chunks[0] = JSON.stringify({ ...response, actions: [change] });
-    expect((await f.analyze(true)).plan).toBeUndefined();
+    expect((await f.analyze(true)).suggested).toBe(0);
+    expect(await f.offers("combat")).toHaveLength(1);
   });
   it("получает журнал, не повторяет локальное событие и не заменяет финал старой сценой", async () => {
     const f = setup();
@@ -341,8 +350,9 @@ describe("живой анализ через HTTP", () => {
     const f = setup();
     f.say("Привал");
     f.chunks[0] = JSON.stringify({ ...response, moment: null });
-    expect(await f.analyze()).toMatchObject({ hints: [], sceneChecked: true });
-    expect(await f.analyze(true)).toMatchObject({ moment: null, hints: [{ moment: "action" }], sceneChecked: true, events: [] });
+    expect(await f.analyze()).toMatchObject({ suggested: 0, sceneChecked: true });
+    expect(await f.analyze(true)).toMatchObject({ moment: null, suggested: 1, sceneChecked: true, events: [] });
+    expect(await f.offers()).toMatchObject([{ data: { kind: "check", hint: { moment: "action", title: "Ворота" } } }]);
     expect(f.complete.mock.calls[0][0].system).not.toContain("Мастер просит");
     expect(f.complete.mock.calls[1][0].system).toContain("Мастер просит");
   });
@@ -353,12 +363,12 @@ describe("живой анализ через HTTP", () => {
     f.say("Пицца");
     f.chunks[0] = JSON.stringify({ ...response, scene: "combat", moment: "combat_start", utterances: [{ n: 987, relevant: true }] });
     expect(await f.analyze(true)).toMatchObject({
-      status: "failed", pending: 1, retryAfterMs: 20_000, sceneChecked: false, moment: null, scene: { scene: null }, hints: [], events: [],
+      status: "failed", pending: 1, retryAfterMs: 20_000, sceneChecked: false, moment: null, scene: { scene: null }, suggested: 0, events: [],
     });
     f.chunks[0] = JSON.stringify({ ...response, utterances: [{ n: 1, relevant: false }] });
     expect(await f.analyze()).toMatchObject({ status: "idle", pending: 1 });
     vi.advanceTimersByTime(20_000);
-    expect(await f.analyze()).toMatchObject({ status: "done", sceneChecked: false, moment: null, pending: 0, events: [], hints: [] });
+    expect(await f.analyze()).toMatchObject({ status: "done", sceneChecked: false, moment: null, pending: 0, events: [], suggested: 0 });
     expect(f.live.scene(f.session.id).summary).toBe("");
   });
 
@@ -407,7 +417,7 @@ describe("живой анализ через HTTP", () => {
       if (change === "сессия") f.documents.update(id, { status: "played" });
       if (change === "расшифровка") f.live.clearTranscript(id);
     };
-    expect(await f.analyze(true)).toMatchObject({ status: "failed", sceneChecked: false, moment: null, events: [], hints: [], utterances: [] });
+    expect(await f.analyze(true)).toMatchObject({ status: "failed", sceneChecked: false, moment: null, events: [], suggested: 0, utterances: [] });
     expect(f.live.state(id)).toMatchObject({ scene: { scene: null, summary: "" }, events: [] });
   });
 
@@ -548,7 +558,7 @@ describe("живой анализ через HTTP", () => {
     expect((await f.app.inject({ method: "PUT", url, payload: settings })).json()).toEqual(settings);
     expect((await f.app.inject(f.path)).json().settings).toEqual(settings);
     f.say("Разговор");
-    expect(await f.analyze()).toMatchObject({ status: "done", hints: [], events: [], moment: "check" });
+    expect(await f.analyze()).toMatchObject({ status: "done", suggested: 0, events: [], moment: "check" });
     expect(f.complete.mock.calls[0][0].system).not.toMatch(/hints|events/);
     expect(f.live.events(f.session.id)).toEqual([]);
     for (const payload of [{ intervalSec: 9 }, { intervalSec: 301 }, { extra: 1 }, { journal: 1 }]) {

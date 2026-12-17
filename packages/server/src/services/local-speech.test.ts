@@ -139,6 +139,7 @@ it("промежуточное распознавание для музыки н
     headers: { "content-type": "audio/wav" }, payload: makeWav(Buffer.alloc(32000)),
   });
   try {
+    live.saveSettings(session.id, { ...live.settings(session.id), music: false });
     expect((await partial()).json()).toEqual({});
     expect(decode).not.toHaveBeenCalled();
     live.saveSettings(session.id, { ...live.settings(session.id), music: true });

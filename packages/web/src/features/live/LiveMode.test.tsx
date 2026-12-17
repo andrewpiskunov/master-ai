@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveAnalysisSchema, LiveStateSchema } from "@master-ai/shared";
 import { ApiError } from "../../api/client.js";
@@ -6,7 +6,7 @@ import { liveApi } from "../../api/live.js";
 import { speechApi } from "../../api/speech.js";
 import { musicScene } from "../audio/music-scene.js";
 import { LiveMode } from "./LiveMode.js";
-import * as panel from "./LivePanel.js";
+import * as panel from "./TablePanel.js";
 import { fakeAudio, fakeCall, fakeStream, resetAudio, savedSpeech } from "./capture/media.test-utils.js";
 
 vi.mock("../../api/live.js");
@@ -60,11 +60,13 @@ it.each(["", "a"])("открывает старый выбор устройст�
 it("позволяет оставить подбор по готовым фразам, выключив ранний прогноз GigaAM", async () => {
   vi.mocked(speechApi.get).mockResolvedValue({ ...savedSpeech, active: "gigaam-v4" });
   await setup();
-  fireEvent.click(screen.getByLabelText("Подбирать музыку по сцене"));
   const early = await screen.findByLabelText("Менять музыку до конца фразы");
   expect(early).toBeChecked();
   fireEvent.click(early);
   await waitFor(() => expect(liveApi.settings).toHaveBeenLastCalledWith("s", expect.objectContaining({ music: true, earlyMusic: false })));
+  // Без автоматической музыки прогнозировать нечего.
+  fireEvent.click(within(screen.getByRole("group", { name: "Музыка" })).getByRole("button", { name: "Предлагать" }));
+  await waitFor(() => expect(screen.queryByLabelText("Менять музыку до конца фразы")).toBeNull());
 });
 
 it("не включает голос в завершённой встрече", async () => {
@@ -519,14 +521,13 @@ it("подхватывает необработанную речь только 
   expect(screen.queryByText(/Последний ответ/)).toBeNull();
 });
 
-it("показывает задержку от конца последней разобранной фразы, даёт отключить подсказки, шкала не обновляет карточки", async () => {
+it("показывает задержку от конца последней разобранной фразы, даёт отключить подсказки, шкала не обновляет панель стола", async () => {
   const at = new Date().toISOString();
   const line = { id: "m", sessionId: "s", source: "table", startedAt: at, text: "Кто там?", speaker: null, relevant: true };
-  const hints = vi.spyOn(panel, "Hints");
+  const table = vi.spyOn(panel, "TablePanel");
   audio.getUserMedia.mockResolvedValue(fakeStream().stream);
   vi.mocked(liveApi.analyze).mockImplementation(async () => LiveAnalysisSchema.parse({
-    status: "done", scene: {}, hints: [{ id: "h", createdAt: at, moment: "action", title: "Заявка", rule: null }],
-    utterances: [
+    status: "done", scene: {}, utterances: [
       { ...line, endedAt: new Date(Date.now() - 7000).toISOString() },
       { ...line, id: "old", endedAt: new Date(Date.now() - 10_000).toISOString() },
       { ...line, id: "skipped", endedAt: at, missed: true },
@@ -538,19 +539,19 @@ it("показывает задержку от конца последней р�
     await screen.findByText("Слушаю");
     fireEvent.click(button("Слушаю"));
     fireEvent.click(button("Подсказать сейчас"));
-    await screen.findByText("Раздел правил не найден");
+    await waitFor(() => expect(liveApi.analyze).toHaveBeenCalled());
     fireEvent.click(button("Слушаю"));
-    expect(screen.getByText(/ответ через 7 с после фразы/)).toBeVisible();
-    const before = hints.mock.calls.length;
+    expect(await screen.findByText(/ответ через 7 с после фразы/)).toBeVisible();
+    const before = table.mock.calls.length;
     expect(before).toBeGreaterThan(0);
     act(() => { audio.talk(0, 0, 0, 40); });
     expect(Number(screen.getByLabelText("Уровень — Мастер").getAttribute("aria-valuenow"))).toBeGreaterThan(0);
-    expect(hints.mock.calls.length).toBe(before);
+    expect(table.mock.calls.length).toBe(before);
     fireEvent.click(button("Микрофоны и модель"));
     fireEvent.click(screen.getByLabelText("Показывать подсказки"));
-    await waitFor(() => expect(screen.queryByText("Заявка")).toBeNull());
-    expect(liveApi.settings).toHaveBeenCalledWith("s", expect.objectContaining({ hints: false }));
-  } finally { hints.mockRestore(); }
+    await waitFor(() => expect(liveApi.settings).toHaveBeenCalledWith("s", expect.objectContaining({ hints: false })));
+    expect(await screen.findByText(/Помощник молчит/)).toBeVisible();
+  } finally { table.mockRestore(); }
 });
 
 it("при ответе cleared удаляет старый текст и использует новое поколение после запуска", async () => {
